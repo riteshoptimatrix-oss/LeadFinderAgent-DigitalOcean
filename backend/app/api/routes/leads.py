@@ -706,10 +706,11 @@ def _first_non_empty_expr(*fields: str) -> dict:
     """Build a MongoDB $cond chain returning the first non-empty string field."""
     expr: Any = ""
     for f in reversed(fields):
+        val = {"$ifNull": [f, ""]}
         expr = {
             "$cond": [
-                {"$and": [{"$ne": [f, None]}, {"$ne": [f, ""]}]},
-                f,
+                {"$ne": [val, ""]},
+                val,
                 expr,
             ]
         }

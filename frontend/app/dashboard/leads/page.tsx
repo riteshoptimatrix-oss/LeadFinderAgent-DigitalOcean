@@ -50,6 +50,12 @@ import type { SearchSession } from '@/src/components/search-sessions/SearchSessi
 import SearchSessionBanner from '@/src/components/search-sessions/SearchSessionBanner';
 import { formatLocation } from '@/src/lib/utils';
 import { getLeadAnalysisDisplayState, getLeadAnalysisState } from '@/src/lib/leadAnalysisStatus';
+import LeadsFilterBar, {
+  computeDateIsoRange,
+  DatePreset,
+  LeadFilterOptions,
+  LeadSourceFilter,
+} from '@/src/components/leads/LeadsFilterBar';
 
 // Dynamically import heavy drawer and modals to keep the initial page chunk light and fast
 const LeadAnalysisDrawer = dynamic(() => import('@/src/components/leads/LeadAnalysisDrawer'), { ssr: false });
@@ -116,40 +122,48 @@ function LeadsPageContent() {
   const urlPage = searchParams.get('page');
   const urlLimit = searchParams.get('limit');
   const urlSearch = searchParams.get('keyword') || searchParams.get('search');
-  const urlCity = searchParams.get('city');
+  const urlLocation = searchParams.get('location') || searchParams.get('city');
   const urlCategory = searchParams.get('category');
-  const urlHasWebsite = searchParams.get('has_website') === 'true';
-  const urlHasPhone = searchParams.get('has_phone') === 'true';
-  const urlHasEmail = searchParams.get('has_email') === 'true';
   const urlStatus = searchParams.get('status') || '';
+  const urlDatePreset = (searchParams.get('date_preset') as DatePreset) || 'all';
+  const urlDateFrom = searchParams.get('date_from') || '';
+  const urlDateTo = searchParams.get('date_to') || '';
   const urlSortBy = searchParams.get('sort_by') || 'created_at';
   const urlSortOrder = searchParams.get('sort_order') ? parseInt(searchParams.get('sort_order')!, 10) : -1;
   const urlAssignedTo = searchParams.get('assigned_to') || '';
   const urlIsAutoLead = searchParams.get('is_auto_lead') || 'all';
-  const urlVisibility = searchParams.get('visibility') || '';
 
   const [page, setPage] = useState(() => (urlPage ? Math.max(0, parseInt(urlPage, 10)) : 0));
   const [limit, setLimit] = useState(() => (urlLimit ? parseInt(urlLimit, 10) : 10));
   const [searchQuery, setSearchQuery] = useState(() => urlSearch || '');
+  const [debouncedSearch, setDebouncedSearch] = useState(() => urlSearch || '');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('list');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
-  const [showFilters, setShowFilters] = useState(() =>
-    Boolean(urlCity || urlCategory || urlHasWebsite || urlHasPhone || urlHasEmail || urlStatus || urlAssignedTo || (urlIsAutoLead && urlIsAutoLead !== 'all') || urlVisibility)
-  );
-  const [filterCity, setFilterCity] = useState(() => urlCity || '');
+  const [datePreset, setDatePreset] = useState<DatePreset>(() => urlDatePreset);
+  const [dateFrom, setDateFrom] = useState(() => urlDateFrom);
+  const [dateTo, setDateTo] = useState(() => urlDateTo);
+  const [filterLocation, setFilterLocation] = useState(() => urlLocation || '');
   const [filterCategory, setFilterCategory] = useState(() => urlCategory || '');
-  const [filterHasWebsite, setFilterHasWebsite] = useState(() => urlHasWebsite);
-  const [filterHasPhone, setFilterHasPhone] = useState(() => urlHasPhone);
-  const [filterHasEmail, setFilterHasEmail] = useState(() => urlHasEmail);
   const [filterStatus, setFilterStatus] = useState(() => urlStatus);
   const [filterAssignedTo, setFilterAssignedTo] = useState(() => urlAssignedTo);
-  const [filterIsAutoLead, setFilterIsAutoLead] = useState<'all' | 'auto' | 'manual'>(() =>
-    urlIsAutoLead === 'true' ? 'auto' : urlIsAutoLead === 'false' ? 'manual' : 'all'
+  const [filterIsAutoLead, setFilterIsAutoLead] = useState<LeadSourceFilter>(() =>
+    urlIsAutoLead === 'true' || urlIsAutoLead === 'auto'
+      ? 'auto'
+      : urlIsAutoLead === 'false' || urlIsAutoLead === 'manual'
+        ? 'manual'
+        : 'all'
   );
-  const [filterVisibility, setFilterVisibility] = useState(() => urlVisibility);
   const [sortBy, setSortBy] = useState(() => urlSortBy);
   const [sortOrder, setSortOrder] = useState(() => urlSortOrder);
+
+  // Debounce search query for smooth typing without redundant API calls
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   // Keep search & filter states synchronized when URL search params change
   useEffect(() => {
@@ -471,6 +485,20 @@ function LeadsPageContent() {
     }
   };
 
+  // Distinct filter options (locations, categories, statuses) from existing leads
+  const { data: filterOptionsData } = useQuery<LeadFilterOptions>({
+    queryKey: ['leadFilterOptions'],
+    queryFn: async () => {
+      try {
+        const res = await api.get('/leads/filter-options');
+        return res.data;
+      } catch {
+        return { cities: [], states: [], locations: [], categories: [], statuses: [] };
+      }
+    },
+    staleTime: 60000,
+  });
+
   // Available campaigns for dropdown and lookup
   const { data: campaignOptionsData } = useQuery({
     queryKey: ['campaignOptions'],
@@ -538,24 +566,23 @@ function LeadsPageContent() {
     const params = new URLSearchParams();
     if (page > 0) params.set('page', page.toString());
     if (limit !== 10) params.set('limit', limit.toString());
-    if (searchQuery) params.set('keyword', searchQuery);
+    if (debouncedSearch) params.set('keyword', debouncedSearch);
     if (activeSession?.job_id) params.set('job_id', activeSession.job_id);
-    if (filterCity) params.set('city', filterCity);
+    if (datePreset && datePreset !== 'all') params.set('date_preset', datePreset);
+    if (dateFrom) params.set('date_from', dateFrom);
+    if (dateTo) params.set('date_to', dateTo);
+    if (filterLocation) params.set('location', filterLocation);
     if (filterCategory) params.set('category', filterCategory);
-    if (filterHasWebsite) params.set('has_website', 'true');
-    if (filterHasPhone) params.set('has_phone', 'true');
-    if (filterHasEmail) params.set('has_email', 'true');
     if (filterStatus) params.set('status', filterStatus);
     if (filterAssignedTo) params.set('assigned_to', filterAssignedTo);
     if (filterIsAutoLead === 'auto') params.set('is_auto_lead', 'true');
     if (filterIsAutoLead === 'manual') params.set('is_auto_lead', 'false');
-    if (filterVisibility) params.set('visibility', filterVisibility);
     if (sortBy && sortBy !== 'created_at') params.set('sort_by', sortBy);
     if (sortOrder !== -1) params.set('sort_order', sortOrder.toString());
 
     const qs = params.toString();
     return `/dashboard/leads${qs ? `?${qs}` : ''}`;
-  }, [page, limit, searchQuery, activeSession?.job_id, filterCity, filterCategory, filterHasWebsite, filterHasPhone, filterHasEmail, filterStatus, filterAssignedTo, filterIsAutoLead, filterVisibility, sortBy, sortOrder]);
+  }, [page, limit, debouncedSearch, activeSession?.job_id, datePreset, dateFrom, dateTo, filterLocation, filterCategory, filterStatus, filterAssignedTo, filterIsAutoLead, sortBy, sortOrder]);
 
   // Keep browser address bar synchronized with current filters & pagination
   useEffect(() => {
@@ -646,17 +673,17 @@ function LeadsPageContent() {
 
   const clearAllFilters = () => {
     setSearchQuery('');
+    setDebouncedSearch('');
     setPage(0);
     setActiveSession(null);
-    setFilterCity('');
+    setDatePreset('all');
+    setDateFrom('');
+    setDateTo('');
+    setFilterLocation('');
     setFilterCategory('');
-    setFilterHasWebsite(false);
-    setFilterHasPhone(false);
-    setFilterHasEmail(false);
     setFilterStatus('');
     setFilterAssignedTo('');
     setFilterIsAutoLead('all');
-    setFilterVisibility('');
     setSortBy('created_at');
     setSortOrder(-1);
     router.replace('/dashboard/leads');
@@ -717,23 +744,50 @@ function LeadsPageContent() {
     }
   }, [activeBulkQueue, bulkQueueId]);
 
+  const appendLeadFilterParams = useCallback(
+    (params: URLSearchParams) => {
+      const { isoFrom, isoTo } = computeDateIsoRange(datePreset, dateFrom, dateTo);
+      if (activeSession?.job_id) params.append('job_id', activeSession.job_id);
+      if (debouncedSearch.trim()) params.append('keyword', debouncedSearch.trim());
+      if (isoFrom) params.append('date_from', isoFrom);
+      if (isoTo) params.append('date_to', isoTo);
+      if (filterLocation) params.append('location', filterLocation);
+      if (filterCategory) params.append('category', filterCategory);
+      if (filterStatus) params.append('status', filterStatus);
+      if (filterAssignedTo) params.append('assigned_to', filterAssignedTo);
+      if (filterIsAutoLead === 'auto') params.append('is_auto_lead', 'true');
+      if (filterIsAutoLead === 'manual') params.append('is_auto_lead', 'false');
+    },
+    [
+      activeSession?.job_id,
+      debouncedSearch,
+      datePreset,
+      dateFrom,
+      dateTo,
+      filterLocation,
+      filterCategory,
+      filterStatus,
+      filterAssignedTo,
+      filterIsAutoLead,
+    ]
+  );
+
   // Main leads query with automatic backend sync
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch: refetchLeads } = useQuery({
     queryKey: [
       'leads',
       page,
       limit,
-      searchQuery,
+      debouncedSearch,
       activeSession?.job_id,
-      filterCity,
+      datePreset,
+      dateFrom,
+      dateTo,
+      filterLocation,
       filterCategory,
-      filterHasWebsite,
-      filterHasPhone,
-      filterHasEmail,
       filterStatus,
       filterAssignedTo,
       filterIsAutoLead,
-      filterVisibility,
       sortBy,
       sortOrder
     ],
@@ -744,18 +798,7 @@ function LeadsPageContent() {
         sort_by: sortBy,
         sort_order: sortOrder.toString(),
       });
-      if (activeSession?.job_id) params.append('job_id', activeSession.job_id);
-      if (searchQuery) params.append('keyword', searchQuery);
-      if (filterCity) params.append('city', filterCity);
-      if (filterCategory) params.append('category', filterCategory);
-      if (filterHasWebsite) params.append('has_website', 'true');
-      if (filterHasPhone) params.append('has_phone', 'true');
-      if (filterHasEmail) params.append('has_email', 'true');
-      if (filterStatus) params.append('status', filterStatus);
-      if (filterAssignedTo) params.append('assigned_to', filterAssignedTo);
-      if (filterIsAutoLead === 'auto') params.append('is_auto_lead', 'true');
-      if (filterIsAutoLead === 'manual') params.append('is_auto_lead', 'false');
-      if (filterVisibility) params.append('visibility', filterVisibility);
+      appendLeadFilterParams(params);
 
       const res = await api.get(`/leads?${params.toString()}`);
       return res.data;
@@ -771,19 +814,6 @@ function LeadsPageContent() {
   const leads = data?.data || [];
   const total = data?.total || 0;
   const totalPages = Math.ceil(total / limit) || 1;
-
-  const activeFiltersCount = [
-    filterCity,
-    filterCategory,
-    activeSession?.job_id,
-    filterHasWebsite,
-    filterHasPhone,
-    filterHasEmail,
-    filterStatus,
-    isAdmin && filterAssignedTo,
-    isAdmin && filterIsAutoLead !== 'all' && filterIsAutoLead,
-    isAdmin && filterVisibility
-  ].filter(Boolean).length;
 
   const toggleSelectAll = () => {
     if (selectedIds.size === leads.length && leads.length > 0) {
@@ -892,18 +922,7 @@ function LeadsPageContent() {
     setSelectAllError(null);
     try {
       const params = new URLSearchParams();
-      if (activeSession?.job_id) params.append('job_id', activeSession.job_id);
-      if (searchQuery) params.append('keyword', searchQuery);
-      if (filterCity) params.append('city', filterCity);
-      if (filterCategory) params.append('category', filterCategory);
-      if (filterHasWebsite) params.append('has_website', 'true');
-      if (filterHasPhone) params.append('has_phone', 'true');
-      if (filterHasEmail) params.append('has_email', 'true');
-      if (filterStatus) params.append('status', filterStatus);
-      if (filterAssignedTo) params.append('assigned_to', filterAssignedTo);
-      if (filterIsAutoLead === 'auto') params.append('is_auto_lead', 'true');
-      if (filterIsAutoLead === 'manual') params.append('is_auto_lead', 'false');
-      if (filterVisibility) params.append('visibility', filterVisibility);
+      appendLeadFilterParams(params);
       const res = await api.get(`/leads/ids?${params.toString()}`);
       setSelectedIds(new Set(res.data?.data || []));
       toast.success(`Selected ${res.data?.total || 0} leads`);
@@ -971,18 +990,17 @@ function LeadsPageContent() {
 
   const buildBulkFilters = () => {
     const f: Record<string, string | boolean> = {};
+    const { isoFrom, isoTo } = computeDateIsoRange(datePreset, dateFrom, dateTo);
     if (activeSession?.job_id) f.job_id = activeSession.job_id;
-    if (searchQuery) f.keyword = searchQuery;
-    if (filterCity) f.city = filterCity;
+    if (debouncedSearch.trim()) f.keyword = debouncedSearch.trim();
+    if (isoFrom) f.date_from = isoFrom;
+    if (isoTo) f.date_to = isoTo;
+    if (filterLocation) f.location = filterLocation;
     if (filterCategory) f.category = filterCategory;
-    if (filterHasWebsite) f.has_website = true;
-    if (filterHasPhone) f.has_phone = true;
-    if (filterHasEmail) f.has_email = true;
     if (filterStatus) f.status = filterStatus;
     if (filterAssignedTo) f.assigned_to = filterAssignedTo;
     if (filterIsAutoLead === 'auto') f.is_auto_lead = true;
     if (filterIsAutoLead === 'manual') f.is_auto_lead = false;
-    if (filterVisibility) f.visibility = filterVisibility;
     return f;
   };
 
@@ -1713,374 +1731,72 @@ function LeadsPageContent() {
         </div>
       </div>
 
-      {/* SEARCH, FILTERS & VIEW CONTROLS */}
-      <div className="space-y-3">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Search leads by business name, email, phone..."
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setPage(0);
-              }}
-              className="w-full pl-10 pr-9 py-2.5 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all shadow-2xs"
-            />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600 rounded-full cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <button
-              onClick={() => setShowFilters(!showFilters)}
-              className={`px-3.5 py-2.5 border rounded-xl text-sm font-semibold transition-all flex items-center gap-2 shadow-2xs cursor-pointer ${showFilters || activeFiltersCount > 0
-                ? 'bg-blue-50 border-blue-300 text-blue-700'
-                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                }`}
-            >
-              <Filter className="w-4 h-4 text-slate-500" />
-              <span>Filters</span>
-              {activeFiltersCount > 0 && (
-                <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[11px] font-bold flex items-center justify-center leading-none">
-                  {activeFiltersCount}
-                </span>
-              )}
-            </button>
-
-            {activeFiltersCount > 0 && (
-              <button
-                type="button"
-                onClick={clearAllFilters}
-                className="px-3 py-2.5 text-xs font-bold text-rose-600 bg-rose-50/80 hover:bg-rose-100 border border-rose-200/80 rounded-xl transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
-                title="Clear all active filters"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Clear All</span>
-              </button>
-            )}
-
-            <div className="flex items-center gap-2 px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm shadow-2xs">
-              <span className="text-xs text-slate-400">Sort by</span>
-              <select
-                value={sortBy}
-                onChange={(e) => {
-                  setSortBy(e.target.value);
-                  setPage(0);
-                }}
-                className="bg-transparent font-medium text-slate-700 outline-none text-xs cursor-pointer pr-1"
-              >
-                <option value="created_at">Date Added</option>
-                <option value="google_rating">Google Rating</option>
-                <option value="review_count">Reviews</option>
-                <option value="name">Name</option>
-                <option value="category">Category</option>
-              </select>
-            </div>
-
-            <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
-              <button
-                onClick={() => setViewMode('list')}
-                className={`p-1.5 rounded-lg transition-all cursor-pointer ${viewMode === 'list' ? 'bg-white text-blue-600 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                title="Table View"
-              >
-                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <line x1="3" y1="6" x2="21" y2="6" />
-                  <line x1="3" y1="12" x2="21" y2="12" />
-                  <line x1="3" y1="18" x2="21" y2="18" />
-                </svg>
-              </button>
-              <button
-                onClick={() => setViewMode('grid')}
-                className={`p-1.5 rounded-lg transition-all cursor-pointer ${viewMode === 'grid' ? 'bg-white text-blue-600 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                title="Grid View"
-              >
-                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <rect x="3" y="3" width="7" height="7" rx="1" />
-                  <rect x="14" y="3" width="7" height="7" rx="1" />
-                  <rect x="14" y="14" width="7" height="7" rx="1" />
-                  <rect x="3" y="14" width="7" height="7" rx="1" />
-                </svg>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* ACTIVE FILTER CHIPS */}
-        {(filterCity || filterCategory || filterHasWebsite || filterHasPhone || filterHasEmail || filterStatus || activeSession || searchQuery) && (
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            {filterCity && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-blue-50/80 text-blue-700 border border-blue-200/60 rounded-lg text-xs font-semibold">
-                City: {filterCity}
-                <button onClick={() => setFilterCity('')} className="hover:text-blue-900 p-0.5 cursor-pointer"><X className="w-3 h-3" /></button>
-              </span>
-            )}
-            {filterCategory && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-blue-50/80 text-blue-700 border border-blue-200/60 rounded-lg text-xs font-semibold">
-                Category: {filterCategory}
-                <button onClick={() => setFilterCategory('')} className="hover:text-blue-900 p-0.5 cursor-pointer"><X className="w-3 h-3" /></button>
-              </span>
-            )}
-            {activeSession && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-violet-50 text-violet-700 border border-violet-200/60 rounded-lg text-xs font-semibold">
-                Campaign: {activeSession.keyword || 'Search'} ({activeSession.total_saved ?? activeSession.leads_count ?? 0} leads)
-                <button onClick={handleClearSession} className="hover:text-violet-900 p-0.5 cursor-pointer"><X className="w-3 h-3" /></button>
-              </span>
-            )}
-            {filterHasWebsite && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-blue-50/80 text-blue-700 border border-blue-200/60 rounded-lg text-xs font-semibold">
-                Website: Available
-                <button onClick={() => setFilterHasWebsite(false)} className="hover:text-blue-900 p-0.5 cursor-pointer"><X className="w-3 h-3" /></button>
-              </span>
-            )}
-            {filterHasPhone && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-blue-50/80 text-blue-700 border border-blue-200/60 rounded-lg text-xs font-semibold">
-                Phone: Available
-                <button onClick={() => setFilterHasPhone(false)} className="hover:text-blue-900 p-0.5 cursor-pointer"><X className="w-3 h-3" /></button>
-              </span>
-            )}
-            {filterHasEmail && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-blue-50/80 text-blue-700 border border-blue-200/60 rounded-lg text-xs font-semibold">
-                Email: Available
-                <button onClick={() => setFilterHasEmail(false)} className="hover:text-blue-900 p-0.5 cursor-pointer"><X className="w-3 h-3" /></button>
-              </span>
-            )}
-            {filterStatus && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-blue-50/80 text-blue-700 border border-blue-200/60 rounded-lg text-xs font-semibold">
-                Status: {filterStatus}
-                <button onClick={() => setFilterStatus('')} className="hover:text-blue-900 p-0.5 cursor-pointer"><X className="w-3 h-3" /></button>
-              </span>
-            )}
-            {isAdmin && filterAssignedTo && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-indigo-50/80 text-indigo-700 border border-indigo-200/60 rounded-lg text-xs font-semibold">
-                User: {selectedUserDisplayName || filterAssignedTo}
-                <button onClick={() => { setFilterAssignedTo(''); setPage(0); }} className="hover:text-indigo-900 p-0.5 cursor-pointer"><X className="w-3 h-3" /></button>
-              </span>
-            )}
-            {isAdmin && filterIsAutoLead !== 'all' && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-teal-50/80 text-teal-700 border border-teal-200/60 rounded-lg text-xs font-semibold">
-                Source: {filterIsAutoLead === 'auto' ? 'Auto LeadFinder' : 'Manual'}
-                <button onClick={() => setFilterIsAutoLead('all')} className="hover:text-teal-900 p-0.5 cursor-pointer"><X className="w-3 h-3" /></button>
-              </span>
-            )}
-            {isAdmin && filterVisibility && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-50/80 text-amber-700 border border-amber-200/60 rounded-lg text-xs font-semibold">
-                Visibility: {filterVisibility}
-                <button onClick={() => setFilterVisibility('')} className="hover:text-amber-900 p-0.5 cursor-pointer"><X className="w-3 h-3" /></button>
-              </span>
-            )}
-            <button
-              onClick={clearAllFilters}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors cursor-pointer ml-1"
-            >
-              <RotateCcw className="w-3 h-3" />
-              Clear all
-            </button>
-          </div>
-        )}
-
-        {/* EXPANDABLE FILTER DRAWER */}
-        {showFilters && (
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm animate-in slide-in-from-top-2">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-bold text-slate-500 uppercase">City</label>
-                <input
-                  type="text"
-                  placeholder="e.g. South Delhi"
-                  value={filterCity}
-                  onChange={(e) => { setFilterCity(e.target.value); setPage(0); }}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-bold text-slate-500 uppercase">Category</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Real Estate"
-                  value={filterCategory}
-                  onChange={(e) => { setFilterCategory(e.target.value); setPage(0); }}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none"
-                />
-              </div>
-
-              {/* Search Campaign Filter (Replacing Rating) */}
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-500 uppercase">Search Campaign</label>
-                  {activeSession && (
-                    <button
-                      type="button"
-                      onClick={handleClearSession}
-                      className="text-[10px] text-blue-600 hover:text-blue-800 font-semibold cursor-pointer"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-                <select
-                  value={activeSession?.job_id || activeSession?.id || ''}
-                  onChange={(e) => {
-                    const selectedJobId = e.target.value;
-                    if (!selectedJobId) {
-                      handleClearSession();
-                    } else {
-                      const found = campaignOptionsData?.find((c) => (c.job_id || c.id) === selectedJobId);
-                      if (found) {
-                        setActiveSession(found);
-                      } else {
-                        api.get(`/search/sessions/${selectedJobId}`).then(res => {
-                          if (res.data?.data) setActiveSession(res.data.data);
-                        });
-                      }
-                      router.replace(`/dashboard/leads?job_id=${selectedJobId}`);
-                      setPage(0);
-                    }
-                  }}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none cursor-pointer"
-                >
-                  <option value="">All Campaigns</option>
-                  {campaignOptionsData?.map((c) => {
-                    const cId = c.job_id || c.id;
-                    const count = c.total_saved ?? c.leads_count ?? 0;
-                    const loc = [c.city, c.state].filter(Boolean).join(', ');
-                    const label = `${c.keyword || 'Search'}${loc ? ` • ${loc}` : ''} (${count} leads)`;
-                    return (
-                      <option key={cId} value={cId}>
-                        {label}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-bold text-slate-500 uppercase">Status</label>
-                <select
-                  value={filterStatus}
-                  onChange={(e) => { setFilterStatus(e.target.value); setPage(0); }}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none"
-                >
-                  <option value="">All Leads</option>
-                  <option value="new">New</option>
-                  <option value="contacted">Contacted</option>
-                  <option value="qualified">Qualified</option>
-                </select>
-              </div>
-
-              {isAdmin && (
-                <>
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-bold text-slate-500 uppercase">Assigned User</label>
-                    <select
-                      value={currentAssignedFilterValue}
-                      onChange={(e) => { setFilterAssignedTo(e.target.value); setPage(0); }}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none cursor-pointer"
-                    >
-                      <option value="">All Users</option>
-                      <option value="unassigned">Unassigned Leads Only</option>
-                      {(Array.isArray(allUsersList) ? allUsersList : []).map((u) => {
-                        const optVal = u.email || u.id;
-                        return (
-                          <option key={u.id || u.email} value={optVal}>
-                            {u.full_name ? `${u.full_name} (${u.email})` : u.email}
-                          </option>
-                        );
-                      })}
-                    </select>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-bold text-slate-500 uppercase">Lead Source</label>
-                    <select
-                      value={filterIsAutoLead}
-                      onChange={(e) => { setFilterIsAutoLead(e.target.value as any); setPage(0); }}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none cursor-pointer"
-                    >
-                      <option value="all">All Sources</option>
-                      <option value="auto">Auto LeadFinder Only</option>
-                      <option value="manual">Manual / Search Jobs Only</option>
-                    </select>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-xs font-bold text-slate-500 uppercase">Visibility</label>
-                    <select
-                      value={filterVisibility}
-                      onChange={(e) => { setFilterVisibility(e.target.value); setPage(0); }}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:ring-2 focus:ring-blue-500 focus:bg-white outline-none cursor-pointer"
-                    >
-                      <option value="">All Visibility</option>
-                      <option value="visible">Visible to User</option>
-                      <option value="hidden">Hidden (Admin Review)</option>
-                    </select>
-                  </div>
-                </>
-              )}
-
-              <div className="lg:col-span-4 flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-slate-100">
-                <div className="flex flex-wrap items-center gap-4">
-                  <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={filterHasWebsite}
-                      onChange={(e) => { setFilterHasWebsite(e.target.checked); setPage(0); }}
-                      className="w-4 h-4 rounded border-slate-300 text-blue-600"
-                    />
-                    Has Website
-                  </label>
-                  <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={filterHasPhone}
-                      onChange={(e) => { setFilterHasPhone(e.target.checked); setPage(0); }}
-                      className="w-4 h-4 rounded border-slate-300 text-blue-600"
-                    />
-                    Has Phone
-                  </label>
-                  <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={filterHasEmail}
-                      onChange={(e) => { setFilterHasEmail(e.target.checked); setPage(0); }}
-                      className="w-4 h-4 rounded border-slate-300 text-blue-600"
-                    />
-                    Has Email
-                  </label>
-                </div>
-
-                <div className="flex items-center gap-2 ml-auto">
-                  <button
-                    type="button"
-                    onClick={clearAllFilters}
-                    className="px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-700 text-xs font-bold transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    Clear All Filters
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowFilters(false)}
-                    className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition-all shadow-2xs cursor-pointer"
-                  >
-                    Close
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
+      {/* REDESIGNED SMART SEARCH & ADVANCED FILTER BAR */}
+      <LeadsFilterBar
+        searchQuery={searchQuery}
+        onSearchChange={(val) => {
+          setSearchQuery(val);
+          setPage(0);
+        }}
+        datePreset={datePreset}
+        dateFrom={dateFrom}
+        dateTo={dateTo}
+        onDateChange={(preset, from, to) => {
+          setDatePreset(preset);
+          setDateFrom(from);
+          setDateTo(to);
+          setPage(0);
+        }}
+        leadSource={filterIsAutoLead}
+        onLeadSourceChange={(src) => {
+          setFilterIsAutoLead(src);
+          setPage(0);
+        }}
+        location={filterLocation}
+        onLocationChange={(val) => {
+          setFilterLocation(val);
+          setPage(0);
+        }}
+        category={filterCategory}
+        onCategoryChange={(val) => {
+          setFilterCategory(val);
+          setPage(0);
+        }}
+        status={filterStatus}
+        onStatusChange={(val) => {
+          setFilterStatus(val);
+          setPage(0);
+        }}
+        assignedTo={currentAssignedFilterValue}
+        onAssignedToChange={(val) => {
+          setFilterAssignedTo(val);
+          setPage(0);
+        }}
+        isAdmin={isAdmin}
+        usersList={allUsersList}
+        filterOptions={filterOptionsData}
+        sortBy={sortBy}
+        sortOrder={sortOrder}
+        onSortByChange={(val) => {
+          setSortBy(val);
+          setPage(0);
+        }}
+        onSortOrderToggle={() => {
+          setSortOrder((prev) => (prev === -1 ? 1 : -1));
+          setPage(0);
+        }}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
+        totalLeads={total}
+        isLoading={isLoading}
+        onClearAll={clearAllFilters}
+        activeSessionLabel={
+          activeSession
+            ? `${activeSession.keyword || 'Search'} (${activeSession.total_saved ?? activeSession.leads_count ?? 0})`
+            : undefined
+        }
+        onClearSession={handleClearSession}
+      />
 
       {/* SELECTED ITEMS BANNER */}
       {selectedIds.size > 0 && (
@@ -2154,11 +1870,36 @@ function LeadsPageContent() {
           <div className="w-9 h-9 border-3 border-blue-500 border-t-transparent rounded-full animate-spin" />
           <p className="text-sm font-medium text-slate-500">Loading your leads directory...</p>
         </div>
+      ) : isError ? (
+        <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-rose-200 shadow-2xs text-center px-4">
+          <AlertCircle className="w-11 h-11 text-rose-400 mb-3" />
+          <h3 className="text-base font-bold text-slate-800">Unable to load leads</h3>
+          <p className="text-sm text-slate-500 mt-1 max-w-sm">
+            Something went wrong while fetching filtered leads. Please try again.
+          </p>
+          <button
+            type="button"
+            onClick={() => refetchLeads()}
+            className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
       ) : leads.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-slate-200 shadow-2xs text-center px-4">
           <Building2 className="w-12 h-12 text-slate-300 mb-3" />
           <h3 className="text-base font-bold text-slate-800">No leads found</h3>
-          <p className="text-sm text-slate-400 mt-1 max-w-xs">Try adjusting your filters or keyword search, or click "+ Add Lead" to create one.</p>
+          <p className="text-sm text-slate-400 mt-1 max-w-xs">Try adjusting your filters or keyword search, or click &ldquo;+ Add Lead&rdquo; to create one.</p>
+          {(searchQuery || datePreset !== 'all' || filterIsAutoLead !== 'all' || filterLocation || filterCategory || filterStatus || filterAssignedTo || activeSession) && (
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="mt-4 px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Clear All Filters
+            </button>
+          )}
         </div>
       ) : viewMode === 'list' ? (
         /* TABLE VIEW */

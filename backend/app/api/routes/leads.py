@@ -253,10 +253,57 @@ class LeadIdsResponse(BaseModel):
     total: int
 
 
+def _parse_filter_date(value: Optional[str], end_of_day: bool = False) -> Optional[datetime]:
+    """Parse an ISO timestamp or YYYY-MM-DD date string into a naive UTC datetime."""
+    if not value:
+        return None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    # Plain date YYYY-MM-DD
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+        try:
+            dt = datetime.strptime(raw, "%Y-%m-%d")
+            if end_of_day:
+                return dt.replace(hour=23, minute=59, second=59, microsecond=999999)
+            return dt
+        except ValueError:
+            return None
+    # ISO 8601 datetime
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+        return dt
+    except ValueError:
+        return None
+
+
+def _apply_ownership_visibility_filter(query: dict, current_user: UserInDB) -> dict:
+    """Restrict non-admin users to leads they own or are assigned to and that are visible."""
+    if current_user.role != "ADMIN":
+        ownership_vis_clauses = [
+            {
+                "$or": [
+                    {"user_id": current_user.id},
+                    {"assigned_to": current_user.id},
+                    {"assigned_user_email": current_user.email},
+                ]
+            },
+            {"visibility": {"$ne": "hidden"}},
+        ]
+        if "$and" in query:
+            query["$and"].extend(ownership_vis_clauses)
+        else:
+            query["$and"] = ownership_vis_clauses
+    return query
+
+
 def build_lead_filters(
     search_term: Optional[str] = None,
     job_id: Optional[str] = None,
     city: Optional[str] = None,
+    location: Optional[str] = None,
     category: Optional[str] = None,
     has_website: Optional[bool] = None,
     has_phone: Optional[bool] = None,
@@ -268,19 +315,46 @@ def build_lead_filters(
     visibility: Optional[str] = None,
     user_id_alias: Optional[str] = None,
     area: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
 ) -> dict:
     """Build the Mongo query used to filter leads on the /leads page."""
     query: dict = {}
 
     # Combine independent filters with $and so each one keeps its own shape.
     filter_clauses = []
-    if search_term:
+    if search_term and search_term.strip():
+        escaped_term = re.escape(search_term.strip())
+        regex_cond = {"$regex": escaped_term, "$options": "i"}
         filter_clauses.append({
             "$or": [
-                {"name": {"$regex": search_term, "$options": "i"}},
-                {"address": {"$regex": search_term, "$options": "i"}},
-                {"phone": {"$regex": search_term, "$options": "i"}},
-                {"email": {"$regex": search_term, "$options": "i"}}
+                {"name": regex_cond},
+                {"business_name": regex_cond},
+                {"contact_person": regex_cond},
+                {"owner_name": regex_cond},
+                {"contact_name": regex_cond},
+                {"phone": regex_cond},
+                {"primary_phone": regex_cond},
+                {"phones": regex_cond},
+                {"all_phones": regex_cond},
+                {"whatsapp_number": regex_cond},
+                {"email": regex_cond},
+                {"primary_email": regex_cond},
+                {"all_emails": regex_cond},
+                {"emails": regex_cond},
+                {"contact_discovery.primary_email": regex_cond},
+                {"contact_discovery.all_emails": regex_cond},
+                {"city": regex_cond},
+                {"state": regex_cond},
+                {"area": regex_cond},
+                {"auto_scraped_area": regex_cond},
+                {"search_area": regex_cond},
+                {"address": regex_cond},
+                {"country": regex_cond},
+                {"category": regex_cond},
+                {"search_keyword": regex_cond},
+                {"website": regex_cond},
+                {"tags": regex_cond},
             ]
         })
     if assigned_to:
@@ -322,9 +396,10 @@ def build_lead_filters(
         })
     elif is_auto_lead is False:
         filter_clauses.append({
-            "$or": [
+            "$and": [
                 {"is_auto_lead": {"$ne": True}},
-                {"is_auto_lead": {"$exists": False}},
+                {"source": {"$ne": "auto_leadfinder"}},
+                {"requested_provider": {"$ne": "Auto LeadFinder"}},
             ]
         })
 
@@ -389,6 +464,28 @@ def build_lead_filters(
             ]
         })
 
+    if location and location.strip():
+        loc_regex = {"$regex": re.escape(location.strip()), "$options": "i"}
+        filter_clauses.append({
+            "$or": [
+                {"city": loc_regex},
+                {"state": loc_regex},
+                {"area": loc_regex},
+                {"auto_scraped_area": loc_regex},
+                {"search_area": loc_regex},
+            ]
+        })
+
+    parsed_date_from = _parse_filter_date(date_from, end_of_day=False)
+    parsed_date_to = _parse_filter_date(date_to, end_of_day=True)
+    if parsed_date_from or parsed_date_to:
+        date_range: dict = {}
+        if parsed_date_from:
+            date_range["$gte"] = parsed_date_from
+        if parsed_date_to:
+            date_range["$lte"] = parsed_date_to
+        filter_clauses.append({"created_at": date_range})
+
     if filter_clauses:
         query["$and"] = filter_clauses
 
@@ -396,12 +493,12 @@ def build_lead_filters(
         query["visibility"] = visibility
 
     # City filter
-    if city:
-        query["city"] = {"$regex": city, "$options": "i"}
+    if city and city.strip():
+        query["city"] = {"$regex": re.escape(city.strip()), "$options": "i"}
 
     # Category filter
-    if category:
-        query["category"] = {"$regex": category, "$options": "i"}
+    if category and category.strip():
+        query["category"] = {"$regex": re.escape(category.strip()), "$options": "i"}
 
     if has_website is True:
         query["website"] = {"$nin": [None, ""]}
@@ -416,8 +513,8 @@ def build_lead_filters(
     if min_rating is not None:
         query["google_rating"] = {"$gte": min_rating}
 
-    if status and status != "ALL":
-        query["status"] = status
+    if status and status != "ALL" and status.strip():
+        query["status"] = {"$regex": f"^{re.escape(status.strip())}$", "$options": "i"}
 
     return query
 
@@ -504,6 +601,70 @@ async def get_auto_lead_areas(
     return [{"area": str(r["_id"]).strip(), "count": r["count"]} for r in results if str(r["_id"]).strip()]
 
 
+@router.get("/filter-options")
+async def get_lead_filter_options(
+    current_user: UserInDB = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Return distinct locations (cities/states/areas), categories, and statuses for the user's leads."""
+    base_match = _apply_ownership_visibility_filter({}, current_user)
+    pipeline = [
+        {"$match": base_match},
+        {
+            "$facet": {
+                "cities": [
+                    {"$match": {"city": {"$nin": [None, ""]}}},
+                    {"$group": {"_id": "$city"}},
+                    {"$sort": {"_id": 1}},
+                    {"$limit": 200},
+                ],
+                "states": [
+                    {"$match": {"state": {"$nin": [None, ""]}}},
+                    {"$group": {"_id": "$state"}},
+                    {"$sort": {"_id": 1}},
+                    {"$limit": 100},
+                ],
+                "categories": [
+                    {"$match": {"category": {"$nin": [None, ""]}}},
+                    {"$group": {"_id": "$category"}},
+                    {"$sort": {"_id": 1}},
+                    {"$limit": 200},
+                ],
+                "statuses": [
+                    {"$match": {"status": {"$nin": [None, ""]}}},
+                    {"$group": {"_id": "$status"}},
+                    {"$sort": {"_id": 1}},
+                    {"$limit": 50},
+                ],
+            }
+        },
+    ]
+    facets = await db["leads"].aggregate(pipeline).to_list(1)
+    facet = facets[0] if facets else {}
+
+    def _clean(items: list) -> List[str]:
+        seen = set()
+        out = []
+        for item in items:
+            val = str(item.get("_id") or "").strip()
+            if val and val.lower() not in seen:
+                seen.add(val.lower())
+                out.append(val)
+        return out
+
+    cities = _clean(facet.get("cities", []))
+    states = _clean(facet.get("states", []))
+    locations = cities + [s for s in states if s.lower() not in {c.lower() for c in cities}]
+
+    return {
+        "cities": cities,
+        "states": states,
+        "locations": locations,
+        "categories": _clean(facet.get("categories", [])),
+        "statuses": _clean(facet.get("statuses", [])),
+    }
+
+
 # Register both "" and "/" so GET /api/v1/leads (no trailing slash) resolves
 # directly instead of issuing a 307 redirect. Behind nginx the redirect gets
 # rewritten to /api/v1/api/v1/leads/ (double prefix) and 404s, which made the
@@ -517,6 +678,7 @@ async def get_leads(
     keyword: Optional[str] = None,  # Alias for search
     job_id: Optional[str] = None,  # Filter leads belonging to a specific search session
     city: Optional[str] = None,
+    location: Optional[str] = None,
     category: Optional[str] = None,
     has_website: Optional[bool] = None,
     has_phone: Optional[bool] = None,
@@ -527,6 +689,8 @@ async def get_leads(
     is_auto_lead: Optional[bool] = None,
     visibility: Optional[str] = None,
     area: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
     sort_by: str = "created_at",
     sort_order: int = -1,
     current_user: UserInDB = Depends(get_current_user),
@@ -545,6 +709,7 @@ async def get_leads(
         search_term=search_term,
         job_id=job_id,
         city=city,
+        location=location,
         category=category,
         has_website=has_website,
         has_phone=has_phone,
@@ -556,22 +721,10 @@ async def get_leads(
         visibility=visibility,
         user_id_alias=user_id_alias,
         area=area,
+        date_from=date_from,
+        date_to=date_to,
     )
-    if current_user.role != "ADMIN":
-        ownership_vis_clauses = [
-            {
-                "$or": [
-                    {"user_id": current_user.id},
-                    {"assigned_to": current_user.id},
-                    {"assigned_user_email": current_user.email},
-                ]
-            },
-            {"visibility": {"$ne": "hidden"}},
-        ]
-        if "$and" in query:
-            query["$and"].extend(ownership_vis_clauses)
-        else:
-            query["$and"] = ownership_vis_clauses
+    _apply_ownership_visibility_filter(query, current_user)
 
     # Validation of sort fields
     if sort_by not in ["name", "google_rating", "review_count", "created_at", "category", "status", "lead_score", "ai_score"]:
@@ -764,8 +917,10 @@ async def bulk_delete(
 @router.get("/ids", response_model=LeadIdsResponse)
 async def get_lead_ids(
     keyword: Optional[str] = None,
+    search: Optional[str] = None,
     job_id: Optional[str] = None,
     city: Optional[str] = None,
+    location: Optional[str] = None,
     category: Optional[str] = None,
     has_website: Optional[bool] = None,
     has_phone: Optional[bool] = None,
@@ -776,15 +931,24 @@ async def get_lead_ids(
     is_auto_lead: Optional[bool] = None,
     visibility: Optional[str] = None,
     area: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
     current_user: UserInDB = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db)
 ):
     """Return every lead _id matching the same filters as GET /leads so the
     Leads page can "Select All" across all pages at once."""
+    user_id_alias = None
+    if assigned_to and "@" in assigned_to:
+        matched_user = await db["users"].find_one({"email": {"$regex": f"^{re.escape(assigned_to)}$", "$options": "i"}})
+        if matched_user:
+            user_id_alias = str(matched_user["_id"])
+
     query = build_lead_filters(
-        search_term=keyword,
+        search_term=keyword or search,
         job_id=job_id,
         city=city,
+        location=location,
         category=category,
         has_website=has_website,
         has_phone=has_phone,
@@ -794,23 +958,12 @@ async def get_lead_ids(
         assigned_to=assigned_to,
         is_auto_lead=is_auto_lead,
         visibility=visibility,
+        user_id_alias=user_id_alias,
         area=area,
+        date_from=date_from,
+        date_to=date_to,
     )
-    if current_user.role != "ADMIN":
-        ownership_vis_clauses = [
-            {
-                "$or": [
-                    {"user_id": current_user.id},
-                    {"assigned_to": current_user.id},
-                    {"assigned_user_email": current_user.email},
-                ]
-            },
-            {"visibility": {"$ne": "hidden"}},
-        ]
-        if "$and" in query:
-            query["$and"].extend(ownership_vis_clauses)
-        else:
-            query["$and"] = ownership_vis_clauses
+    _apply_ownership_visibility_filter(query, current_user)
 
     cursor = db["leads"].find(query, {"_id": 1})
     ids = []

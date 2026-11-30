@@ -131,7 +131,6 @@ function LeadsPageContent() {
   const urlCity = searchParams.get('city') || '';
   const urlArea = searchParams.get('area') || '';
   const urlCategory = searchParams.get('category');
-  const urlStatus = searchParams.get('status') || '';
   const urlDatePreset = (searchParams.get('date_preset') as DatePreset) || 'all';
   const urlDateFrom = searchParams.get('date_from') || '';
   const urlDateTo = searchParams.get('date_to') || '';
@@ -157,7 +156,6 @@ function LeadsPageContent() {
     area: urlArea,
   }));
   const [filterCategory, setFilterCategory] = useState(() => urlCategory || '');
-  const [filterStatus, setFilterStatus] = useState(() => urlStatus);
   const [filterAssignedTo, setFilterAssignedTo] = useState(() => urlAssignedTo);
   const [filterIsAutoLead, setFilterIsAutoLead] = useState<LeadSourceFilter>(() =>
     urlIsAutoLead === 'true' || urlIsAutoLead === 'auto'
@@ -588,7 +586,6 @@ function LeadsPageContent() {
     if (filterLocation.city) params.set('city', filterLocation.city);
     if (filterLocation.area) params.set('area', filterLocation.area);
     if (filterCategory) params.set('category', filterCategory);
-    if (filterStatus) params.set('status', filterStatus);
     if (filterAssignedTo) params.set('assigned_to', filterAssignedTo);
     if (filterIsAutoLead === 'auto') params.set('is_auto_lead', 'true');
     if (filterIsAutoLead === 'manual') params.set('is_auto_lead', 'false');
@@ -597,7 +594,7 @@ function LeadsPageContent() {
 
     const qs = params.toString();
     return `/dashboard/leads${qs ? `?${qs}` : ''}`;
-  }, [page, limit, debouncedSearch, activeSession?.job_id, datePreset, dateFrom, dateTo, filterLocation, filterCategory, filterStatus, filterAssignedTo, filterIsAutoLead, sortBy, sortOrder]);
+  }, [page, limit, debouncedSearch, activeSession?.job_id, datePreset, dateFrom, dateTo, filterLocation, filterCategory, filterAssignedTo, filterIsAutoLead, sortBy, sortOrder]);
 
   // Keep browser address bar synchronized with current filters & pagination
   useEffect(() => {
@@ -696,7 +693,6 @@ function LeadsPageContent() {
     setDateTo('');
     setFilterLocation(EMPTY_LOCATION);
     setFilterCategory('');
-    setFilterStatus('');
     setFilterAssignedTo('');
     setFilterIsAutoLead('all');
     setSortBy('created_at');
@@ -771,7 +767,6 @@ function LeadsPageContent() {
       if (filterLocation.city) params.append('city', filterLocation.city);
       if (filterLocation.area) params.append('area', filterLocation.area);
       if (filterCategory) params.append('category', filterCategory);
-      if (filterStatus) params.append('status', filterStatus);
       if (filterAssignedTo) params.append('assigned_to', filterAssignedTo);
       if (filterIsAutoLead === 'auto') params.append('is_auto_lead', 'true');
       if (filterIsAutoLead === 'manual') params.append('is_auto_lead', 'false');
@@ -784,7 +779,6 @@ function LeadsPageContent() {
       dateTo,
       filterLocation,
       filterCategory,
-      filterStatus,
       filterAssignedTo,
       filterIsAutoLead,
     ]
@@ -803,7 +797,6 @@ function LeadsPageContent() {
       dateTo,
       filterLocation,
       filterCategory,
-      filterStatus,
       filterAssignedTo,
       filterIsAutoLead,
       sortBy,
@@ -1018,7 +1011,6 @@ function LeadsPageContent() {
     if (filterLocation.city) f.city = filterLocation.city;
     if (filterLocation.area) f.area = filterLocation.area;
     if (filterCategory) f.category = filterCategory;
-    if (filterStatus) f.status = filterStatus;
     if (filterAssignedTo) f.assigned_to = filterAssignedTo;
     if (filterIsAutoLead === 'auto') f.is_auto_lead = true;
     if (filterIsAutoLead === 'manual') f.is_auto_lead = false;
@@ -1783,11 +1775,6 @@ function LeadsPageContent() {
           setFilterCategory(val);
           setPage(0);
         }}
-        status={filterStatus}
-        onStatusChange={(val) => {
-          setFilterStatus(val);
-          setPage(0);
-        }}
         assignedTo={currentAssignedFilterValue}
         onAssignedToChange={(val) => {
           setFilterAssignedTo(val);
@@ -1911,7 +1898,7 @@ function LeadsPageContent() {
           <Building2 className="w-12 h-12 text-slate-300 mb-3" />
           <h3 className="text-base font-bold text-slate-800">No leads found</h3>
           <p className="text-sm text-slate-400 mt-1 max-w-xs">Try adjusting your filters or keyword search, or click &ldquo;+ Add Lead&rdquo; to create one.</p>
-          {(searchQuery || datePreset !== 'all' || filterIsAutoLead !== 'all' || filterLocation.state || filterLocation.district || filterLocation.city || filterLocation.area || filterCategory || filterStatus || filterAssignedTo || activeSession) && (
+          {(searchQuery || datePreset !== 'all' || filterIsAutoLead !== 'all' || filterLocation.state || filterLocation.district || filterLocation.city || filterLocation.area || filterCategory || filterAssignedTo || activeSession) && (
             <button
               type="button"
               onClick={clearAllFilters}

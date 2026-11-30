@@ -6,7 +6,6 @@ import {
   X,
   Calendar,
   Tag,
-  CheckCircle2,
   UserCheck,
   RotateCcw,
   ChevronDown,
@@ -59,8 +58,6 @@ export interface LeadsFilterBarProps {
   onLocationChange: (value: LocationSelection) => void;
   category: string;
   onCategoryChange: (value: string) => void;
-  status: string;
-  onStatusChange: (value: string) => void;
   assignedTo: string;
   onAssignedToChange: (value: string) => void;
   isAdmin: boolean;
@@ -88,14 +85,6 @@ const DATE_PRESET_LABELS: Record<DatePreset, string> = {
   this_month: 'This Month',
   custom: 'Custom Range',
 };
-
-const DEFAULT_STATUS_OPTIONS = [
-  { value: 'new', label: 'New' },
-  { value: 'contacted', label: 'Contacted' },
-  { value: 'interested', label: 'Interested' },
-  { value: 'qualified', label: 'Qualified' },
-  { value: 'converted', label: 'Converted' },
-];
 
 function formatLocalYMD(d: Date): string {
   const y = d.getFullYear();
@@ -354,8 +343,6 @@ export default function LeadsFilterBar({
   onLocationChange,
   category,
   onCategoryChange,
-  status,
-  onStatusChange,
   assignedTo,
   onAssignedToChange,
   isAdmin,
@@ -399,22 +386,6 @@ export default function LeadsFilterBar({
     value: cat,
     label: cat,
   }));
-
-  const statusOptions = React.useMemo(() => {
-    const merged = [...DEFAULT_STATUS_OPTIONS];
-    const seen = new Set(merged.map((s) => s.value.toLowerCase()));
-    for (const s of filterOptions?.statuses || []) {
-      const clean = s.trim();
-      if (clean && !seen.has(clean.toLowerCase())) {
-        seen.add(clean.toLowerCase());
-        merged.push({
-          value: clean,
-          label: clean.charAt(0).toUpperCase() + clean.slice(1),
-        });
-      }
-    }
-    return merged;
-  }, [filterOptions?.statuses]);
 
   const userOptions = React.useMemo(() => {
     const list: { value: string; label: string }[] = [
@@ -472,7 +443,6 @@ export default function LeadsFilterBar({
     leadSource !== 'all' ||
     hasLocationFilter ||
     Boolean(category) ||
-    Boolean(status) ||
     Boolean(isAdmin && assignedTo) ||
     Boolean(activeSessionLabel);
 
@@ -762,36 +732,6 @@ export default function LeadsFilterBar({
           onChange={onCategoryChange}
         />
 
-        {/* Lead Status Filter */}
-        <div className="relative flex items-center">
-          <label htmlFor={`${baseId}-status`} className="sr-only">
-            Lead Status
-          </label>
-          <CheckCircle2
-            className={`w-3.5 h-3.5 absolute left-3 pointer-events-none ${
-              status ? 'text-blue-600' : 'text-slate-400'
-            }`}
-          />
-          <select
-            id={`${baseId}-status`}
-            value={status}
-            onChange={(e) => onStatusChange(e.target.value)}
-            className={`h-10 pl-8 pr-7 rounded-xl border text-xs font-semibold outline-none cursor-pointer transition-all shadow-2xs appearance-none ${
-              status
-                ? 'bg-blue-50/90 border-blue-300 text-blue-700'
-                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <option value="">All Statuses</option>
-            {statusOptions.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-          <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 pointer-events-none" />
-        </div>
-
         {/* Assigned To Filter (Admin Only) */}
         {isAdmin && (
           <SearchableDropdown
@@ -895,19 +835,6 @@ export default function LeadsFilterBar({
                 type="button"
                 onClick={() => onCategoryChange('')}
                 aria-label="Remove category filter"
-                className="hover:text-blue-900 p-0.5 cursor-pointer"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            </span>
-          )}
-          {status && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-50 text-blue-700 border border-blue-200/70 rounded-lg text-xs font-semibold">
-              Status: {statusOptions.find((s) => s.value.toLowerCase() === status.toLowerCase())?.label || status}
-              <button
-                type="button"
-                onClick={() => onStatusChange('')}
-                aria-label="Remove status filter"
                 className="hover:text-blue-900 p-0.5 cursor-pointer"
               >
                 <X className="w-3 h-3" />

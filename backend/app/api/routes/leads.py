@@ -302,6 +302,8 @@ def _apply_ownership_visibility_filter(query: dict, current_user: UserInDB) -> d
 def build_lead_filters(
     search_term: Optional[str] = None,
     job_id: Optional[str] = None,
+    state: Optional[str] = None,
+    district: Optional[str] = None,
     city: Optional[str] = None,
     location: Optional[str] = None,
     category: Optional[str] = None,
@@ -464,12 +466,41 @@ def build_lead_filters(
             ]
         })
 
+    if state and state.strip():
+        st_regex = {"$regex": f"^\\s*{re.escape(state.strip())}\\s*$", "$options": "i"}
+        filter_clauses.append({
+            "$or": [
+                {"state": st_regex},
+                {"auto_scraped_state": st_regex},
+            ]
+        })
+
+    if district and district.strip():
+        dist_regex = {"$regex": f"^\\s*{re.escape(district.strip())}\\s*$", "$options": "i"}
+        filter_clauses.append({
+            "$or": [
+                {"district": dist_regex},
+                {"auto_scraped_district": dist_regex},
+                {
+                    "$and": [
+                        {"district": {"$in": [None, ""]}},
+                        {"auto_scraped_district": {"$in": [None, ""]}},
+                        {"$or": [{"city": dist_regex}, {"auto_scraped_city": dist_regex}]},
+                    ]
+                },
+            ]
+        })
+
     if location and location.strip():
         loc_regex = {"$regex": re.escape(location.strip()), "$options": "i"}
         filter_clauses.append({
             "$or": [
                 {"city": loc_regex},
+                {"auto_scraped_city": loc_regex},
+                {"district": loc_regex},
+                {"auto_scraped_district": loc_regex},
                 {"state": loc_regex},
+                {"auto_scraped_state": loc_regex},
                 {"area": loc_regex},
                 {"auto_scraped_area": loc_regex},
                 {"search_area": loc_regex},
@@ -486,15 +517,21 @@ def build_lead_filters(
             date_range["$lte"] = parsed_date_to
         filter_clauses.append({"created_at": date_range})
 
+    # City filter (matches both scraped city and auto_scraped_city)
+    if city and city.strip():
+        city_regex = {"$regex": re.escape(city.strip()), "$options": "i"}
+        filter_clauses.append({
+            "$or": [
+                {"city": city_regex},
+                {"auto_scraped_city": city_regex},
+            ]
+        })
+
     if filter_clauses:
         query["$and"] = filter_clauses
 
     if visibility:
         query["visibility"] = visibility
-
-    # City filter
-    if city and city.strip():
-        query["city"] = {"$regex": re.escape(city.strip()), "$options": "i"}
 
     # Category filter
     if category and category.strip():
@@ -665,6 +702,85 @@ async def get_lead_filter_options(
     }
 
 
+def _first_non_empty_expr(*fields: str) -> dict:
+    """Build a MongoDB $cond chain returning the first non-empty string field."""
+    expr: Any = ""
+    for f in reversed(fields):
+        expr = {
+            "$cond": [
+                {"$and": [{"$ne": [f, None]}, {"$ne": [f, ""]}]},
+                f,
+                expr,
+            ]
+        }
+    return expr
+
+
+@router.get("/location-hierarchy")
+async def get_location_hierarchy(
+    state: Optional[str] = None,
+    district: Optional[str] = None,
+    city: Optional[str] = None,
+    current_user: UserInDB = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Return cascading location options (State -> District -> City -> Area) from existing leads."""
+    base_match = _apply_ownership_visibility_filter({}, current_user)
+
+    # Apply parent filters to narrow down child locations dynamically
+    parent_query = build_lead_filters(
+        state=state,
+        district=district,
+        city=city,
+    )
+    if parent_query:
+        if "$and" in base_match:
+            base_match["$and"].extend(parent_query.get("$and", []))
+        else:
+            base_match = {**parent_query, **base_match}
+            if "$and" in parent_query and "$and" in base_match:
+                base_match["$and"] = parent_query["$and"] + base_match.get("$and", [])
+
+    if not state:
+        level = "state"
+        target_expr = _first_non_empty_expr("$state", "$auto_scraped_state")
+    elif not district:
+        level = "district"
+        target_expr = _first_non_empty_expr("$district", "$auto_scraped_district", "$city", "$auto_scraped_city")
+    elif not city:
+        level = "city"
+        target_expr = _first_non_empty_expr("$city", "$auto_scraped_city", "$district", "$auto_scraped_district")
+    else:
+        level = "area"
+        target_expr = _first_non_empty_expr("$auto_scraped_area", "$area", "$search_area")
+
+    pipeline = [
+        {"$match": base_match},
+        {"$project": {"loc_val": {"$trim": {"input": {"$toString": target_expr}}}}},
+        {"$match": {"loc_val": {"$nin": [None, ""]}}},
+        {"$group": {"_id": "$loc_val", "count": {"$sum": 1}}},
+        {"$sort": {"_id": 1}},
+        {"$limit": 300},
+    ]
+
+    raw = await db["leads"].aggregate(pipeline).to_list(300)
+
+    # Case-insensitive deduplication preserving highest count casing
+    merged: dict = {}
+    for r in raw:
+        name = str(r.get("_id") or "").strip()
+        if not name:
+            continue
+        key = name.lower()
+        if key not in merged:
+            merged[key] = {"name": name, "count": r.get("count", 0)}
+        else:
+            merged[key]["count"] += r.get("count", 0)
+
+    items = sorted(merged.values(), key=lambda x: x["name"].lower())
+    return {"level": level, "items": items}
+
+
 # Register both "" and "/" so GET /api/v1/leads (no trailing slash) resolves
 # directly instead of issuing a 307 redirect. Behind nginx the redirect gets
 # rewritten to /api/v1/api/v1/leads/ (double prefix) and 404s, which made the
@@ -677,6 +793,8 @@ async def get_leads(
     search: Optional[str] = None,
     keyword: Optional[str] = None,  # Alias for search
     job_id: Optional[str] = None,  # Filter leads belonging to a specific search session
+    state: Optional[str] = None,
+    district: Optional[str] = None,
     city: Optional[str] = None,
     location: Optional[str] = None,
     category: Optional[str] = None,
@@ -708,6 +826,8 @@ async def get_leads(
     query = build_lead_filters(
         search_term=search_term,
         job_id=job_id,
+        state=state,
+        district=district,
         city=city,
         location=location,
         category=category,
@@ -919,6 +1039,8 @@ async def get_lead_ids(
     keyword: Optional[str] = None,
     search: Optional[str] = None,
     job_id: Optional[str] = None,
+    state: Optional[str] = None,
+    district: Optional[str] = None,
     city: Optional[str] = None,
     location: Optional[str] = None,
     category: Optional[str] = None,
@@ -947,6 +1069,8 @@ async def get_lead_ids(
     query = build_lead_filters(
         search_term=keyword or search,
         job_id=job_id,
+        state=state,
+        district=district,
         city=city,
         location=location,
         category=category,

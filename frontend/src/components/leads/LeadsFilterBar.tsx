@@ -5,7 +5,6 @@ import {
   Search,
   X,
   Calendar,
-  MapPin,
   Tag,
   CheckCircle2,
   UserCheck,
@@ -16,6 +15,10 @@ import {
   UserPlus,
   Layers,
 } from 'lucide-react';
+import HierarchicalLocationDropdown, {
+  EMPTY_LOCATION,
+  LocationSelection,
+} from './HierarchicalLocationDropdown';
 
 export type LeadSourceFilter = 'all' | 'manual' | 'auto';
 export type DatePreset =
@@ -52,8 +55,8 @@ export interface LeadsFilterBarProps {
   onDateChange: (preset: DatePreset, from: string, to: string) => void;
   leadSource: LeadSourceFilter;
   onLeadSourceChange: (source: LeadSourceFilter) => void;
-  location: string;
-  onLocationChange: (value: string) => void;
+  location: LocationSelection;
+  onLocationChange: (value: LocationSelection) => void;
   category: string;
   onCategoryChange: (value: string) => void;
   status: string;
@@ -392,11 +395,6 @@ export default function LeadsFilterBar({
     };
   }, [dateOpen]);
 
-  const locationOptions = (filterOptions?.locations || []).map((loc) => ({
-    value: loc,
-    label: loc,
-  }));
-
   const categoryOptions = (filterOptions?.categories || []).map((cat) => ({
     value: cat,
     label: cat,
@@ -455,12 +453,24 @@ export default function LeadsFilterBar({
     return DATE_PRESET_LABELS[datePreset];
   }, [datePreset, dateFrom, dateTo]);
 
+  const hasLocationFilter = Boolean(
+    location.state || location.district || location.city || location.area
+  );
+  const locationChipLabel = [
+    location.state,
+    location.district,
+    location.city,
+    location.area,
+  ]
+    .filter(Boolean)
+    .join(' › ');
+
   const isDateActive = datePreset !== 'all' || Boolean(dateFrom || dateTo);
   const hasAnyFilter =
     Boolean(searchQuery.trim()) ||
     isDateActive ||
     leadSource !== 'all' ||
-    Boolean(location) ||
+    hasLocationFilter ||
     Boolean(category) ||
     Boolean(status) ||
     Boolean(isAdmin && assignedTo) ||
@@ -733,16 +743,9 @@ export default function LeadsFilterBar({
           )}
         </div>
 
-        {/* Location Filter */}
-        <SearchableDropdown
-          id={`${baseId}-location`}
-          label="Location"
-          placeholder="Search city, state, area..."
-          allLabel="All Locations"
+        {/* Hierarchical Location Filter (State -> District -> City -> Area) */}
+        <HierarchicalLocationDropdown
           value={location}
-          options={locationOptions}
-          icon={<MapPin className="w-3.5 h-3.5" />}
-          allowCustomText
           onChange={onLocationChange}
         />
 
@@ -872,12 +875,12 @@ export default function LeadsFilterBar({
               </button>
             </span>
           )}
-          {location && (
+          {hasLocationFilter && (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-50 text-blue-700 border border-blue-200/70 rounded-lg text-xs font-semibold">
-              Location: {location}
+              Location: {locationChipLabel}
               <button
                 type="button"
-                onClick={() => onLocationChange('')}
+                onClick={() => onLocationChange(EMPTY_LOCATION)}
                 aria-label="Remove location filter"
                 className="hover:text-blue-900 p-0.5 cursor-pointer"
               >

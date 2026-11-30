@@ -56,6 +56,10 @@ import LeadsFilterBar, {
   LeadFilterOptions,
   LeadSourceFilter,
 } from '@/src/components/leads/LeadsFilterBar';
+import {
+  EMPTY_LOCATION,
+  LocationSelection,
+} from '@/src/components/leads/HierarchicalLocationDropdown';
 
 // Dynamically import heavy drawer and modals to keep the initial page chunk light and fast
 const LeadAnalysisDrawer = dynamic(() => import('@/src/components/leads/LeadAnalysisDrawer'), { ssr: false });
@@ -122,7 +126,10 @@ function LeadsPageContent() {
   const urlPage = searchParams.get('page');
   const urlLimit = searchParams.get('limit');
   const urlSearch = searchParams.get('keyword') || searchParams.get('search');
-  const urlLocation = searchParams.get('location') || searchParams.get('city');
+  const urlState = searchParams.get('state') || '';
+  const urlDistrict = searchParams.get('district') || '';
+  const urlCity = searchParams.get('city') || '';
+  const urlArea = searchParams.get('area') || '';
   const urlCategory = searchParams.get('category');
   const urlStatus = searchParams.get('status') || '';
   const urlDatePreset = (searchParams.get('date_preset') as DatePreset) || 'all';
@@ -143,7 +150,12 @@ function LeadsPageContent() {
   const [datePreset, setDatePreset] = useState<DatePreset>(() => urlDatePreset);
   const [dateFrom, setDateFrom] = useState(() => urlDateFrom);
   const [dateTo, setDateTo] = useState(() => urlDateTo);
-  const [filterLocation, setFilterLocation] = useState(() => urlLocation || '');
+  const [filterLocation, setFilterLocation] = useState<LocationSelection>(() => ({
+    state: urlState,
+    district: urlDistrict,
+    city: urlCity,
+    area: urlArea,
+  }));
   const [filterCategory, setFilterCategory] = useState(() => urlCategory || '');
   const [filterStatus, setFilterStatus] = useState(() => urlStatus);
   const [filterAssignedTo, setFilterAssignedTo] = useState(() => urlAssignedTo);
@@ -571,7 +583,10 @@ function LeadsPageContent() {
     if (datePreset && datePreset !== 'all') params.set('date_preset', datePreset);
     if (dateFrom) params.set('date_from', dateFrom);
     if (dateTo) params.set('date_to', dateTo);
-    if (filterLocation) params.set('location', filterLocation);
+    if (filterLocation.state) params.set('state', filterLocation.state);
+    if (filterLocation.district) params.set('district', filterLocation.district);
+    if (filterLocation.city) params.set('city', filterLocation.city);
+    if (filterLocation.area) params.set('area', filterLocation.area);
     if (filterCategory) params.set('category', filterCategory);
     if (filterStatus) params.set('status', filterStatus);
     if (filterAssignedTo) params.set('assigned_to', filterAssignedTo);
@@ -679,7 +694,7 @@ function LeadsPageContent() {
     setDatePreset('all');
     setDateFrom('');
     setDateTo('');
-    setFilterLocation('');
+    setFilterLocation(EMPTY_LOCATION);
     setFilterCategory('');
     setFilterStatus('');
     setFilterAssignedTo('');
@@ -751,7 +766,10 @@ function LeadsPageContent() {
       if (debouncedSearch.trim()) params.append('keyword', debouncedSearch.trim());
       if (isoFrom) params.append('date_from', isoFrom);
       if (isoTo) params.append('date_to', isoTo);
-      if (filterLocation) params.append('location', filterLocation);
+      if (filterLocation.state) params.append('state', filterLocation.state);
+      if (filterLocation.district) params.append('district', filterLocation.district);
+      if (filterLocation.city) params.append('city', filterLocation.city);
+      if (filterLocation.area) params.append('area', filterLocation.area);
       if (filterCategory) params.append('category', filterCategory);
       if (filterStatus) params.append('status', filterStatus);
       if (filterAssignedTo) params.append('assigned_to', filterAssignedTo);
@@ -995,7 +1013,10 @@ function LeadsPageContent() {
     if (debouncedSearch.trim()) f.keyword = debouncedSearch.trim();
     if (isoFrom) f.date_from = isoFrom;
     if (isoTo) f.date_to = isoTo;
-    if (filterLocation) f.location = filterLocation;
+    if (filterLocation.state) f.state = filterLocation.state;
+    if (filterLocation.district) f.district = filterLocation.district;
+    if (filterLocation.city) f.city = filterLocation.city;
+    if (filterLocation.area) f.area = filterLocation.area;
     if (filterCategory) f.category = filterCategory;
     if (filterStatus) f.status = filterStatus;
     if (filterAssignedTo) f.assigned_to = filterAssignedTo;
@@ -1890,7 +1911,7 @@ function LeadsPageContent() {
           <Building2 className="w-12 h-12 text-slate-300 mb-3" />
           <h3 className="text-base font-bold text-slate-800">No leads found</h3>
           <p className="text-sm text-slate-400 mt-1 max-w-xs">Try adjusting your filters or keyword search, or click &ldquo;+ Add Lead&rdquo; to create one.</p>
-          {(searchQuery || datePreset !== 'all' || filterIsAutoLead !== 'all' || filterLocation || filterCategory || filterStatus || filterAssignedTo || activeSession) && (
+          {(searchQuery || datePreset !== 'all' || filterIsAutoLead !== 'all' || filterLocation.state || filterLocation.district || filterLocation.city || filterLocation.area || filterCategory || filterStatus || filterAssignedTo || activeSession) && (
             <button
               type="button"
               onClick={clearAllFilters}

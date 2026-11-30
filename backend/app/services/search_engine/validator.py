@@ -1,6 +1,7 @@
 import logging
 from typing import Tuple
 import numpy as np
+from .storage import find_toll_free_number
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +152,10 @@ class Validator:
         """
         Returns (is_valid, reason).
         """
+        toll_free_phone = find_toll_free_number(data)
+        if toll_free_phone:
+            return False, f"Toll-free phone number detected ({toll_free_phone})"
+
         category = data.get("category", "")
         name = data.get("name", "")
         

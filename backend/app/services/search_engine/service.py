@@ -266,6 +266,12 @@ class SearchService:
                                 logger.info(f"[SERVICE] Cap filter skipped {data.get('name')}")
                                 await self.progress.log(job_id, stage="REJECTED_CAP", message=f"Lead skipped due to Cap filter ({target_cap}): {data.get('name')}")
                                 await search_ws_manager.broadcast_event(job_id, "lead_failed", data={"reason": f"Target Cap Mismatch ({target_cap})", "business": data})
+                            elif status == "REJECTED_TOLL_FREE":
+                                counters['accepted'] -= 1
+                                counters['rejected'] += 1
+                                logger.info(f"[SERVICE] Toll-free filter skipped {data.get('name')}")
+                                await self.progress.log(job_id, stage="REJECTED_TOLL_FREE", message=f"Lead skipped due to toll-free phone number: {data.get('name')}")
+                                await search_ws_manager.broadcast_event(job_id, "lead_failed", data={"reason": "Toll-free phone number excluded", "business": data})
                             elif status == "ERROR":
                                 counters['accepted'] -= 1
                                 counters['rejected'] += 1

@@ -106,7 +106,87 @@ KUTCH_LOCALITIES_CATALOG = [
     {"city": "Dholavira", "locality": "UNESCO Harappan Site & Khadir Bet", "zone": "World Heritage Circuit"},
     {"city": "Kutch", "locality": "Road to Heaven (White Rann Highway)", "zone": "Scenic Highway Tourism"},
     {"city": "Bhachau", "locality": "Main Bazar & National Highway", "zone": "East Kutch"},
-    {"city": "Rapar", "locality": "Rapar Town & Pragpar", "zone": "East Kutch"}
+    {"city": "Rapar", "locality": "Rapar Town & Pragpar", "zone": "East Kutch"},
+
+    # 9. Batch 1: Bhuj - Urban Core & Heritage (Central Kutch / Banni)
+    {"city": "Bhuj", "locality": "Bhid Gate Area", "zone": "Banni / Central Kutch"},
+    {"city": "Bhuj", "locality": "Old Dhatia Falia", "zone": "Banni / Central Kutch"},
+    {"city": "Bhuj", "locality": "Lal Tekri", "zone": "Banni / Central Kutch"},
+    {"city": "Bhuj", "locality": "Vijay Nagar", "zone": "Banni / Central Kutch"},
+    {"city": "Bhuj", "locality": "Anjani Nagar", "zone": "Banni / Central Kutch"},
+    {"city": "Bhuj", "locality": "Ghanashyam Nagar", "zone": "Banni / Central Kutch"},
+    {"city": "Bhuj", "locality": "Indira Nagar", "zone": "Banni / Central Kutch"},
+    {"city": "Bhuj", "locality": "Gujarat Housing Board", "zone": "Banni / Central Kutch"},
+    {"city": "Bhuj", "locality": "Banker's Colony", "zone": "Banni / Central Kutch"},
+    {"city": "Bhuj", "locality": "Bhujiyo Dungar / Smritivan Area", "zone": "Banni / Central Kutch"},
+    {"city": "Bhuj", "locality": "RTO Relocation Site", "zone": "Banni / Central Kutch"},
+
+    # 10. Batch 2: Bhuj - Eastern & Peripheral Expansion (Central Kutch / Banni)
+    {"city": "Bhuj", "locality": "New Bhuj", "zone": "Banni / Central Kutch"},
+    {"city": "Bhuj", "locality": "Madhapar", "zone": "Banni / Central Kutch"},
+    {"city": "Bhuj", "locality": "Bhujodi", "zone": "Banni / Central Kutch"},
+    {"city": "Bhuj", "locality": "Kukma", "zone": "Banni / Central Kutch"},
+
+    # 11. Batch 3: Gandhidham - Residential & Central-North Sectors (Kanthi / East Kutch)
+    {"city": "Gandhidham", "locality": "Rotary Circle Area", "zone": "Kanthi / East Kutch"},
+    {"city": "Gandhidham", "locality": "Sector 12/B", "zone": "Kanthi / East Kutch"},
+    {"city": "Gandhidham", "locality": "Sapnanagar", "zone": "Kanthi / East Kutch"},
+    {"city": "Gandhidham", "locality": "Shakti Nagar", "zone": "Kanthi / East Kutch"},
+    {"city": "Gandhidham", "locality": "Lilashah Nagar", "zone": "Kanthi / East Kutch"},
+    {"city": "Gandhidham", "locality": "Apna Nagar", "zone": "Kanthi / East Kutch"},
+    {"city": "Gandhidham", "locality": "Gujarat Housing Board", "zone": "Kanthi / East Kutch"},
+
+    # 12. Batch 4: Gandhidham - Industrial, Railway & Port Fringe (Kanthi / East Kutch)
+    {"city": "Gandhidham", "locality": "Railway Colony", "zone": "Kanthi / East Kutch"},
+    {"city": "Gandhidham", "locality": "T.B.Z.", "zone": "Kanthi / East Kutch"},
+    {"city": "Gandhidham", "locality": "Gandhidham-I Industrial Area", "zone": "Kanthi / East Kutch"},
+    {"city": "Gandhidham", "locality": "IFFCO Colony", "zone": "Kanthi / East Kutch"},
+
+    # 13. Batch 5: Adipur, Antarjal & Galpadar Urban Corridor (Kanthi / East Kutch)
+    {"city": "Adipur", "locality": "DC-3 Area", "zone": "Kanthi / East Kutch"},
+    {"city": "Adipur", "locality": "Maitri School / Adarsh Maha Vidyalaya Precinct", "zone": "Kanthi / East Kutch"},
+    {"city": "Adipur", "locality": "Ward 5-A & 5-B Area", "zone": "Kanthi / East Kutch"},
+    {"city": "Adipur", "locality": "Ward 6-A & 6-B Area", "zone": "Kanthi / East Kutch"},
+    {"city": "Antarjal", "locality": "Antarjal Town Core", "zone": "Kanthi / East Kutch"},
+    {"city": "Antarjal", "locality": "Antarjal Concept Plan Zone", "zone": "Kanthi / East Kutch"},
+    {"city": "Galpadar", "locality": "Galpadar Urban Settlement", "zone": "Kanthi / East Kutch"},
+    {"city": "Galpadar", "locality": "Kandla Airport Vicinity", "zone": "Kanthi / East Kutch"},
+
+    # 14. Batch 6: Kandla (Kanthi / Gulf of Kutch Coast)
+    {"city": "Kandla", "locality": "Port Residential & Timber Market Zone", "zone": "Kanthi / Gulf of Kutch Coast"},
+
+    # 15. Batch 7: Anjar (Kanthi / East Kutch)
+    {"city": "Anjar", "locality": "Old Town & Heritage Core", "zone": "Kanthi / East Kutch"},
+    {"city": "Anjar", "locality": "Devaliya Gate Circle Area", "zone": "Kanthi / East Kutch"},
+    {"city": "Anjar", "locality": "Anjar Industrial & Manufacturing Zone", "zone": "Kanthi / East Kutch"},
+    {"city": "Anjar", "locality": "Meghpar Kumbhardi", "zone": "Kanthi / East Kutch"},
+    {"city": "Anjar", "locality": "Varsamedi", "zone": "Kanthi / East Kutch"},
+
+    # 16. Batch 8: Mundra (Kanthi / Gulf of Kutch Coast)
+    {"city": "Mundra", "locality": "Bhadreshwar Precinct", "zone": "Kanthi / Gulf of Kutch Coast"},
+
+    # 17. Batch 9: Mandvi - Town & Coastal Heritage (Kanthi / Gulf of Kutch Coast)
+    {"city": "Mandvi", "locality": "Brahmapuri & Old Fort Wall Area", "zone": "Kanthi / Gulf of Kutch Coast"},
+    {"city": "Mandvi", "locality": "Rukmavati Riverfront", "zone": "Kanthi / Gulf of Kutch Coast"},
+    {"city": "Mandvi", "locality": "Layja Road & Shitla Mata Temple Area", "zone": "Kanthi / Gulf of Kutch Coast"},
+    {"city": "Mandvi", "locality": "Vijay Vilas Palace Precinct", "zone": "Kanthi / Gulf of Kutch Coast"},
+
+    # 18. Batch 10: Mandvi - Rural & Interior Belt (Kanthi / Gulf of Kutch Coast)
+    {"city": "Mandvi", "locality": "Nagalpur", "zone": "Kanthi / Gulf of Kutch Coast"},
+    {"city": "Mandvi", "locality": "Moti Rayan", "zone": "Kanthi / Gulf of Kutch Coast"},
+    {"city": "Mandvi", "locality": "Bidada", "zone": "Kanthi / Gulf of Kutch Coast"},
+    {"city": "Mandvi", "locality": "Gadhsisa", "zone": "Kanthi / Gulf of Kutch Coast"},
+
+    # 19. Batch 11: Bhachau & Rapar (Wagad)
+    {"city": "Bhachau", "locality": "Samakhiari (Samakhiali) Junction Area", "zone": "Wagad"},
+    {"city": "Bhachau", "locality": "Lakadiya", "zone": "Wagad"},
+    {"city": "Bhachau", "locality": "Adhoi", "zone": "Wagad"},
+    {"city": "Bhachau", "locality": "Chobari", "zone": "Wagad"},
+    {"city": "Rapar", "locality": "Adesar", "zone": "Wagad"},
+
+    # 20. Batch 12: Nakhatrana & Lakhpat (Banni & Makpat / Northwestern Kutch)
+    {"city": "Nakhatrana", "locality": "Chari-Dhand / Banni Fringe", "zone": "Banni / Makpat"},
+    {"city": "Lakhpat", "locality": "Panandhro Mine & Power Corridor", "zone": "Makpat / Northwestern Kutch"},
 ]
 
 # Targeted Tourism & Tour Guide keywords prioritized for Kutch

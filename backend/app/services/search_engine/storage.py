@@ -6,9 +6,12 @@ from app.utils.text_cleaning import clean_business_or_lead_name
 from datetime import datetime, timezone
 import logging
 
+from typing import Optional
+
 logger = logging.getLogger(__name__)
 
 _PHONE_PLACEHOLDERS = ("null", "undefined", "n/a", "-", "unknown", "none", "--")
+TOLL_FREE_PREFIXES = ("800", "833", "844", "855", "866", "877", "888")
 
 
 def _extract_phone_values(value):
@@ -53,6 +56,45 @@ def _collect_phones(data: dict):
             seen.add(digits)
             unique.append(s)
     return unique
+
+
+def is_toll_free_number(phone: str) -> bool:
+    """
+    Returns True if the phone number matches a toll-free prefix
+    (800, 833, 844, 855, 866, 877, 888) in NANP or international formats.
+    """
+    if not phone:
+        return False
+    digits = re.sub(r"\D", "", str(phone))
+    if not digits:
+        return False
+
+    if digits.startswith("00") and len(digits) > 10:
+        digits = digits[2:]
+
+    if len(digits) == 11 and digits.startswith("1"):
+        subscriber = digits[1:]
+    elif len(digits) == 10:
+        if digits.startswith("1800"):
+            return True
+        subscriber = digits
+    else:
+        return False
+
+    return subscriber[:3] in TOLL_FREE_PREFIXES
+
+
+def find_toll_free_number(data: dict) -> Optional[str]:
+    """
+    Inspects all phone-like fields in a lead dictionary and returns the first
+    toll-free number found, or None if none are toll-free.
+    """
+    if not isinstance(data, dict):
+        return None
+    for phone in _collect_phones(data):
+        if is_toll_free_number(phone):
+            return phone
+    return None
 
 
 class Storage:
@@ -119,7 +161,7 @@ class Storage:
     async def save_lead(self, job_id: str, raw_data: dict, area: str = None, city: str = None, state: str = None, country: str = None, user_id: str = None, target_cap: str = "ALL", provider: str = "Google Maps", requested_provider: str = None) -> str:
         """
         Saves an extracted business lead to the database.
-        Returns one of: "INSERTED", "DUPLICATE", "REJECTED_CAP", "ERROR".
+        Returns one of: "INSERTED", "DUPLICATE", "REJECTED_CAP", "REJECTED_TOLL_FREE", "ERROR".
         Uses MongoDB transactions if available.
         """
         db = get_db()
@@ -151,6 +193,14 @@ class Storage:
 
             # Collect ALL discovered phone numbers into the standard `phones` array.
             phones = _collect_phones(data)
+            for p in phones:
+                if is_toll_free_number(p):
+                    logger.info(
+                        f"[STORAGE] Rejected toll-free lead '{data.get('name')}' "
+                        f"(phone={p})"
+                    )
+                    return "REJECTED_TOLL_FREE"
+
             phone = phones[0] if phones else None
             phone_digits = re.sub(r'\D', '', phone) if phone else None
             logger.info(

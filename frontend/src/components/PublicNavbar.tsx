@@ -3,7 +3,9 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowRight, Menu, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Menu, X } from 'lucide-react';
+
+const AUTH_ROUTES = ['/login', '/register', '/forgot-password', '/reset-password'];
 
 const NAV_LINKS = [
   { label: 'Features', href: '/#features' },
@@ -17,6 +19,7 @@ const NAV_LINKS = [
 export default function PublicNavbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const pathname = usePathname();
+  const isAuthPage = AUTH_ROUTES.includes(pathname ?? '');
   const isLogin = pathname === '/login';
   const isRegister = pathname === '/register';
 
@@ -51,25 +54,37 @@ export default function PublicNavbar() {
           </nav>
 
           <div className="flex items-center gap-2.5 sm:gap-3">
-            <Link
-              href="/login"
-              aria-current={isLogin ? 'page' : undefined}
-              className={`hidden sm:inline-flex px-4 py-2 text-sm font-semibold rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f] ${
-                isLogin
-                  ? 'text-[#c1121f] bg-[#c1121f]/10'
-                  : 'text-slate-700 hover:text-slate-900 hover:bg-slate-100/70'
-              }`}
-            >
-              Sign in
-            </Link>
-            <Link
-              href="/register"
-              aria-current={isRegister ? 'page' : undefined}
-              className="inline-flex items-center justify-center px-4 py-2 text-sm font-bold rounded-xl text-white bg-[#c1121f] hover:bg-[#a00d18] shadow-md shadow-[#c1121f]/20 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#c1121f]"
-            >
-              Get Started
-              <ArrowRight className="ml-1.5 w-4 h-4" aria-hidden="true" />
-            </Link>
+            {isAuthPage ? (
+              <Link
+                href="/"
+                className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f]"
+              >
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                Back to Home
+              </Link>
+            ) : (
+              <>
+                <Link
+                  href="/login"
+                  aria-current={isLogin ? 'page' : undefined}
+                  className={`hidden sm:inline-flex px-4 py-2 text-sm font-semibold rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f] ${
+                    isLogin
+                      ? 'text-[#c1121f] bg-[#c1121f]/10'
+                      : 'text-slate-700 hover:text-slate-900 hover:bg-slate-100/70'
+                  }`}
+                >
+                  Sign in
+                </Link>
+                <Link
+                  href="/register"
+                  aria-current={isRegister ? 'page' : undefined}
+                  className="inline-flex items-center justify-center px-4 py-2 text-sm font-bold rounded-xl text-white bg-[#c1121f] hover:bg-[#a00d18] shadow-md shadow-[#c1121f]/20 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#c1121f]"
+                >
+                  Get Started
+                  <ArrowRight className="ml-1.5 w-4 h-4" aria-hidden="true" />
+                </Link>
+              </>
+            )}
 
             <button
               type="button"
@@ -103,17 +118,28 @@ export default function PublicNavbar() {
             ))}
           </nav>
           <div className="pt-2 border-t border-slate-100 flex flex-col gap-2">
-            <Link
-              href="/login"
-              onClick={() => setMobileMenuOpen(false)}
-              className={`w-full text-center px-4 py-2.5 text-sm font-semibold rounded-xl border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f] ${
-                isLogin
-                  ? 'border-[#c1121f]/30 text-[#c1121f] bg-[#c1121f]/5'
-                  : 'border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              Sign in
-            </Link>
+            {isAuthPage ? (
+              <Link
+                href="/"
+                onClick={() => setMobileMenuOpen(false)}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f]"
+              >
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                Back to Home
+              </Link>
+            ) : (
+              <Link
+                href="/login"
+                onClick={() => setMobileMenuOpen(false)}
+                className={`w-full text-center px-4 py-2.5 text-sm font-semibold rounded-xl border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f] ${
+                  isLogin
+                    ? 'border-[#c1121f]/30 text-[#c1121f] bg-[#c1121f]/5'
+                    : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Sign in
+              </Link>
+            )}
           </div>
         </div>
       )}

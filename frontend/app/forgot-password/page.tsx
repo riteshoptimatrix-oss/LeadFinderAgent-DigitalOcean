@@ -12,24 +12,32 @@ import AuthFooter from '@/src/components/AuthFooter';
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
+  const [userNotFound, setUserNotFound] = useState(false);
   const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setUserNotFound(false);
     setSuccess('');
 
-    if (!email.trim()) {
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
       setError('Please enter your email address.');
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError('Please enter a valid email address.');
       return;
     }
 
     setLoading(true);
 
     try {
-      const response = await api.post('/auth/forgot-password', { email });
-      setSuccess(response.data.message || 'If an account with that email exists, a password reset link has been sent.');
+      const response = await api.post('/auth/forgot-password', { email: trimmedEmail });
+      setSuccess(response.data.message || 'A password reset link has been sent to your email address.');
       setEmail('');
     } catch (err) {
       if (err instanceof AxiosError && err.response) {
@@ -39,6 +47,9 @@ export default function ForgotPasswordPage() {
           errMsg = data.error.message;
         } else if (data.detail) {
           errMsg = typeof data.detail === 'string' ? data.detail : errMsg;
+        }
+        if (err.response.status === 404) {
+          setUserNotFound(true);
         }
         setError(errMsg);
       } else {
@@ -68,7 +79,17 @@ export default function ForgotPasswordPage() {
             {error && (
               <div className="p-4 text-sm text-red-700 bg-red-50 rounded-xl border border-red-100 flex items-start gap-3 animate-fade-in">
                 <span className="w-1.5 h-1.5 mt-1.5 rounded-full bg-red-500 shrink-0" />
-                <p>{error}</p>
+                <div className="space-y-1.5">
+                  <p>{error}</p>
+                  {userNotFound && (
+                    <Link
+                      href="/register"
+                      className="inline-flex items-center gap-1 font-bold text-[#c1121f] hover:text-[#a00d18] underline underline-offset-4"
+                    >
+                      Create a new account <ArrowRight className="w-3.5 h-3.5" />
+                    </Link>
+                  )}
+                </div>
               </div>
             )}
 

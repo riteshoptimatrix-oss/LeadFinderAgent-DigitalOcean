@@ -24,24 +24,31 @@ function ResetPasswordForm() {
   const [tokenValid, setTokenValid] = useState<boolean | null>(null);
 
   useEffect(() => {
-    if (!token) {
-      setError('Invalid password reset link. Token is missing.');
-      setTokenValid(false);
+    if (!token || !token.trim()) {
+      router.replace('/forgot-password');
       return;
     }
-    
+
+    let cancelled = false;
     const validateToken = async () => {
       try {
-        await api.get(`/auth/validate-reset-token?token=${token}`);
-        setTokenValid(true);
-      } catch (err: any) {
-        setError('Reset link expired or invalid.');
-        setTokenValid(false);
+        await api.get(`/auth/validate-reset-token?token=${encodeURIComponent(token)}`);
+        if (!cancelled) {
+          setTokenValid(true);
+        }
+      } catch {
+        if (!cancelled) {
+          setError('This password reset link is invalid or has expired.');
+          setTokenValid(false);
+        }
       }
     };
-    
+
     validateToken();
-  }, [token]);
+    return () => {
+      cancelled = true;
+    };
+  }, [token, router]);
 
   const validatePassword = (pass: string) => {
     return {
@@ -102,6 +109,37 @@ function ResetPasswordForm() {
       setLoading(false);
     }
   };
+
+  if (!token || !token.trim() || tokenValid === null) {
+    return (
+      <div className="py-8 flex flex-col items-center justify-center gap-3 text-center">
+        <svg className="animate-spin h-6 w-6 text-[#c1121f]" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+        </svg>
+        <p className="text-sm text-slate-500">
+          {!token || !token.trim() ? 'Redirecting to forgot password...' : 'Verifying your reset link...'}
+        </p>
+      </div>
+    );
+  }
+
+  if (tokenValid === false) {
+    return (
+      <div className="space-y-5">
+        <div className="p-4 text-sm text-red-700 bg-red-50 rounded-xl border border-red-100 flex items-start gap-3 animate-fade-in">
+          <div className="w-1.5 h-1.5 rounded-full bg-red-500 mt-1.5 shrink-0" />
+          <p>{error || 'This password reset link is invalid or has expired.'}</p>
+        </div>
+        <Link
+          href="/forgot-password"
+          className="w-full py-3.5 px-4 flex justify-center items-center gap-2 text-sm font-bold rounded-xl text-white bg-[#c1121f] hover:bg-[#a00d18] focus:outline-none focus:ring-4 focus:ring-[#c1121f]/20 transition-all shadow-lg shadow-[#c1121f]/25"
+        >
+          Request New Reset Link <ArrowRight className="w-5 h-5" />
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <form className="space-y-5" onSubmit={handleSubmit}>
@@ -177,7 +215,7 @@ function ResetPasswordForm() {
 
       <button
         type="submit"
-        disabled={loading || !token || success !== '' || tokenValid === false}
+        disabled={loading || success !== ''}
         className="w-full py-3.5 px-4 flex justify-center items-center gap-2 text-sm font-bold rounded-xl text-white bg-[#c1121f] hover:bg-[#a00d18] focus:outline-none focus:ring-4 focus:ring-[#c1121f]/20 disabled:opacity-70 disabled:cursor-not-allowed transition-all shadow-lg shadow-[#c1121f]/25 mt-4"
       >
         {loading ? (

@@ -246,35 +246,59 @@ async def forgot_password(
     body: ForgotPasswordRequest,
     db: AsyncIOMotorDatabase = Depends(get_db)
 ) -> Any:
-    user_dict = await db["users"].find_one({"email": body.email})
-    
-    if user_dict:
-        raw_token = secrets.token_urlsafe(32)
-        hashed_token = hashlib.sha256(raw_token.encode()).hexdigest()
-        expires_at = datetime.utcnow() + timedelta(minutes=15)
-        
-        token_doc = {
-            "user_id": str(user_dict["_id"]),
-            "hashed_token": hashed_token,
-            "expires_at": expires_at,
-            "used": False,
-            "created_at": datetime.utcnow(),
-            "ip_address": request.client.host if request.client else "Unknown",
-            "user_agent": request.headers.get("user-agent", "Unknown")
-        }
-        await db["password_reset_tokens"].insert_one(token_doc)
-        
-        import asyncio
-        asyncio.create_task(send_password_reset_email(user_dict["email"], user_dict.get("full_name", "User"), raw_token))
-        
-        await log_audit_action(
-            action="PASSWORD_RESET_REQUESTED",
-            user_id=str(user_dict["_id"]),
-            user_email=user_dict["email"],
-            ip_address=request.client.host if request.client else None
+    import re
+    normalized_email = body.email.strip()
+    user_dict = await db["users"].find_one(
+        {"email": {"$regex": f"^{re.escape(normalized_email)}$", "$options": "i"}}
+    )
+
+    if not user_dict:
+        raise HTTPException(
+            status_code=404,
+            detail="No account found with this email address. Please create a new account."
         )
 
-    return {"message": "If an account with that email exists, a password reset link has been sent."}
+    if not user_dict.get("is_active", True):
+        raise HTTPException(
+            status_code=403,
+            detail="This account is inactive. Please contact support."
+        )
+
+    user_id = str(user_dict["_id"])
+    now = datetime.utcnow()
+
+    # Invalidate any previous unused reset tokens for this user
+    await db["password_reset_tokens"].update_many(
+        {"user_id": user_id, "used": False},
+        {"$set": {"used": True}}
+    )
+
+    raw_token = secrets.token_urlsafe(32)
+    hashed_token = hashlib.sha256(raw_token.encode()).hexdigest()
+    expires_at = now + timedelta(minutes=15)
+
+    token_doc = {
+        "user_id": user_id,
+        "hashed_token": hashed_token,
+        "expires_at": expires_at,
+        "used": False,
+        "created_at": now,
+        "ip_address": request.client.host if request.client else "Unknown",
+        "user_agent": request.headers.get("user-agent", "Unknown")
+    }
+    await db["password_reset_tokens"].insert_one(token_doc)
+
+    import asyncio
+    asyncio.create_task(send_password_reset_email(user_dict["email"], user_dict.get("full_name", "User"), raw_token))
+
+    await log_audit_action(
+        action="PASSWORD_RESET_REQUESTED",
+        user_id=user_id,
+        user_email=user_dict["email"],
+        ip_address=request.client.host if request.client else None
+    )
+
+    return {"message": "A password reset link has been sent to your email address."}
 
 
 class ResetPasswordRequest(BaseModel):
@@ -282,17 +306,19 @@ class ResetPasswordRequest(BaseModel):
     new_password: str
 
 @router.get("/validate-reset-token")
-async def validate_reset_token(token: str, db: AsyncIOMotorDatabase = Depends(get_db)):
+@limiter.limit("30/hour")
+async def validate_reset_token(request: Request, token: str, db: AsyncIOMotorDatabase = Depends(get_db)):
+    if not token or not token.strip():
+        raise HTTPException(status_code=400, detail="Reset link expired or invalid.")
+
     hashed_token = hashlib.sha256(token.encode()).hexdigest()
     token_doc = await db["password_reset_tokens"].find_one({"hashed_token": hashed_token})
-    
-    if not token_doc:
-        raise HTTPException(status_code=400, detail="Reset link expired or invalid.")
-    if token_doc.get("used"):
+
+    if not token_doc or token_doc.get("used"):
         raise HTTPException(status_code=400, detail="Reset link expired or invalid.")
     if token_doc.get("expires_at") and token_doc["expires_at"] < datetime.utcnow():
         raise HTTPException(status_code=400, detail="Reset link expired or invalid.")
-        
+
     return {"valid": True, "message": "Token is valid"}
 
 @router.post("/reset-password")
@@ -302,41 +328,50 @@ async def reset_password(
     body: ResetPasswordRequest,
     db: AsyncIOMotorDatabase = Depends(get_db)
 ) -> Any:
+    if not body.token or not body.token.strip():
+        raise HTTPException(status_code=400, detail="Reset link expired or invalid.")
+
     from app.models.user import UserCreate
     try:
         UserCreate.validate_password_strength(body.new_password)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-        
+
     hashed_token = hashlib.sha256(body.token.encode()).hexdigest()
-    
-    token_doc = await db["password_reset_tokens"].find_one({"hashed_token": hashed_token})
-    if not token_doc or token_doc.get("used"):
+    now = datetime.utcnow()
+
+    # Atomically consume the token so it can never be reused concurrently
+    token_doc = await db["password_reset_tokens"].find_one_and_update(
+        {
+            "hashed_token": hashed_token,
+            "used": False,
+            "expires_at": {"$gt": now},
+        },
+        {"$set": {"used": True, "used_at": now}},
+    )
+    if not token_doc:
         raise HTTPException(status_code=400, detail="Reset link expired or invalid.")
-        
-    if token_doc.get("expires_at") and token_doc["expires_at"] < datetime.utcnow():
-        raise HTTPException(status_code=400, detail="Reset link expired or invalid.")
-        
+
     user_id = token_doc["user_id"]
     from bson.objectid import ObjectId
     user_dict = await db["users"].find_one({"_id": ObjectId(user_id) if len(user_id) == 24 else user_id})
     if not user_dict:
         raise HTTPException(status_code=400, detail="User not found.")
-        
+
     new_hashed_password = security.get_password_hash(body.new_password)
-    
+
     await db["users"].update_one(
         {"_id": user_dict["_id"]},
         {"$set": {"hashed_password": new_hashed_password}}
     )
-    
+
     await db["password_reset_tokens"].update_many(
         {"user_id": user_id, "used": False},
         {"$set": {"used": True}}
     )
-    
+
     await db["sessions"].update_many(
-        {"user_id": str(user_dict.get("id", user_dict["_id"])), "is_active": True},
+        {"user_id": {"$in": [user_id, str(user_dict.get("id", user_dict["_id"]))]}, "is_active": True},
         {"$set": {"is_active": False}}
     )
     

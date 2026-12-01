@@ -6,7 +6,9 @@ import Link from 'next/link';
 import { useAuthStore } from '@/src/features/auth/store';
 import api from '@/src/lib/axios';
 import { AxiosError } from 'axios';
-import { Eye, EyeOff, Mail, Lock, ArrowRight, ShieldCheck, Target, Zap, Sparkles, Send, BarChart3 } from 'lucide-react';
+import { Eye, EyeOff, Mail, Lock, ArrowRight, ShieldCheck } from 'lucide-react';
+import AuthBrandPanel from '@/src/components/AuthBrandPanel';
+import AuthFooter from '@/src/components/AuthFooter';
 
 
 export default function LoginPage() {
@@ -83,69 +85,9 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex bg-white font-sans">
-      {/* Left Brand Panel (60%) */}
-      <div className="hidden lg:flex flex-[1.4] relative overflow-hidden bg-slate-50/70 border-r border-slate-100 flex-col justify-between p-10 xl:p-14">
-        {/* Subtle Ambient Background */}
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute -top-40 -left-40 w-[36rem] h-[36rem] rounded-full bg-[#c1121f]/5 blur-3xl animate-float-slow" />
-          <div className="absolute bottom-0 right-0 w-80 h-80 rounded-full bg-slate-200/40 blur-3xl" />
-        </div>
-
-        {/* Brand */}
-        <div className="relative z-10 flex items-center gap-3">
-          <img src="/logo.png" alt="OptiMatrix" className="h-10 w-auto object-contain" onError={(e) => { e.currentTarget.style.display = 'none'; e.currentTarget.nextElementSibling?.classList.remove('hidden'); }} />
-          <div className="hidden items-center text-xl font-bold tracking-tight text-slate-900">
-            Opti<span className="text-[#c1121f]">Matrix</span>
-          </div>
-        </div>
-
-        {/* Minimal Hero Content */}
-        <div className="relative z-10 max-w-lg my-auto py-8">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-slate-200/80 shadow-xs text-[11px] font-semibold text-slate-600 tracking-wider uppercase mb-6">
-            <Sparkles className="w-3 h-3 text-[#c1121f]" /> LeadFinderAgent
-          </span>
-
-          <h1 className="text-4xl xl:text-5xl font-extrabold leading-[1.12] text-slate-900 tracking-tight mb-4">
-            Find Better Leads.<br />
-            <span className="text-[#c1121f]">Build Better Business.</span>
-          </h1>
-
-          <p className="text-slate-500 text-base leading-relaxed mb-8">
-            Discover high-intent businesses, enrich decision-maker contacts, and automate your outreach from one intelligent workspace.
-          </p>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white/80 border border-slate-200/70">
-              <Target className="w-4 h-4 text-[#c1121f] shrink-0" />
-              <span className="text-xs font-medium text-slate-700">AI Lead Discovery</span>
-            </div>
-            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white/80 border border-slate-200/70">
-              <Zap className="w-4 h-4 text-[#c1121f] shrink-0" />
-              <span className="text-xs font-medium text-slate-700">Smart Enrichment</span>
-            </div>
-            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white/80 border border-slate-200/70">
-              <Send className="w-4 h-4 text-[#c1121f] shrink-0" />
-              <span className="text-xs font-medium text-slate-700">Automated Outreach</span>
-            </div>
-            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white/80 border border-slate-200/70">
-              <BarChart3 className="w-4 h-4 text-[#c1121f] shrink-0" />
-              <span className="text-xs font-medium text-slate-700">Lead Analytics</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Clean Footer */}
-        <div className="relative z-10 pt-6 border-t border-slate-200/60 flex flex-wrap justify-between items-center gap-4 text-xs text-slate-500">
-          <span>© {new Date().getFullYear()} OptiMatrix</span>
-          <div className="flex flex-wrap gap-4 font-medium">
-            <Link href="/privacy-policy" className="hover:text-[#c1121f] transition-colors">Privacy Policy</Link>
-            <Link href="/terms-conditions" className="hover:text-[#c1121f] transition-colors">Terms &amp; Conditions</Link>
-            <Link href="/cookie-policy" className="hover:text-[#c1121f] transition-colors">Cookie Policy</Link>
-            <Link href="/contact-support" className="hover:text-[#c1121f] transition-colors">Contact Support</Link>
-          </div>
-        </div>
-      </div>
+    <div className="min-h-screen flex flex-col bg-white font-sans">
+      <div className="flex flex-1">
+        <AuthBrandPanel mode="login" />
 
       {/* Right Form Panel (40%) */}
       <div className="flex flex-1 items-center justify-center p-6 lg:p-12 relative overflow-hidden bg-white">
@@ -274,6 +216,8 @@ export default function LoginPage() {
           </form>
         </div>
       </div>
+      </div>
+      <AuthFooter />
     </div>
   );
 }

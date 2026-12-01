@@ -4,7 +4,9 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import api from '@/src/lib/axios';
 import { AxiosError } from 'axios';
-import { Eye, EyeOff, Mail, Lock, ArrowRight, ArrowLeft, ShieldCheck, Target, Zap, Sparkles, User, Building, Phone, CheckCircle2, MapPin, BarChart3 } from 'lucide-react';
+import { Eye, EyeOff, Mail, Lock, ArrowRight, ArrowLeft, ShieldCheck, User, Building, Phone, CheckCircle2, MapPin } from 'lucide-react';
+import AuthBrandPanel from '@/src/components/AuthBrandPanel';
+import AuthFooter from '@/src/components/AuthFooter';
 import { Country, State } from 'country-state-city';
 import Select from 'react-select';
 
@@ -182,89 +184,9 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="min-h-screen flex bg-gradient-to-br from-slate-50 via-white to-rose-50/40">
-      {/* Brand / value panel — light theme */}
-      <div className="hidden lg:flex flex-1 relative overflow-hidden border-r border-slate-100">
-        <div className="absolute -top-24 -left-24 w-[28rem] h-[28rem] rounded-full bg-[#c1121f]/10 blur-3xl animate-float-slow" />
-        <div className="absolute bottom-0 right-0 w-96 h-96 rounded-full bg-blue-200/40 blur-3xl" />
-        <div className="relative z-10 flex flex-col justify-between p-12 w-full">
-          <div className="flex items-center gap-2.5">
-            <img src="/logo.png" alt="Optimatrix" className="h-32 w-auto object-contain drop-shadow-sm" onError={(e) => { e.currentTarget.style.display = 'none'; e.currentTarget.nextElementSibling?.classList.remove('hidden'); }} />
-            <div className="hidden items-center text-xl font-bold tracking-tight text-slate-900">
-              Opti<span className="text-[#c1121f]">Matrix</span>
-            </div>
-          </div>
-
-          <div className="space-y-7 max-w-md">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/80 backdrop-blur border border-slate-200 text-xs font-medium text-slate-600 shadow-sm">
-              <Sparkles className="w-3.5 h-3.5 text-[#c1121f]" /> Enterprise Account
-            </span>
-            <h1 className="text-4xl font-bold leading-[1.15] text-slate-900 tracking-tight">
-              GET STARTED FOR FREE
-            </h1>
-            <p className="text-slate-500 leading-relaxed">
-              Your Next Big Client Is Just One Search Away.
-            </p>
-            <p className="text-slate-500 text-xs italic mb-8 max-w-lg">
-              Create your account and start discovering potential customers with AI-powered lead intelligence and smart automation.
-            </p>
-            <div className="space-y-3 mb-8 max-w-lg">
-              <div className="flex items-start gap-3">
-                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
-                  <Target className="w-4 h-4 text-white" />
-                </div>
-                <div>
-                  <h3 className="font-medium text-slate-900">Why choose LeadFinderAgent</h3>
-                  <p className="text-slate-500 text-xs">Intuitive platform designed for enterprise lead generation at scale.</p>
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
-                  <Zap className="w-4 h-4 text-white" />
-                </div>
-                <div>
-                  <h3 className="font-medium text-slate-900">How It Works</h3>
-                  <p className="text-slate-500 text-xs">Discover → Enrich → Connect → Convert</p>
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
-                  <ShieldCheck className="w-4 h-4 text-white" />
-                </div>
-                <div>
-                  <h3 className="font-medium text-slate-900">Security</h3>
-                  <p className="text-slate-500 text-xs">Data protection &amp; account security</p>
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
-                  <Sparkles className="w-4 h-4 text-white" />
-                </div>
-                <div>
-                  <h3 className="font-medium text-slate-900">Support</h3>
-                  <p className="text-slate-500 text-xs">Need help? Contact our team</p>
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
-                  <BarChart3 className="w-4 h-4 text-white" />
-                </div>
-                <div>
-                  <h3 className="font-medium text-slate-900">Trust Statement</h3>
-                  <p className="text-slate-500 text-xs">Built for smarter business growth</p>
-                </div>
-              </div>
-            </div>
-
-            <p className="text-slate-500 text-center">
-              Start Your Journey Towards Smarter Lead Generation.
-            </p>
-            <p className="text-slate-500 text-center">
-              Join the smarter way to discover, connect, and convert potential customers.
-            </p>
-          </div>
-        </div>
-      </div>
+    <div className="min-h-screen flex flex-col bg-white">
+      <div className="flex flex-1">
+        <AuthBrandPanel mode="register" />
 
       {/* Form panel */}
       <div className="flex flex-1 items-center justify-center p-6 py-12 overflow-y-auto">
@@ -545,6 +467,8 @@ export default function RegisterPage() {
           </div>
         </div>
       </div>
+      </div>
+      <AuthFooter />
     </div>
   );
 }

@@ -60,6 +60,18 @@ def _get_auth_smtp_config():
     return None
 
 
+def _resolve_reply_to(from_email: str) -> str:
+    """Resolve Reply-To header for auth emails, honoring no-reply settings."""
+    explicit_reply_to = (getattr(settings, "AUTH_SMTP_REPLY_TO", "") or "").strip()
+    if explicit_reply_to:
+        return explicit_reply_to
+    if getattr(settings, "AUTH_SMTP_NO_REPLY", True) and "@" in from_email:
+        domain = from_email.split("@", 1)[1].strip()
+        if domain:
+            return f"noreply@{domain}"
+    return from_email
+
+
 def _send_email_sync(to_email: str, subject: str, html_body: str, text_body: str = "") -> bool:
     """Send an email synchronously via configured Auth SMTP server."""
     cfg = _get_auth_smtp_config()
@@ -76,12 +88,17 @@ def _send_email_sync(to_email: str, subject: str, html_body: str, text_body: str
     encryption = _resolve_smtp_encryption(smtp_port, cfg["encryption"])
     use_auth = cfg["use_auth"]
     ssl_context = _build_ssl_context()
+    no_reply = bool(getattr(settings, "AUTH_SMTP_NO_REPLY", True))
+    reply_to = _resolve_reply_to(from_email)
 
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
     msg["From"] = f"{from_name} <{from_email}>"
     msg["To"] = to_email
-    msg["Reply-To"] = from_email
+    msg["Reply-To"] = reply_to
+    if no_reply:
+        msg["Auto-Submitted"] = "auto-generated"
+        msg["X-Auto-Response-Suppress"] = "All"
 
     if text_body:
         msg.attach(MIMEText(text_body, "plain", "utf-8"))
@@ -157,12 +174,14 @@ async def send_password_reset_email(email: str, user_name: str, reset_token: str
     safe_name = escape(user_name or "User")
 
     subject = "Reset Your Lead Finder Agent Password"
+    no_reply_notice = "This is an automated no-reply email. Please do not reply to this message."
     text_body = (
         f"Hello {user_name or 'User'},\n\n"
         "We received a request to reset your password.\n"
         f"Open this link to reset it (expires in 15 minutes):\n{reset_link}\n\n"
         "If you did not request this, you can safely ignore this email.\n\n"
-        "Regards,\nLead Finder Agent Team"
+        "Regards,\nLead Finder Agent Team\n\n"
+        f"{no_reply_notice}"
     )
     html_body = f"""
     <html>
@@ -178,6 +197,8 @@ async def send_password_reset_email(email: str, user_name: str, reset_token: str
         <p>If you did not request this, you can safely ignore this email.</p>
         <br/>
         <p>Regards,<br/>Lead Finder Agent Team</p>
+        <hr style="border: none; border-top: 1px solid #eee; margin: 24px 0 12px;" />
+        <p style="font-size: 12px; color: #888;">{no_reply_notice}</p>
       </body>
     </html>
     """

@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     AUTH_SMTP_USE_AUTH: bool = True
     AUTH_SMTP_FROM_NAME: str = "Lead Finder Agent"
     AUTH_SMTP_FROM_EMAIL: str = ""
+    AUTH_SMTP_NO_REPLY: bool = True
+    AUTH_SMTP_REPLY_TO: str = ""
     RESEND_API_KEY: str = ""
     RESEND_FROM_EMAIL: str = "onboarding@resend.dev"
 

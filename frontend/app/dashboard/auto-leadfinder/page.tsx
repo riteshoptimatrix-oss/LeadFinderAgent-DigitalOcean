@@ -249,7 +249,7 @@ export default function AutoLeadFinderPage() {
       return;
     }
     setIsDiscovering(true);
-    setDiscoveryStatusText(`Launching browser & fetching all areas for ${cName}, ${sName}, ${coName} via Gemini...`);
+    setDiscoveryStatusText(`Launching browser & fetching all areas for ${cName}, ${sName}, ${coName} via Place API...`);
     try {
       const res = await api.post(
         '/auto-leadfinder/discover-areas-gemini',
@@ -273,7 +273,7 @@ export default function AutoLeadFinderPage() {
         setCurrentAreaIndex(0);
         setGeminiRawResponse(data.raw_response || '');
         toast.success(
-          `Discovered ${data.total_areas || 0} areas for ${cName} via Gemini & scheduled city-wise!`
+          `Discovered ${data.total_areas || 0} areas for ${cName} via Place API & scheduled city-wise!`
         );
         queryClient.invalidateQueries({ queryKey: ['auto-leadfinder-settings', effectiveEmail] });
         queryClient.invalidateQueries({ queryKey: ['scheduled-tasks-live-monitor', effectiveEmail] });
@@ -284,7 +284,7 @@ export default function AutoLeadFinderPage() {
       const msg =
         errorObj?.response?.data?.detail ||
         errorObj?.message ||
-        'Failed to discover areas via Gemini.';
+        'Failed to discover areas via Place API.';
       toast.error(msg);
     } finally {
       setIsDiscovering(false);
@@ -639,7 +639,7 @@ export default function AutoLeadFinderPage() {
                 <div className="flex items-center gap-2 text-[11px] font-bold text-teal-800 bg-teal-50 px-3 py-2 rounded-xl border border-teal-200 shadow-2xs animate-pulse">
                   <Loader2 className="w-3.5 h-3.5 text-teal-600 animate-spin shrink-0" />
                   <span className="truncate">
-                    {discoveryStatusText || `Discovering areas for ${city} via Gemini...`}
+                    {discoveryStatusText || `Discovering areas for ${city} via Place API...`}
                   </span>
                 </div>
               ) : city ? (
@@ -1018,10 +1018,10 @@ export default function AutoLeadFinderPage() {
                 onClick={() => handleTriggerGeminiDiscovery(true)}
                 disabled={isDiscovering || !country || !state || !city}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
-                title="Launch Playwright & force refresh areas from Gemini"
+                title="Launch Playwright & force refresh areas from Place API"
               >
                 <RotateCcw className={`w-3 h-3 ${isDiscovering ? 'animate-spin' : ''}`} />
-                <span>{isDiscovering ? 'Discovering via Gemini...' : 'Re-Discover via Gemini'}</span>
+                <span>{isDiscovering ? 'Discovering via Place API...' : 'Re-Discover via Place API'}</span>
               </button>
 
               {discoveredAreas.length > 0 && (
@@ -1040,7 +1040,7 @@ export default function AutoLeadFinderPage() {
                   onClick={() => setShowRawResponseModal(!showRawResponseModal)}
                   className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100/70 border border-indigo-200 text-indigo-700 transition-colors cursor-pointer"
                 >
-                  {showRawResponseModal ? 'Hide Gemini Response' : 'View Gemini Response'}
+                  {showRawResponseModal ? 'Hide Place API Response' : 'View Place API Response'}
                 </button>
               )}
 
@@ -1061,7 +1061,7 @@ export default function AutoLeadFinderPage() {
             <div className="bg-white border border-indigo-200/80 rounded-2xl p-4 shadow-2xs space-y-2 animate-in fade-in">
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-bold text-indigo-900">
-                  Fetched Gemini Response for {displayCity || city}
+                  Fetched Place API Response for {displayCity || city}
                 </h4>
                 <span className="text-[10px] font-semibold text-indigo-600">
                   {discoveredAreas.length} parsed areas

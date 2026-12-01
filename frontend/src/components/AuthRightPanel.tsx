@@ -23,22 +23,6 @@ export default function AuthRightPanel({ mode, children }: AuthRightPanelProps) 
       <div className="absolute -bottom-24 -left-24 w-80 h-80 bg-slate-200/60 blur-3xl rounded-full pointer-events-none" />
 
       <div className="w-full max-w-lg animate-fade-up relative z-10 space-y-5">
-        {/* Mobile Logo */}
-        <div className="h-12 flex items-center justify-center lg:hidden">
-          <img
-            src="/logo.png"
-            alt="OptiMatrix"
-            className="h-12 w-auto object-contain"
-            onError={(e) => {
-              e.currentTarget.style.display = 'none';
-              e.currentTarget.nextElementSibling?.classList.remove('hidden');
-            }}
-          />
-          <div className="hidden items-center text-xl font-bold tracking-tight text-slate-900">
-            Opti<span className="text-[#c1121f]">Matrix</span>
-          </div>
-        </div>
-
         {/* Main Form Card */}
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xl shadow-slate-200/60 p-7 sm:p-9">
           {/* Sign In / Create Account Tab Switcher */}

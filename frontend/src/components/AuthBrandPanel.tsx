@@ -45,22 +45,8 @@ export default function AuthBrandPanel({ mode }: AuthBrandPanelProps) {
       <div className="absolute -top-36 -left-36 w-[32rem] h-[32rem] rounded-full bg-[#c1121f]/8 blur-3xl pointer-events-none animate-float-slow" />
       <div className="absolute -bottom-24 -right-24 w-[26rem] h-[26rem] rounded-full bg-slate-200/70 blur-3xl pointer-events-none" />
 
-      {/* Top Logo */}
-      <div className="relative z-10 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <img
-            src="/logo.png"
-            alt="OptiMatrix"
-            className="h-10 w-auto object-contain"
-            onError={(e) => {
-              e.currentTarget.style.display = 'none';
-              e.currentTarget.nextElementSibling?.classList.remove('hidden');
-            }}
-          />
-          <div className="hidden items-center text-xl font-bold tracking-tight text-slate-900">
-            Opti<span className="text-[#c1121f]">Matrix</span>
-          </div>
-        </div>
+      {/* Workspace Mode Pill */}
+      <div className="relative z-10 flex items-center justify-end">
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/90 border border-slate-200 text-xs font-semibold text-slate-600 shadow-xs">
           <Sparkles className="w-3.5 h-3.5 text-[#c1121f]" />
           {isRegister ? 'Account Setup' : 'Lead Workspace'}

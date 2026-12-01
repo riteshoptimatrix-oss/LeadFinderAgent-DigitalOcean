@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { useAuthStore } from '@/src/features/auth/store';
 import api from '@/src/lib/axios';
 import { AxiosError } from 'axios';
@@ -221,10 +222,10 @@ export default function LoginPage() {
           <div className="flex flex-col sm:flex-row justify-between items-center gap-4 text-xs font-medium text-slate-500">
             <span>© 2026 OptiMatrix</span>
             <div className="flex gap-4">
-              <a href="/privacy-policy" className="hover:text-[#c1121f] transition-colors">Privacy Policy</a>
-              <a href="/terms-conditions" className="hover:text-[#c1121f] transition-colors">Terms &amp; Conditions</a>
-              <a href="/cookie-policy" className="hover:text-[#c1121f] transition-colors">Cookie Policy</a>
-              <a href="/contact-support" className="hover:text-[#c1121f] transition-colors">Contact Support</a>
+              <Link href="/privacy-policy" className="hover:text-[#c1121f] transition-colors">Privacy Policy</Link>
+              <Link href="/terms-conditions" className="hover:text-[#c1121f] transition-colors">Terms &amp; Conditions</Link>
+              <Link href="/cookie-policy" className="hover:text-[#c1121f] transition-colors">Cookie Policy</Link>
+              <Link href="/contact-support" className="hover:text-[#c1121f] transition-colors">Contact Support</Link>
             </div>
             <span>All rights reserved. Powered by OptiMatrix (optiinfo.com).</span>
           </div>

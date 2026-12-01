@@ -1,12 +1,12 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuthStore } from '@/src/features/auth/store';
 import api from '@/src/lib/axios';
 import { AxiosError } from 'axios';
-import { Eye, EyeOff, Mail, Lock, ArrowRight, ShieldCheck, Target, Zap, Sparkles, Send, Database, BarChart3, MapPin } from 'lucide-react';
+import { Eye, EyeOff, Mail, Lock, ArrowRight, ShieldCheck, Target, Zap, Sparkles, Send, BarChart3 } from 'lucide-react';
 
 
 export default function LoginPage() {
@@ -84,150 +84,65 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen flex bg-white font-sans">
-      {/* Left Carousel Panel (60%) */}
-      <div className="hidden lg:flex flex-[1.5] relative overflow-hidden bg-slate-50 border-r border-slate-100 flex-col justify-between p-12">
-        {/* Abstract Background Elements */}
-        <div className="absolute top-0 left-0 w-full h-full overflow-hidden pointer-events-none">
-          <div className="absolute -top-40 -left-40 w-[40rem] h-[40rem] rounded-full bg-[#c1121f]/5 blur-3xl animate-float-slow" />
-          <div className="absolute bottom-10 right-10 w-96 h-96 rounded-full bg-blue-100/40 blur-3xl" />
+      {/* Left Brand Panel (60%) */}
+      <div className="hidden lg:flex flex-[1.4] relative overflow-hidden bg-slate-50/70 border-r border-slate-100 flex-col justify-between p-10 xl:p-14">
+        {/* Subtle Ambient Background */}
+        <div className="absolute inset-0 overflow-hidden pointer-events-none">
+          <div className="absolute -top-40 -left-40 w-[36rem] h-[36rem] rounded-full bg-[#c1121f]/5 blur-3xl animate-float-slow" />
+          <div className="absolute bottom-0 right-0 w-80 h-80 rounded-full bg-slate-200/40 blur-3xl" />
         </div>
 
         {/* Brand */}
         <div className="relative z-10 flex items-center gap-3">
-          <img src="/logo.png" alt="Optimatrix" className="h-12 w-auto object-contain drop-shadow-sm" onError={(e) => { e.currentTarget.style.display = 'none'; e.currentTarget.nextElementSibling?.classList.remove('hidden'); }} />
+          <img src="/logo.png" alt="OptiMatrix" className="h-10 w-auto object-contain" onError={(e) => { e.currentTarget.style.display = 'none'; e.currentTarget.nextElementSibling?.classList.remove('hidden'); }} />
           <div className="hidden items-center text-xl font-bold tracking-tight text-slate-900">
             Opti<span className="text-[#c1121f]">Matrix</span>
           </div>
         </div>
 
-                {/* Static Content */}
-        <div className="relative z-10 max-w-2xl mt-12 mb-auto">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-slate-200 shadow-sm text-xs font-semibold text-slate-700 tracking-wide uppercase mb-8">
-            <Sparkles className="w-3.5 h-3.5 text-[#c1121f]" /> Enterprise Account
+        {/* Minimal Hero Content */}
+        <div className="relative z-10 max-w-lg my-auto py-8">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-slate-200/80 shadow-xs text-[11px] font-semibold text-slate-600 tracking-wider uppercase mb-6">
+            <Sparkles className="w-3 h-3 text-[#c1121f]" /> LeadFinderAgent
           </span>
 
-          <h1 className="text-4xl sm:text-5xl font-extrabold leading-[1.1] text-slate-900 tracking-tight mb-6">
-            Enterprise Lead Generation Platform<br />by OptiMatrix
+          <h1 className="text-4xl xl:text-5xl font-extrabold leading-[1.12] text-slate-900 tracking-tight mb-4">
+            Find Better Leads.<br />
+            <span className="text-[#c1121f]">Build Better Business.</span>
           </h1>
-          <p className="text-slate-500 text-sm mb-8 max-w-lg">
-            Find Better Leads. Build Better Business.
+
+          <p className="text-slate-500 text-base leading-relaxed mb-8">
+            Discover high-intent businesses, enrich decision-maker contacts, and automate your outreach from one intelligent workspace.
           </p>
 
-          <p className="text-lg text-slate-500 leading-relaxed max-w-lg mb-6">
-            Turn Every Search Into Your Next Business Opportunity.
-          </p>
-
-          <p className="text-slate-500 text-xs italic mb-8 max-w-lg">
-            Discover high-intent businesses, identify decision-makers, enrich contact data, and automate your sales outreach — all from one intelligent platform.
-          </p>
-
-          <div className="space-y-3 mb-8 max-w-lg">
-            <div className="flex items-center gap-3">
-              <div className="flex items-center justify-center w-5 h-5 rounded-full bg-[#c1121f]/10 text-[#c1121f]">
-                <Target className="w-2.5 h-2.5 text-[#c1121f]" />
-              </div>
-              <span className="text-slate-600 text-xs">AI-Powered Lead Discovery</span>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white/80 border border-slate-200/70">
+              <Target className="w-4 h-4 text-[#c1121f] shrink-0" />
+              <span className="text-xs font-medium text-slate-700">AI Lead Discovery</span>
             </div>
-            <div className="flex items-center gap-3">
-              <div className="flex items-center justify-center w-5 h-5 rounded-full bg-[#c1121f]/10 text-[#c1121f]">
-                <Zap className="w-2.5 h-2.5 text-[#c1121f]" />
-              </div>
-              <span className="text-slate-600 text-xs">Smart Lead Scoring &amp; Enrichment</span>
+            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white/80 border border-slate-200/70">
+              <Zap className="w-4 h-4 text-[#c1121f] shrink-0" />
+              <span className="text-xs font-medium text-slate-700">Smart Enrichment</span>
             </div>
-            <div className="flex items-center gap-3">
-              <div className="flex items-center justify-center w-5 h-5 rounded-full bg-[#c1121f]/10 text-[#c1121f]">
-                <MapPin className="w-2.5 h-2.5 text-[#c1121f]" />
-              </div>
-              <span className="text-slate-600 text-xs">Website Intelligence</span>
+            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white/80 border border-slate-200/70">
+              <Send className="w-4 h-4 text-[#c1121f] shrink-0" />
+              <span className="text-xs font-medium text-slate-700">Automated Outreach</span>
             </div>
-            <div className="flex items-center gap-3">
-              <div className="flex items-center justify-center w-5 h-5 rounded-full bg-[#c1121f]/10 text-[#c1121f]">
-                <Send className="w-2.5 h-2.5 text-[#c1121f]" />
-              </div>
-              <span className="text-slate-600 text-xs">Automated Email Outreach</span>
+            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-white/80 border border-slate-200/70">
+              <BarChart3 className="w-4 h-4 text-[#c1121f] shrink-0" />
+              <span className="text-xs font-medium text-slate-700">Lead Analytics</span>
             </div>
-            <div className="flex items-center gap-3">
-              <div className="flex items-center justify-center w-5 h-5 rounded-full bg-[#c1121f]/10 text-[#c1121f]">
-                <Sparkles className="w-2.5 h-2.5 text-[#c1121f]" />
-              </div>
-              <span className="text-slate-600 text-xs">WhatsApp Automation</span>
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="flex items-center justify-center w-5 h-5 rounded-full bg-[#c1121f]/10 text-[#c1121f]">
-                <BarChart3 className="w-2.5 h-2.5 text-[#c1121f]" />
-              </div>
-              <span className="text-slate-600 text-xs">Advanced Lead Analytics</span>
-            </div>
-          </div>
-
-          <div className="mb-8 max-w-lg">
-            <h2 className="text-xl font-bold text-slate-900 mb-4">Platform Benefits</h2>
-            <div className="space-y-3">
-              <div className="flex items-start gap-3">
-                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
-                  <Target className="w-4 h-4 text-white" />
-                </div>
-                <div>
-                  <h3 className="font-medium text-slate-900">Why choose LeadFinderAgent</h3>
-                  <p className="text-slate-500 text-xs">Intuitive platform designed for enterprise lead generation at scale.</p>
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
-                  <Zap className="w-4 h-4 text-white" />
-                </div>
-                <div>
-                  <h3 className="font-medium text-slate-900">How It Works</h3>
-                  <p className="text-slate-500 text-xs">Discover → Enrich → Connect → Convert</p>
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
-                  <ShieldCheck className="w-4 h-4 text-white" />
-                </div>
-                <div>
-                  <h3 className="font-medium text-slate-900">Security</h3>
-                  <p className="text-slate-500 text-xs">Data protection &amp; account security</p>
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
-                  <Sparkles className="w-4 h-4 text-white" />
-                </div>
-                <div>
-                  <h3 className="font-medium text-slate-900">Support</h3>
-                  <p className="text-slate-500 text-xs">Need help? Contact our team</p>
-                </div>
-              </div>
-              <div className="flex items-start gap-3">
-                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
-                  <BarChart3 className="w-4 h-4 text-white" />
-                </div>
-                <div>
-                  <h3 className="font-medium text-slate-900">Trust Statement</h3>
-                  <p className="text-slate-500 text-xs">Built for smarter business growth</p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex gap-2 text-xs font-medium text-slate-400">
-            <span>© {new Date().getFullYear()} OptiMatrix</span>
-            <span className="w-1 h-1 rounded-full bg-slate-300" />
-            <span>LeadFinderAgent Platform</span>
           </div>
         </div>
 
-        <div className="absolute bottom-0 left-0 right-0 p-6 bg-white/90 backdrop-blur border-t border-slate-100">
-          <div className="flex flex-col sm:flex-row justify-between items-center gap-4 text-xs font-medium text-slate-500">
-            <span>© 2026 OptiMatrix</span>
-            <div className="flex gap-4">
-              <Link href="/privacy-policy" className="hover:text-[#c1121f] transition-colors">Privacy Policy</Link>
-              <Link href="/terms-conditions" className="hover:text-[#c1121f] transition-colors">Terms &amp; Conditions</Link>
-              <Link href="/cookie-policy" className="hover:text-[#c1121f] transition-colors">Cookie Policy</Link>
-              <Link href="/contact-support" className="hover:text-[#c1121f] transition-colors">Contact Support</Link>
-            </div>
-            <span>All rights reserved. Powered by OptiMatrix (optiinfo.com).</span>
+        {/* Clean Footer */}
+        <div className="relative z-10 pt-6 border-t border-slate-200/60 flex flex-wrap justify-between items-center gap-4 text-xs text-slate-500">
+          <span>© {new Date().getFullYear()} OptiMatrix</span>
+          <div className="flex flex-wrap gap-4 font-medium">
+            <Link href="/privacy-policy" className="hover:text-[#c1121f] transition-colors">Privacy Policy</Link>
+            <Link href="/terms-conditions" className="hover:text-[#c1121f] transition-colors">Terms &amp; Conditions</Link>
+            <Link href="/cookie-policy" className="hover:text-[#c1121f] transition-colors">Cookie Policy</Link>
+            <Link href="/contact-support" className="hover:text-[#c1121f] transition-colors">Contact Support</Link>
           </div>
         </div>
       </div>

@@ -49,11 +49,14 @@ class Settings(BaseSettings):
     SMTP_PORT: int = 587
     SMTP_USERNAME: str = ""
     SMTP_PASSWORD: str = ""
-    SMTP_ENCRYPTION: str = "TLS"   # TLS, SSL, or None
+    SMTP_ENCRYPTION: str = "TLS"   # TLS (STARTTLS), SSL (implicit SSL/TLS), or None
+    SMTP_USE_AUTH: bool = True
     SMTP_FROM_NAME: str = "Lead Finder Agent"
     SMTP_FROM_EMAIL: str = ""
 
-    # ── Resend (Transactional auth emails: password reset, etc.) ──────────
+    # ── Transactional Auth Emails (Forgot Password, etc.) ─────────────────
+    # "auto" prefers configured SMTP and falls back to Resend; "smtp" or "resend" forces one.
+    AUTH_EMAIL_PROVIDER: str = "auto"
     RESEND_API_KEY: str = ""
     RESEND_FROM_EMAIL: str = "onboarding@resend.dev"
 

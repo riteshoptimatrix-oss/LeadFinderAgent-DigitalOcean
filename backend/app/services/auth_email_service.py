@@ -1,44 +1,101 @@
-import smtplib
 import asyncio
-from email.mime.text import MIMEText
+import smtplib
+import ssl
 from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from html import escape
 import httpx
 from app.core.config import settings
 from app.core.logger import logger
 
-def _send_email_sync(to_email: str, subject: str, html_body: str):
-    if not settings.smtp_is_configured:
-        logger.warning(f"Neither RESEND_API_KEY nor SMTP is configured. Mock sending email to {to_email}. Subject: {subject}")
-        return True
 
-    from_email = settings.SMTP_FROM_EMAIL or settings.SMTP_USERNAME
+def _resolve_smtp_encryption(port: int, configured_encryption: str) -> str:
+    """Normalize SMTP encryption mode and align with standard SSL/STARTTLS ports."""
+    enc = (configured_encryption or "").strip().upper()
+    if enc in ("NONE", "OFF", "FALSE", "NO"):
+        return "NONE"
+    if port == 465:
+        return "SSL"
+    if enc in ("SSL", "SMTPS", "SSL/TLS") and port != 587:
+        return "SSL"
+    if enc in ("TLS", "STARTTLS", "SSL/TLS", ""):
+        return "TLS"
+    return "TLS"
+
+
+def _build_ssl_context() -> ssl.SSLContext:
+    """Create SSL context, honoring DISABLE_SSL_VERIFICATION only when explicitly enabled."""
+    if str(getattr(settings, "DISABLE_SSL_VERIFICATION", "false")).strip().lower() == "true":
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+    return ssl.create_default_context()
+
+
+def _send_email_sync(to_email: str, subject: str, html_body: str, text_body: str = "") -> bool:
+    """Send an email synchronously via configured SMTP server."""
+    if not settings.smtp_is_configured:
+        logger.warning(f"SMTP is not configured. Skipping SMTP send to {to_email}.")
+        return False
+
+    smtp_host = settings.SMTP_SERVER.strip()
+    smtp_port = int(settings.SMTP_PORT or 587)
+    smtp_user = settings.SMTP_USERNAME.strip()
+    smtp_password = settings.SMTP_PASSWORD
+    from_email = (settings.SMTP_FROM_EMAIL or smtp_user).strip()
+    from_name = (settings.SMTP_FROM_NAME or "Lead Finder Agent").strip()
+    encryption = _resolve_smtp_encryption(smtp_port, settings.SMTP_ENCRYPTION)
+    use_auth = bool(getattr(settings, "SMTP_USE_AUTH", True))
+    ssl_context = _build_ssl_context()
+
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
-    msg["From"] = f"{settings.SMTP_FROM_NAME} <{from_email}>"
+    msg["From"] = f"{from_name} <{from_email}>"
     msg["To"] = to_email
+    msg["Reply-To"] = from_email
 
-    msg.attach(MIMEText(html_body, "html"))
+    if text_body:
+        msg.attach(MIMEText(text_body, "plain", "utf-8"))
+    msg.attach(MIMEText(html_body, "html", "utf-8"))
 
+    server = None
     try:
-        if settings.SMTP_ENCRYPTION == "SSL":
-            server = smtplib.SMTP_SSL(settings.SMTP_SERVER, settings.SMTP_PORT, timeout=15)
+        if encryption == "SSL":
+            server = smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=20, context=ssl_context)
+            server.ehlo()
         else:
-            server = smtplib.SMTP(settings.SMTP_SERVER, settings.SMTP_PORT, timeout=15)
-            if settings.SMTP_ENCRYPTION == "TLS":
-                server.starttls()
-        
-        server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
-        server.sendmail(from_email, to_email, msg.as_string())
-        server.quit()
-        logger.info(f"Successfully sent email to {to_email}")
+            server = smtplib.SMTP(smtp_host, smtp_port, timeout=20)
+            server.ehlo()
+            if encryption == "TLS":
+                server.starttls(context=ssl_context)
+                server.ehlo()
+
+        if use_auth and smtp_user and smtp_password:
+            server.login(smtp_user, smtp_password)
+
+        server.sendmail(from_email, [to_email], msg.as_string())
+        logger.info(
+            f"Successfully sent auth email via SMTP ({smtp_host}:{smtp_port}, {encryption}) to {to_email}"
+        )
         return True
     except Exception as e:
-        logger.error(f"Failed to send email to {to_email}: {e}")
+        logger.error(
+            f"Failed to send auth email via SMTP ({smtp_host}:{smtp_port}, {encryption}) to {to_email}: {e}"
+        )
         return False
+    finally:
+        if server is not None:
+            try:
+                server.quit()
+            except Exception:
+                pass
 
 
 async def _send_via_resend(to_email: str, subject: str, html_body: str) -> bool:
     """Send transactional email using the Resend HTTP API."""
+    if not settings.RESEND_API_KEY:
+        return False
     from_header = f"{settings.SMTP_FROM_NAME} <{settings.RESEND_FROM_EMAIL}>"
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
@@ -64,20 +121,26 @@ async def _send_via_resend(to_email: str, subject: str, html_body: str) -> bool:
         logger.error(f"Failed to send email via Resend to {to_email}: {e}")
         return False
 
-async def send_password_reset_email(email: str, user_name: str, reset_token: str):
-    # Retrieve frontend URL from CORS origins or a dedicated setting. Using the first local origin for dev if not set
-    # Assuming frontend runs on localhost:3000 by default for dev
-    frontend_url = getattr(settings, "FRONTEND_BASE_URL", "http://localhost:3000").rstrip("/")
 
+async def send_password_reset_email(email: str, user_name: str, reset_token: str) -> bool:
+    """Send password reset email via SMTP or Resend according to AUTH_EMAIL_PROVIDER."""
+    frontend_url = getattr(settings, "FRONTEND_BASE_URL", "http://localhost:3000").rstrip("/")
     reset_link = f"{frontend_url}/reset-password?token={reset_token}"
-    
+    safe_name = escape(user_name or "User")
+
     subject = "Reset Your Lead Finder Agent Password"
-    
+    text_body = (
+        f"Hello {user_name or 'User'},\n\n"
+        "We received a request to reset your password.\n"
+        f"Open this link to reset it (expires in 15 minutes):\n{reset_link}\n\n"
+        "If you did not request this, you can safely ignore this email.\n\n"
+        "Regards,\nLead Finder Agent Team"
+    )
     html_body = f"""
     <html>
       <head></head>
       <body style="font-family: sans-serif; line-height: 1.6; color: #333;">
-        <p>Hello {user_name},</p>
+        <p>Hello {safe_name},</p>
         <p>We received a request to reset your password.</p>
         <p>Click the button below to reset it.</p>
         <div style="margin: 30px 0;">
@@ -90,9 +153,30 @@ async def send_password_reset_email(email: str, user_name: str, reset_token: str
       </body>
     </html>
     """
-    
+
+    provider = (getattr(settings, "AUTH_EMAIL_PROVIDER", "auto") or "auto").strip().lower()
+
+    if provider == "smtp":
+        return await asyncio.to_thread(_send_email_sync, email, subject, html_body, text_body)
+
+    if provider == "resend":
+        return await _send_via_resend(email, subject, html_body)
+
+    # "auto": prefer configured SMTP, fall back to Resend if SMTP is not configured or fails
+    if settings.smtp_is_configured:
+        sent = await asyncio.to_thread(_send_email_sync, email, subject, html_body, text_body)
+        if sent:
+            return True
+        if settings.RESEND_API_KEY:
+            logger.warning(f"SMTP send failed for {email}; falling back to Resend.")
+            return await _send_via_resend(email, subject, html_body)
+        return False
+
     if settings.RESEND_API_KEY:
-        await _send_via_resend(email, subject, html_body)
-    else:
-        await asyncio.to_thread(_send_email_sync, email, subject, html_body)
+        return await _send_via_resend(email, subject, html_body)
+
+    logger.warning(
+        f"Neither SMTP nor RESEND_API_KEY is configured. Mock sending password reset email to {email}."
+    )
+    return False
 

@@ -54,9 +54,17 @@ class Settings(BaseSettings):
     SMTP_FROM_NAME: str = "Lead Finder Agent"
     SMTP_FROM_EMAIL: str = ""
 
-    # ── Transactional Auth Emails (Forgot Password, etc.) ─────────────────
-    # "auto" prefers configured SMTP and falls back to Resend; "smtp" or "resend" forces one.
+    # ── Transactional Auth Emails (Forgot Password ONLY — isolated from Mail Sender) ─
+    # "auto" prefers configured AUTH_SMTP (or SMTP fallback) and falls back to Resend.
     AUTH_EMAIL_PROVIDER: str = "auto"
+    AUTH_SMTP_SERVER: str = ""
+    AUTH_SMTP_PORT: int = 465
+    AUTH_SMTP_USERNAME: str = ""
+    AUTH_SMTP_PASSWORD: str = ""
+    AUTH_SMTP_ENCRYPTION: str = "SSL"   # SSL (465), TLS (587), or None
+    AUTH_SMTP_USE_AUTH: bool = True
+    AUTH_SMTP_FROM_NAME: str = "Lead Finder Agent"
+    AUTH_SMTP_FROM_EMAIL: str = ""
     RESEND_API_KEY: str = ""
     RESEND_FROM_EMAIL: str = "onboarding@resend.dev"
 
@@ -77,8 +85,13 @@ class Settings(BaseSettings):
 
     @property
     def smtp_is_configured(self) -> bool:
-        """True when usable SMTP credentials are present in the environment."""
+        """True when usable Mail Sender fallback SMTP credentials are present."""
         return bool(self.SMTP_SERVER and self.SMTP_USERNAME and self.SMTP_PASSWORD)
+
+    @property
+    def auth_smtp_is_configured(self) -> bool:
+        """True when dedicated Forgot Password SMTP credentials are present."""
+        return bool(self.AUTH_SMTP_SERVER and self.AUTH_SMTP_USERNAME and self.AUTH_SMTP_PASSWORD)
 
     def smtp_profile_dict(self, name: str = "Default SMTP (env)") -> Dict[str, Any]:
         """Build a default SMTP profile from environment configuration."""

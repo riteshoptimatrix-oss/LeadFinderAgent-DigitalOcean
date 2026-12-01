@@ -33,20 +33,48 @@ def _build_ssl_context() -> ssl.SSLContext:
     return ssl.create_default_context()
 
 
+def _get_auth_smtp_config():
+    """Return dedicated AUTH_SMTP config if set, otherwise fallback to generic SMTP config."""
+    if settings.auth_smtp_is_configured:
+        return {
+            "host": settings.AUTH_SMTP_SERVER.strip(),
+            "port": int(settings.AUTH_SMTP_PORT or 465),
+            "username": settings.AUTH_SMTP_USERNAME.strip(),
+            "password": settings.AUTH_SMTP_PASSWORD,
+            "encryption": settings.AUTH_SMTP_ENCRYPTION,
+            "use_auth": bool(getattr(settings, "AUTH_SMTP_USE_AUTH", True)),
+            "from_name": (settings.AUTH_SMTP_FROM_NAME or "Lead Finder Agent").strip(),
+            "from_email": (settings.AUTH_SMTP_FROM_EMAIL or settings.AUTH_SMTP_USERNAME).strip(),
+        }
+    if settings.smtp_is_configured:
+        return {
+            "host": settings.SMTP_SERVER.strip(),
+            "port": int(settings.SMTP_PORT or 587),
+            "username": settings.SMTP_USERNAME.strip(),
+            "password": settings.SMTP_PASSWORD,
+            "encryption": settings.SMTP_ENCRYPTION,
+            "use_auth": bool(getattr(settings, "SMTP_USE_AUTH", True)),
+            "from_name": (settings.SMTP_FROM_NAME or "Lead Finder Agent").strip(),
+            "from_email": (settings.SMTP_FROM_EMAIL or settings.SMTP_USERNAME).strip(),
+        }
+    return None
+
+
 def _send_email_sync(to_email: str, subject: str, html_body: str, text_body: str = "") -> bool:
-    """Send an email synchronously via configured SMTP server."""
-    if not settings.smtp_is_configured:
-        logger.warning(f"SMTP is not configured. Skipping SMTP send to {to_email}.")
+    """Send an email synchronously via configured Auth SMTP server."""
+    cfg = _get_auth_smtp_config()
+    if not cfg:
+        logger.warning(f"Auth SMTP is not configured. Skipping SMTP send to {to_email}.")
         return False
 
-    smtp_host = settings.SMTP_SERVER.strip()
-    smtp_port = int(settings.SMTP_PORT or 587)
-    smtp_user = settings.SMTP_USERNAME.strip()
-    smtp_password = settings.SMTP_PASSWORD
-    from_email = (settings.SMTP_FROM_EMAIL or smtp_user).strip()
-    from_name = (settings.SMTP_FROM_NAME or "Lead Finder Agent").strip()
-    encryption = _resolve_smtp_encryption(smtp_port, settings.SMTP_ENCRYPTION)
-    use_auth = bool(getattr(settings, "SMTP_USE_AUTH", True))
+    smtp_host = cfg["host"]
+    smtp_port = cfg["port"]
+    smtp_user = cfg["username"]
+    smtp_password = cfg["password"]
+    from_email = cfg["from_email"]
+    from_name = cfg["from_name"]
+    encryption = _resolve_smtp_encryption(smtp_port, cfg["encryption"])
+    use_auth = cfg["use_auth"]
     ssl_context = _build_ssl_context()
 
     msg = MIMEMultipart("alternative")
@@ -162,8 +190,8 @@ async def send_password_reset_email(email: str, user_name: str, reset_token: str
     if provider == "resend":
         return await _send_via_resend(email, subject, html_body)
 
-    # "auto": prefer configured SMTP, fall back to Resend if SMTP is not configured or fails
-    if settings.smtp_is_configured:
+    # "auto": prefer configured Auth SMTP (or fallback SMTP), fall back to Resend if not configured or fails
+    if settings.auth_smtp_is_configured or settings.smtp_is_configured:
         sent = await asyncio.to_thread(_send_email_sync, email, subject, html_body, text_body)
         if sent:
             return True

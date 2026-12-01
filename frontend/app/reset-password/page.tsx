@@ -9,6 +9,7 @@ import { Lock, ArrowRight, ArrowLeft, Eye, EyeOff, ShieldCheck } from 'lucide-re
 import AuthBrandPanel from '@/src/components/AuthBrandPanel';
 import AuthRightPanel from '@/src/components/AuthRightPanel';
 import AuthFooter from '@/src/components/AuthFooter';
+import PublicNavbar from '@/src/components/PublicNavbar';
 
 function ResetPasswordForm() {
   const [password, setPassword] = useState('');
@@ -244,6 +245,7 @@ function ResetPasswordForm() {
 export default function ResetPasswordPage() {
   return (
     <div className="min-h-screen flex flex-col bg-white font-sans">
+      <PublicNavbar />
       <div className="flex flex-1">
         <AuthBrandPanel mode="login" />
 

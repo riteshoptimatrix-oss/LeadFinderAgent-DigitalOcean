@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import PublicNavbar from '@/src/components/PublicNavbar';
 import {
   ArrowRight,
   BadgeCheck,
@@ -193,48 +194,7 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen bg-white font-sans antialiased">
-      {/* Header */}
-      <header className="sticky top-0 z-50 bg-white/80 backdrop-blur-md border-b border-slate-100">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between h-16">
-            <div className="flex items-center gap-2.5">
-              <img
-                src="/logo.png"
-                alt="OptiMatrix"
-                className="h-10 w-auto object-contain drop-shadow-sm"
-              />
-              <span className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-slate-100 text-[10px] font-semibold text-slate-500 tracking-wide uppercase">
-                LeadFinderAgent
-              </span>
-            </div>
-
-            <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-slate-600">
-              <a href="#features" className="hover:text-slate-900 transition-colors">Features</a>
-              <a href="#how-it-works" className="hover:text-slate-900 transition-colors">How it works</a>
-              <a href="#intelligence" className="hover:text-slate-900 transition-colors">AI Analysis</a>
-              <a href="#automation" className="hover:text-slate-900 transition-colors">Automation</a>
-              <a href="#crm" className="hover:text-slate-900 transition-colors">CRM</a>
-              <a href="#faq" className="hover:text-slate-900 transition-colors">FAQ</a>
-            </nav>
-
-            <div className="flex items-center gap-3">
-              <Link
-                href="/login"
-                className="hidden sm:inline-flex px-4 py-2 text-sm font-semibold text-slate-700 hover:text-slate-900 transition-colors"
-              >
-                Sign in
-              </Link>
-              <Link
-                href="/register"
-                className="inline-flex items-center justify-center px-4 py-2 text-sm font-bold rounded-xl text-white bg-[#c1121f] hover:bg-[#a00d18] shadow-md shadow-[#c1121f]/20 transition-all"
-              >
-                Get Started
-                <ArrowRight className="ml-1.5 w-4 h-4" />
-              </Link>
-            </div>
-          </div>
-        </div>
-      </header>
+      <PublicNavbar />
 
       {/* Hero */}
       <section className="relative overflow-hidden bg-gradient-to-b from-slate-50 via-white to-white">

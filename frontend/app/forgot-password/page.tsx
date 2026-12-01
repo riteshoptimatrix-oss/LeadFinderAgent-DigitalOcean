@@ -8,6 +8,7 @@ import { Mail, ArrowRight, ArrowLeft } from 'lucide-react';
 import AuthBrandPanel from '@/src/components/AuthBrandPanel';
 import AuthRightPanel from '@/src/components/AuthRightPanel';
 import AuthFooter from '@/src/components/AuthFooter';
+import PublicNavbar from '@/src/components/PublicNavbar';
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
@@ -68,6 +69,7 @@ export default function ForgotPasswordPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-white font-sans">
+      <PublicNavbar />
       <div className="flex flex-1">
         <AuthBrandPanel mode="login" />
 

@@ -9,6 +9,7 @@ import { Eye, EyeOff, Mail, Lock, ArrowRight, ArrowLeft, User, Building, CheckCi
 import AuthBrandPanel from '@/src/components/AuthBrandPanel';
 import AuthRightPanel from '@/src/components/AuthRightPanel';
 import AuthFooter from '@/src/components/AuthFooter';
+import PublicNavbar from '@/src/components/PublicNavbar';
 import { Country, State } from 'country-state-city';
 import Select from 'react-select';
 
@@ -193,6 +194,7 @@ export default function RegisterPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-white">
+      <PublicNavbar />
       <div className="flex flex-1">
         <AuthBrandPanel mode="register" />
 

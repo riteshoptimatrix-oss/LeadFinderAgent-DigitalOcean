@@ -10,6 +10,7 @@ import { Eye, EyeOff, Mail, Lock, ArrowRight, AlertTriangle } from 'lucide-react
 import AuthBrandPanel from '@/src/components/AuthBrandPanel';
 import AuthRightPanel from '@/src/components/AuthRightPanel';
 import AuthFooter from '@/src/components/AuthFooter';
+import PublicNavbar from '@/src/components/PublicNavbar';
 
 
 export default function LoginPage() {
@@ -103,6 +104,7 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-white font-sans">
+      <PublicNavbar />
       <div className="flex flex-1">
         <AuthBrandPanel mode="login" />
 

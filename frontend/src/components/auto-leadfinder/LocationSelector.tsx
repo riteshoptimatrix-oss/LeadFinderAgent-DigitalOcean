@@ -168,6 +168,8 @@ export function SearchableDropdown({
                 {selectedItem.icon && <span className="text-base shrink-0">{selectedItem.icon}</span>}
                 <span className="truncate">{selectedItem.label}</span>
               </>
+            ) : value ? (
+              <span className="truncate">{value}</span>
             ) : (
               <span className="text-slate-400 font-normal">{placeholder}</span>
             )}

@@ -33,7 +33,9 @@ import {
   Globe,
   Sparkles,
   Layers,
-  ChevronDown
+  ChevronDown,
+  Pencil,
+  X
 } from 'lucide-react';
 import ScheduledTasksMonitor from '@/src/components/auto-leadfinder/ScheduledTasksMonitor';
 import { CascadingLocationSelector } from '@/src/components/auto-leadfinder/LocationSelector';
@@ -116,6 +118,8 @@ export default function AutoLeadFinderPage() {
   const isKutchUser = effectiveEmail.toLowerCase() === TARGET_EMAIL.toLowerCase();
 
   const [isDiscovering, setIsDiscovering] = useState<boolean>(false);
+  const [isEditingConfig, setIsEditingConfig] = useState<boolean>(false);
+  const [hasInitializedMode, setHasInitializedMode] = useState<boolean>(false);
   const [discoveryStatusText, setDiscoveryStatusText] = useState<string>('');
   const [geminiRawResponse, setGeminiRawResponse] = useState<string>('');
   const [showRawResponseModal, setShowRawResponseModal] = useState<boolean>(false);
@@ -135,7 +139,7 @@ export default function AutoLeadFinderPage() {
       return res.data?.data;
     },
     enabled: isAuthorized && !!effectiveEmail,
-    refetchInterval: isDiscovering ? false : 3000,
+    refetchInterval: (isDiscovering || isEditingConfig) ? false : 3000,
   });
 
   const selectedUserAccessItem = usersWithAccess.find(
@@ -166,7 +170,7 @@ export default function AutoLeadFinderPage() {
       return res.data?.data || [];
     },
     enabled: isAuthorized && !!effectiveEmail,
-    refetchInterval: isDiscovering ? false : 3000,
+    refetchInterval: (isDiscovering || isEditingConfig) ? false : 3000,
   });
 
   // Local state for unified configuration form
@@ -192,10 +196,15 @@ export default function AutoLeadFinderPage() {
   const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
-  // Synchronize form state with fetched settings (skip while Gemini discovery is in progress)
+  // Synchronize form state with fetched settings (skip while editing or discovering)
   useEffect(() => {
-    if (isDiscovering) return;
+    if (isDiscovering || isEditingConfig) return;
     if (settingsResponse) {
+      if (!hasInitializedMode) {
+        const alreadyConfigured = Boolean(settingsResponse.is_configured && settingsResponse.city);
+        setIsEditingConfig(!alreadyConfigured);
+        setHasInitializedMode(true);
+      }
       setIsActive(settingsResponse.is_active ?? true);
       setDailyLimit(settingsResponse.daily_limit ?? (isKutchUser ? 500 : 100));
       setKeywordInput(settingsResponse.keyword || (isKutchUser ? 'Travel Agency' : ''));
@@ -231,6 +240,7 @@ export default function AutoLeadFinderPage() {
 
   // Clear transient form state when switching users
   useEffect(() => {
+    setHasInitializedMode(false);
     if (!isKutchUser) {
       setKeywordInput('');
       setCity('');
@@ -372,6 +382,7 @@ export default function AutoLeadFinderPage() {
         await handleTriggerDiscovery(false, payload.city);
         await queryClient.invalidateQueries({ queryKey: ['scheduled-tasks-live-monitor', effectiveEmail] });
       }
+      setIsEditingConfig(false);
     } catch (err: unknown) {
       const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
       const msg = errorObj?.response?.data?.detail || errorObj?.message || 'Failed to update settings.';
@@ -583,7 +594,30 @@ export default function AutoLeadFinderPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {!isEditingConfig ? (
+              <button
+                type="button"
+                onClick={() => setIsEditingConfig(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-2xs transition-colors cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5 text-teal-400" />
+                <span>Edit Configuration</span>
+              </button>
+            ) : (
+              settingsResponse?.is_configured && settingsResponse?.city && (
+                <button
+                  type="button"
+                  onClick={() => setIsEditingConfig(false)}
+                  disabled={isDiscovering || isSaving}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Cancel Edit</span>
+                </button>
+              )
+            )}
+
             {/* Master Toggle */}
             <div className="flex items-center gap-2 bg-slate-50 border border-slate-200/80 px-3 py-1.5 rounded-xl text-xs">
               <span className="text-[11px] font-semibold text-slate-600">Daily Automation:</span>
@@ -605,7 +639,97 @@ export default function AutoLeadFinderPage() {
           </div>
         </div>
 
-        {/* Preferences Form: 4 Columns when EasyAdServer is enabled, 3 Columns when disabled */}
+        {/* Saved Configuration Summary View (when configured and not editing) */}
+        {!isEditingConfig && settingsResponse?.is_configured ? (
+          <div className={`grid grid-cols-1 sm:grid-cols-2 ${isEasyAdServerEnabled ? 'xl:grid-cols-5' : 'xl:grid-cols-4'} gap-3.5 pt-1`}>
+            {/* 1. Saved Location */}
+            <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/90 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-teal-600" />
+                  Target Location
+                </span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200">
+                  {discoveredAreas.length} Areas
+                </span>
+              </div>
+              <p className="text-sm font-extrabold text-slate-900 truncate" title={`${city}, ${state}, ${country}`}>
+                {city || displayCity || 'Not set'}
+              </p>
+              <p className="text-xs font-medium text-slate-500 truncate">
+                {[state, country].filter(Boolean).join(', ')}
+              </p>
+            </div>
+
+            {/* 2. Saved Keyword / Niche */}
+            <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/90 space-y-1.5">
+              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                <Search className="w-3.5 h-3.5 text-teal-600" />
+                Keyword / Niche
+              </span>
+              <p className="text-sm font-extrabold text-slate-900 truncate" title={keywordInput || activeKeyword}>
+                {keywordInput || activeKeyword || 'Travel Agency'}
+              </p>
+              <p className="text-xs font-medium text-slate-500">
+                Active search query
+              </p>
+            </div>
+
+            {/* 3. Saved Daily Quota */}
+            <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/90 space-y-1.5">
+              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                <TrendingUp className="w-3.5 h-3.5 text-teal-600" />
+                Daily Quota
+              </span>
+              <p className="text-sm font-extrabold text-slate-900">
+                {dailyLimit} leads / day
+              </p>
+              <p className="text-xs font-medium text-slate-500">
+                Minimum 100 unique leads/run
+              </p>
+            </div>
+
+            {/* 4. Saved Schedule Time */}
+            <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/90 space-y-1.5">
+              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-teal-600" />
+                Schedule Time
+              </span>
+              <p className="text-sm font-extrabold text-slate-900">
+                {(() => {
+                  const [hh, mm] = (scheduleTime || '00:00').split(':').map(Number);
+                  const ampm = hh >= 12 ? 'PM' : 'AM';
+                  const h12 = hh % 12 || 12;
+                  return `${String(h12).padStart(2, '0')}:${String(mm || 0).padStart(2, '0')} ${ampm} IST`;
+                })()}
+              </p>
+              <p className="text-xs font-medium text-slate-500 truncate">
+                {isActive ? 'Daily background schedule active' : 'Schedule currently paused'}
+              </p>
+            </div>
+
+            {/* 5. Saved Auto Send to EAS (only when admin enabled) */}
+            {isEasyAdServerEnabled && (
+              <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/90 space-y-1.5">
+                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-teal-600" />
+                  Auto Send to EAS
+                </span>
+                <p className="text-sm font-extrabold text-slate-900">
+                  {autoSendEASMode === 'after_completion'
+                    ? 'After Completion'
+                    : autoSendEASMode === 'custom_time'
+                    ? `Custom (${autoSendEASTime} IST)`
+                    : 'Disabled'}
+                </p>
+                <p className="text-xs font-medium text-slate-500">
+                  {autoSendEASMode !== 'disabled' ? 'Automated EAS dispatch enabled' : 'Manual EAS dispatch only'}
+                </p>
+              </div>
+            )}
+          </div>
+        ) : (
+        /* Preferences Form: 4 Columns when EasyAdServer is enabled, 3 Columns when disabled */
         <div className={`grid grid-cols-1 md:grid-cols-2 ${isEasyAdServerEnabled ? 'xl:grid-cols-4' : 'xl:grid-cols-3'} gap-4 items-stretch pt-1`}>
           {/* ─────────────────────────────────────────────────────────── */}
           {/* COLUMN 1 / PART 1: Location Selector                        */}
@@ -900,6 +1024,7 @@ export default function AutoLeadFinderPage() {
           </div>
           )}
         </div>
+        )}
       </div>
 
       {/* ========================================================================= */}

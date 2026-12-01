@@ -109,6 +109,16 @@ export default function DashboardPage() {
   const todayLeads = stats?.today_leads != null ? stats.today_leads : 0;
   const emailsSent = stats?.emails_sent != null ? stats.emails_sent : 0;
   const activeCampaigns = stats?.active_campaigns != null ? stats.active_campaigns : 0;
+  const qualifiedLeads = stats?.qualified_leads != null ? stats.qualified_leads : 0;
+  const aiQualificationRate = stats?.ai_qualification_rate != null ? Number(stats.ai_qualification_rate) : 0;
+  const qualificationIntentLabel =
+    totalLeads === 0 || qualifiedLeads === 0
+      ? 'Awaiting AI Scoring'
+      : aiQualificationRate >= 70
+        ? 'High Buying Intent'
+        : aiQualificationRate >= 40
+          ? 'Moderate Buying Intent'
+          : 'Building Intent Pipeline';
 
   // Real-time chart trajectory data - STRICTLY actual data from DB, zero dummy data
   const trendData = useMemo(() => {
@@ -242,13 +252,15 @@ export default function DashboardPage() {
             </div>
           </div>
           <div className="text-3xl font-black text-slate-900 tracking-tight">
-            89.4%
+            {aiQualificationRate.toFixed(1)}%
           </div>
           <div className="mt-2 flex items-center justify-between text-xs">
             <span className="text-emerald-600 font-semibold flex items-center gap-1">
-              <CheckCircle2 className="w-3.5 h-3.5" /> High Buying Intent
+              <CheckCircle2 className="w-3.5 h-3.5" /> {qualificationIntentLabel}
             </span>
-            <span className="text-slate-400 font-medium">Opti Matrix 1.5 Scored</span>
+            <span className="text-slate-400 font-medium">
+              {Number(qualifiedLeads).toLocaleString()} / {Number(totalLeads).toLocaleString()} Scored
+            </span>
           </div>
           <div className="absolute bottom-0 left-0 right-0 h-1 bg-gradient-to-r from-emerald-500 to-teal-500" />
         </div>

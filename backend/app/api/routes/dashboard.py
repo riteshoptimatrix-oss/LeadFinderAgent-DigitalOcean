@@ -10,6 +10,16 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+_QUALIFIED_LEAD_CLAUSE = {
+    "$or": [
+        {"status": {"$in": ["qualified", "Qualified"]}},
+        {"ai_score": {"$gte": 50}},
+        {"ai_analysis.overall_score": {"$gte": 50}},
+        {"ai_analysis.overall_ai_score": {"$gte": 50}},
+        {"ai_analysis.analysis_status": {"$in": ["COMPLETED", "completed", "PARTIAL_SUCCESS", "partial_success"]}},
+    ]
+}
+
 @router.get("/stats")
 async def get_dashboard_stats(
     current_user: UserInDB = Depends(get_current_user),
@@ -45,14 +55,20 @@ async def get_dashboard_stats(
         
         camp_filter = {} if is_admin else {"user_id": str(current_user.id)}
         active_campaigns = await db["campaigns"].count_documents({**camp_filter, "status": "RUNNING"})
-        
+
+        qual_query = {"$and": [user_filter, _QUALIFIED_LEAD_CLAUSE]} if user_filter else _QUALIFIED_LEAD_CLAUSE
+        qualified_leads = await db["leads"].count_documents(qual_query)
+        ai_qualification_rate = round((qualified_leads / total_leads) * 100, 1) if total_leads > 0 else 0.0
+
         return {
             "total_searches": total_searches,
             "total_leads": total_leads,
             "today_leads": today_leads,
             "emails_sent": emails_sent,
             "wa_sent": wa_sent,
-            "active_campaigns": active_campaigns
+            "active_campaigns": active_campaigns,
+            "qualified_leads": qualified_leads,
+            "ai_qualification_rate": ai_qualification_rate,
         }
     except Exception as e:
         logger.error(f"Error getting dashboard stats: {repr(e)}")
@@ -62,7 +78,9 @@ async def get_dashboard_stats(
             "today_leads": 0,
             "emails_sent": 0,
             "wa_sent": 0,
-            "active_campaigns": 0
+            "active_campaigns": 0,
+            "qualified_leads": 0,
+            "ai_qualification_rate": 0.0,
         }
 
 @router.get("/charts")
@@ -140,15 +158,7 @@ async def get_dashboard_charts(
             qual_query = {
                 "$and": [
                     lead_query,
-                    {
-                        "$or": [
-                            {"status": {"$in": ["qualified", "Qualified"]}},
-                            {"ai_score": {"$gte": 50}},
-                            {"ai_analysis.overall_score": {"$gte": 50}},
-                            {"ai_analysis.overall_ai_score": {"$gte": 50}},
-                            {"ai_analysis.analysis_status": {"$in": ["COMPLETED", "completed", "PARTIAL_SUCCESS", "partial_success"]}}
-                        ]
-                    }
+                    _QUALIFIED_LEAD_CLAUSE,
                 ]
             }
             qualified_count = await db["leads"].count_documents(qual_query)

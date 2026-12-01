@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str = ""
     SMTP_ENCRYPTION: str = "TLS"   # TLS, SSL, or None
     SMTP_FROM_NAME: str = "Lead Finder Agent"
+    SMTP_FROM_EMAIL: str = ""
+
+    # ── Resend (Transactional auth emails: password reset, etc.) ──────────
+    RESEND_API_KEY: str = ""
+    RESEND_FROM_EMAIL: str = "onboarding@resend.dev"
 
     model_config = SettingsConfigDict(env_file=".env", env_ignore_empty=True, extra="ignore")
 

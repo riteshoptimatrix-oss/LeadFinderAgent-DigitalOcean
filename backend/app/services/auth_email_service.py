@@ -2,17 +2,19 @@ import smtplib
 import asyncio
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
+import httpx
 from app.core.config import settings
 from app.core.logger import logger
 
 def _send_email_sync(to_email: str, subject: str, html_body: str):
     if not settings.smtp_is_configured:
-        logger.warning(f"SMTP is not configured. Mock sending email to {to_email}. Subject: {subject}")
+        logger.warning(f"Neither RESEND_API_KEY nor SMTP is configured. Mock sending email to {to_email}. Subject: {subject}")
         return True
 
+    from_email = settings.SMTP_FROM_EMAIL or settings.SMTP_USERNAME
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
-    msg["From"] = f"{settings.SMTP_FROM_NAME} <{settings.SMTP_USERNAME}>"
+    msg["From"] = f"{settings.SMTP_FROM_NAME} <{from_email}>"
     msg["To"] = to_email
 
     msg.attach(MIMEText(html_body, "html"))
@@ -26,12 +28,40 @@ def _send_email_sync(to_email: str, subject: str, html_body: str):
                 server.starttls()
         
         server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
-        server.sendmail(settings.SMTP_USERNAME, to_email, msg.as_string())
+        server.sendmail(from_email, to_email, msg.as_string())
         server.quit()
         logger.info(f"Successfully sent email to {to_email}")
         return True
     except Exception as e:
         logger.error(f"Failed to send email to {to_email}: {e}")
+        return False
+
+
+async def _send_via_resend(to_email: str, subject: str, html_body: str) -> bool:
+    """Send transactional email using the Resend HTTP API."""
+    from_header = f"{settings.SMTP_FROM_NAME} <{settings.RESEND_FROM_EMAIL}>"
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(
+                "https://api.resend.com/emails",
+                headers={
+                    "Authorization": f"Bearer {settings.RESEND_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "from": from_header,
+                    "to": [to_email],
+                    "subject": subject,
+                    "html": html_body,
+                },
+            )
+            if 200 <= response.status_code < 300:
+                logger.info(f"Successfully sent password reset email via Resend to {to_email}")
+                return True
+            logger.error(f"Resend API error ({response.status_code}) sending to {to_email}: {response.text}")
+            return False
+    except Exception as e:
+        logger.error(f"Failed to send email via Resend to {to_email}: {e}")
         return False
 
 async def send_password_reset_email(email: str, user_name: str, reset_token: str):
@@ -61,5 +91,8 @@ async def send_password_reset_email(email: str, user_name: str, reset_token: str
     </html>
     """
     
-    await asyncio.to_thread(_send_email_sync, email, subject, html_body)
+    if settings.RESEND_API_KEY:
+        await _send_via_resend(email, subject, html_body)
+    else:
+        await asyncio.to_thread(_send_email_sync, email, subject, html_body)
 

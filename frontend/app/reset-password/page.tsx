@@ -1,11 +1,14 @@
 'use client';
 
 import { useState, useEffect, Suspense } from 'react';
-
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import api from '@/src/lib/axios';
 import { AxiosError } from 'axios';
-import { Lock, ArrowRight, ShieldCheck, Target, Zap, Sparkles, Send, Eye, EyeOff } from 'lucide-react';
+import { Lock, ArrowRight, ArrowLeft, Eye, EyeOff, ShieldCheck } from 'lucide-react';
+import AuthBrandPanel from '@/src/components/AuthBrandPanel';
+import AuthRightPanel from '@/src/components/AuthRightPanel';
+import AuthFooter from '@/src/components/AuthFooter';
 
 function ResetPasswordForm() {
   const [password, setPassword] = useState('');
@@ -202,93 +205,36 @@ function ResetPasswordForm() {
 
 export default function ResetPasswordPage() {
   return (
-    <div className="min-h-screen flex bg-white font-sans">
-      {/* Left Branding Panel (60%) */}
-      <div className="hidden lg:flex flex-[1.5] relative overflow-hidden bg-slate-50 border-r border-slate-100 flex-col justify-between p-12">
-        <div className="absolute top-0 left-0 w-full h-full overflow-hidden pointer-events-none">
-          <div className="absolute -top-40 -left-40 w-[40rem] h-[40rem] rounded-full bg-[#c1121f]/5 blur-3xl animate-float-slow" />
-          <div className="absolute bottom-10 right-10 w-96 h-96 rounded-full bg-blue-100/40 blur-3xl" />
-        </div>
+    <div className="min-h-screen flex flex-col bg-white font-sans">
+      <div className="flex flex-1">
+        <AuthBrandPanel mode="login" />
 
-        <div className="relative z-10 flex items-center gap-2">
-          <div className="h-10 w-10 rounded-xl bg-white shadow-sm border border-slate-200 flex items-center justify-center overflow-hidden">
-            <img src="/logo.png" alt="Optimatrix" className="h-8 w-auto object-contain" onError={(e) => { e.currentTarget.style.display = 'none'; e.currentTarget.nextElementSibling?.classList.remove('hidden'); }} />
-          </div>
-          <div className="text-xl font-bold tracking-tighter">
-            <span className="text-black">Opti</span><span className="text-[#c1121f]">Matrix</span>
-          </div>
-        </div>
-
-        {/* Static Content */}
-        <div className="relative z-10 max-w-2xl mt-12 mb-auto">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-slate-200 shadow-sm text-xs font-semibold text-slate-700 tracking-wide uppercase mb-8">
-            <Sparkles className="w-3.5 h-3.5 text-[#c1121f]" /> Enterprise Account
-          </span>
-          
-          <h1 className="text-4xl sm:text-5xl font-extrabold leading-[1.1] text-slate-900 tracking-tight mb-6">
-            Start building your<br />lead engine<br /><span className="text-[#c1121f]">today.</span>
-          </h1>
-          
-          <p className="text-lg text-slate-500 leading-relaxed max-w-lg mb-10">
-            Join LeadFinderAgent to discover high-intent businesses, enrich contacts, and automate your outreach at scale.
-          </p>
-          
-          <div className="space-y-4">
-            {[
-              { icon: Target, text: 'Precision lead discovery by keyword & area' },
-              { icon: Zap, text: 'AI enrichment, scoring & website intelligence' },
-              { icon: Send, text: 'Email & WhatsApp automation at scale' },
-            ].map(({ icon: Icon, text }) => (
-              <div key={text} className="flex items-center gap-4">
-                <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-white shadow-sm border border-slate-100 text-[#c1121f]">
-                  <Icon className="w-5 h-5" />
-                </div>
-                <span className="text-base font-medium text-slate-700">{text}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="relative z-10 flex items-center gap-4 text-xs font-medium text-slate-400">
-          <span>© {new Date().getFullYear()} OptiMatrix</span>
-          <span className="w-1 h-1 rounded-full bg-slate-300" />
-          <span>LeadFinderAgent Platform</span>
-        </div>
-      </div>
-
-      {/* Right Form Panel (40%) */}
-      <div className="flex flex-1 items-center justify-center p-6 lg:p-12 relative overflow-hidden bg-white">
-        
-        <div className="absolute top-0 right-0 w-64 h-64 bg-[#c1121f]/5 blur-3xl lg:hidden rounded-full pointer-events-none" />
-        
-        <div className="w-full max-w-sm xl:max-w-md animate-fade-up relative z-10">
-          <div className="mb-8 xl:mb-10 flex flex-col items-center lg:items-start">
-            <div className="h-16 mb-8 flex items-center justify-center lg:hidden">
-              <img src="/logo.png" alt="Optimatrix" className="h-16 w-auto object-contain" onError={(e) => { e.currentTarget.style.display = 'none'; e.currentTarget.nextElementSibling?.classList.remove('hidden'); }} />
-            </div>
-            
-            <h2 className="text-3xl font-bold tracking-tight text-slate-900 text-center lg:text-left mb-2">
-              Create New Password
+        <AuthRightPanel mode="login">
+          <div className="mb-7">
+            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 mb-1.5">
+              Create new password
             </h2>
-            <p className="text-slate-500 text-center lg:text-left">
+            <p className="text-sm text-slate-500">
               Please enter your new strong password below.
             </p>
           </div>
 
-          <Suspense fallback={<div className="text-sm text-slate-500 animate-pulse text-center">Loading secure form...</div>}>
+          <Suspense fallback={<div className="text-sm text-slate-500 animate-pulse text-center py-6">Loading secure form...</div>}>
             <ResetPasswordForm />
           </Suspense>
 
-          <div className="text-center mt-8">
-            <p className="text-sm font-medium text-slate-600">
-              Return to{' '}
-              <a href="/login" className="font-bold text-[#c1121f] hover:text-[#a00d18] transition-colors underline decoration-2 decoration-transparent hover:decoration-[#c1121f]/30 underline-offset-4">
-                Login
-              </a>
-            </p>
+          <div className="text-center pt-5">
+            <Link
+              href="/login"
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#c1121f] hover:text-[#a00d18] transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back to Sign In
+            </Link>
           </div>
-        </div>
+        </AuthRightPanel>
       </div>
+      <AuthFooter />
     </div>
   );
 }

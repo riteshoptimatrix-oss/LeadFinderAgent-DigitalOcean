@@ -46,6 +46,65 @@ async def init_admin_user():
         logger.error(f"Failed to create admin user: {str(e)}")
 
 
+async def init_demo_user():
+    """Create or ensure the demo user exists with all product features enabled."""
+    try:
+        db = get_db()
+    except Exception as e:
+        logger.error(f"Database connection not found during init_demo_user: {e}")
+        return
+
+    demo_email = (settings.DEMO_USER_EMAIL or "").strip().lower()
+    demo_password = settings.DEMO_USER_PASSWORD
+    demo_name = settings.DEMO_USER_NAME or "Demo User"
+
+    if not demo_email or not demo_password:
+        logger.info("DEMO_USER_EMAIL or DEMO_USER_PASSWORD not set. Skipping demo user creation.")
+        return
+
+    demo_feature_flags = {
+        "auto_leadfinder_access": True,
+        "easyadserver_access": True,
+        "email_automation_access": True,
+        "whatsapp_automation_access": True,
+        "is_active": True,
+        "account_status": "Active",
+        "is_demo": True,
+    }
+
+    try:
+        existing = await db["users"].find_one({"email": demo_email})
+        if existing:
+            await db["users"].update_one(
+                {"_id": existing["_id"]},
+                {"$set": {**demo_feature_flags, "updated_at": datetime.utcnow()}},
+            )
+            logger.info(f"Demo user {demo_email} already exists; ensured all demo feature flags are enabled.")
+            return
+
+        from app.services.email_provider_registry import build_user_provider_snapshot_async
+        email_provider = await build_user_provider_snapshot_async(demo_email)
+
+        demo_user = {
+            "email": demo_email,
+            "hashed_password": security.get_password_hash(demo_password),
+            "full_name": demo_name,
+            "company_name": "LeadFinder Agent Demo",
+            "role": "USER",
+            "is_superuser": False,
+            "email_provider": email_provider,
+            **demo_feature_flags,
+            "created_at": datetime.utcnow(),
+            "updated_at": datetime.utcnow(),
+            "last_login": None,
+        }
+
+        await db["users"].insert_one(demo_user)
+        logger.info(f"Demo user {demo_email} created successfully in users collection.")
+    except Exception as e:
+        logger.error(f"Failed to initialize demo user: {str(e)}")
+
+
 async def init_email_ai_defaults():
     """Seed Email AI defaults so the Campaign Wizard can run out of the box.
 

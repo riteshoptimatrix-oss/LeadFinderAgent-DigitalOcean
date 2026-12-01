@@ -36,6 +36,10 @@ async def update_user_me(
     if current_user.role != UserRole.ADMIN and "role" in update_data:
         del update_data["role"]
 
+    # Prevent changing the demo account email
+    if getattr(current_user, "is_demo", False) and "email" in update_data:
+        del update_data["email"]
+
     # Handle email_settings password encryption and synchronization
     if "email_settings" in update_data and update_data["email_settings"]:
         es = update_data["email_settings"]
@@ -93,6 +97,9 @@ async def change_password(
     current_user: UserInDB = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db)
 ):
+    if getattr(current_user, "is_demo", False):
+        raise HTTPException(status_code=403, detail="Password changes are disabled for the demo account.")
+
     if not verify_password(data.current_password, current_user.hashed_password):
         raise HTTPException(status_code=400, detail="Incorrect password")
         
@@ -138,6 +145,9 @@ async def delete_user_account(
     current_user: UserInDB = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db)
 ):
+    if getattr(current_user, "is_demo", False):
+        raise HTTPException(status_code=403, detail="Account deletion is disabled for the demo account.")
+
     user_id = current_user.id
     await db["leads"].delete_many({"user_id": user_id})
     await db["search_jobs"].delete_many({"user_id": user_id})

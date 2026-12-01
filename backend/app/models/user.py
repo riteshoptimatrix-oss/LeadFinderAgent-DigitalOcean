@@ -83,6 +83,9 @@ class UserBase(BaseModel):
     email_automation_access: bool = False
     whatsapp_automation_access: bool = False
 
+    # Demo Account Flag
+    is_demo: bool = False
+
 class UserCreate(UserBase):
     password: str = Field(..., min_length=8, max_length=128)
     

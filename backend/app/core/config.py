@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     ADMIN_PASSWORD: Optional[str] = None
     ADMIN_NAME: str = "System Administrator"
 
+    # Demo User Setup
+    DEMO_USER_EMAIL: str = "demo@leadfinderagent.com"
+    DEMO_USER_PASSWORD: str = "demo123@.com"
+    DEMO_USER_NAME: str = "Demo User"
+
     # CORS
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
 

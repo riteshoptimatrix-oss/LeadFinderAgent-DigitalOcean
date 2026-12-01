@@ -269,6 +269,12 @@ async def forgot_password(
             detail="No account found with this email address. Please create a new account."
         )
 
+    if user_dict.get("is_demo") or normalized_email.lower() == (settings.DEMO_USER_EMAIL or "").strip().lower():
+        raise HTTPException(
+            status_code=403,
+            detail="Password reset is disabled for the demo account."
+        )
+
     if not user_dict.get("is_active", True):
         raise HTTPException(
             status_code=403,

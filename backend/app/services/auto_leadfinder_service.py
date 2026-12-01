@@ -244,6 +244,33 @@ def _get_run_completion_state(total_collected: int, target: int) -> Dict[str, An
     }
 
 
+def _dedupe_area_candidates(
+    areas: List[Dict[str, Any]],
+    default_city: str,
+    default_state: str,
+    default_country: str,
+) -> List[Dict[str, Any]]:
+    unique_areas: List[Dict[str, Any]] = []
+    seen = set()
+    for area in areas:
+        name = str(area.get("name") or area.get("locality") or "").strip()
+        city = str(area.get("city") or default_city).strip()
+        if not name or not city:
+            continue
+        key = (name.casefold(), city.casefold())
+        if key in seen:
+            continue
+        seen.add(key)
+        unique_areas.append({
+            **area,
+            "name": name,
+            "city": city,
+            "state": area.get("state") or default_state,
+            "country": area.get("country") or default_country,
+        })
+    return unique_areas
+
+
 async def get_target_user(user_email: Optional[str] = None, db = None) -> Optional[Dict[str, Any]]:
     """Look up user from database by email (defaults to TARGET_USER_EMAIL)."""
     if db is None:
@@ -929,6 +956,83 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
         except Exception as disco_err:
             logger.warning(f"[AUTO_LEADFINDER] On-the-fly area discovery error for {clean_email}: {disco_err}")
 
+    candidate_areas = list(discovered_areas)
+    if is_kutch_target:
+        candidate_areas.extend({
+            "name": locality["locality"],
+            "city": locality["city"],
+            "district": "Kachchh",
+            "state": "Gujarat",
+            "country": "India",
+        } for locality in KUTCH_LOCALITIES_CATALOG)
+    elif is_custom_city:
+        candidate_areas.extend({
+            "name": area_name,
+            "city": target_city,
+            "district": target_district,
+            "state": target_state,
+            "country": target_country,
+        } for area_name in [
+            f"{target_city} Center",
+            f"{target_city} Commercial Hub",
+            f"{target_city} Railway Station & Transit Area",
+            f"{target_city} Main Market & Business District",
+            f"{target_city} Suburbs & Outskirts",
+            target_city,
+        ])
+
+    configured_cities = settings.get("target_cities") or []
+    if isinstance(configured_cities, list):
+        from app.services.postal_discovery_service import postal_discovery_service
+
+        known_cities = {str(target_city).strip().casefold()}
+        for city_config in configured_cities:
+            if isinstance(city_config, dict):
+                extra_city = str(city_config.get("city") or "").strip()
+                extra_state = str(city_config.get("state") or target_state or "").strip()
+                extra_country = str(city_config.get("country") or target_country or "").strip()
+                extra_district = str(city_config.get("district") or extra_city).strip()
+            else:
+                extra_city = str(city_config).strip()
+                extra_state = target_state
+                extra_country = target_country
+                extra_district = extra_city
+            if not extra_city or extra_city.casefold() in known_cities:
+                continue
+            known_cities.add(extra_city.casefold())
+            try:
+                discovery = await postal_discovery_service.discover_city_areas(
+                    city=extra_city,
+                    state=extra_state or "Gujarat",
+                    country=extra_country or "India",
+                    district=extra_district or extra_city,
+                )
+                candidate_areas.extend(
+                    {**area, "city": extra_city}
+                    for area in (discovery.get("areas") or [])
+                )
+            except Exception as discovery_error:
+                logger.warning(
+                    f"[AUTO_LEADFINDER] Additional area discovery failed for "
+                    f"{extra_city}, {extra_state}: {discovery_error}"
+                )
+
+    discovered_areas = _dedupe_area_candidates(
+        candidate_areas,
+        target_city,
+        target_state,
+        target_country,
+    )
+    if discovered_areas:
+        await db["auto_leadfinder_settings"].update_one(
+            {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
+            {"$set": {
+                "discovered_areas": discovered_areas,
+                "current_area_index": start_area_idx % len(discovered_areas),
+                "updated_at": datetime.now(timezone.utc),
+            }}
+        )
+
     total_catalog_len = len(KUTCH_LOCALITIES_CATALOG)
     curr_idx = start_locality_idx % total_catalog_len
 
@@ -938,15 +1042,18 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
             total_areas_len = len(discovered_areas)
             area_idx = start_area_idx % total_areas_len
             iteration_steps = 0
-            max_iterations = total_areas_len * 2
+            max_iterations = total_areas_len
             logger.info(f"[AUTO_LEADFINDER] [{clean_email}] Iterating {total_areas_len} discovered postal areas for {target_city}, starting from index {area_idx}")
 
             while total_collected < target_for_this_run and iteration_steps < max_iterations:
                 area_item = discovered_areas[area_idx]
                 area_name = area_item["name"]
                 area_pin = area_item.get("pincode", "")
+                area_city = area_item.get("city") or target_city
+                area_state = area_item.get("state") or target_state or "Gujarat"
+                area_country = area_item.get("country") or target_country or "India"
                 area_district = area_item.get("district") or target_district
-                maps_query = format_clean_location(area_item.get("maps_query")) if area_item.get("maps_query") else format_clean_location(area_name, target_city, area_district, target_state, target_country)
+                maps_query = format_clean_location(area_item.get("maps_query")) if area_item.get("maps_query") else format_clean_location(area_name, area_city, area_district, area_state, area_country)
 
                 area_saved = 0
                 area_dups = 0
@@ -963,9 +1070,9 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                     job_id = await progress_service.create_job(
                         keyword=search_query_keyword,
                         area=search_area,
-                        city=target_city,
-                        state=target_state or "Gujarat",
-                        country=target_country or "India",
+                        city=area_city,
+                        state=area_state,
+                        country=area_country,
                         limit=batch_limit,
                         provider="Auto LeadFinder",
                         user_id=user_id or "system",
@@ -990,9 +1097,9 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                             job_id=job_id,
                             keyword=search_query_keyword,
                             area=search_area,
-                            city=target_city,
-                            state=target_state or "Gujarat",
-                            country=target_country or "India",
+                            city=area_city,
+                            state=area_state,
+                            country=area_country,
                             limit=batch_limit,
                             provider="Auto LeadFinder",
                             user_id=user_id or "system",
@@ -1017,10 +1124,10 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                             "assigned_by": "AUTO_LEADFINDER",
                             "auto_scraped_area": area_name,
                             "auto_scraped_pincode": area_pin,
-                            "auto_scraped_city": target_city,
+                            "auto_scraped_city": area_city,
                             "auto_scraped_district": area_district,
-                            "auto_scraped_state": target_state,
-                            "auto_scraped_country": target_country,
+                            "auto_scraped_state": area_state,
+                            "auto_scraped_country": area_country,
                             "auto_scraped_query": maps_query,
                             "auto_scraped_at": datetime.now(timezone.utc)
                         }}
@@ -1042,11 +1149,12 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                         {"$set": {
                             "total_collected": total_collected,
                             "duplicates_filtered": total_duplicates,
+                            "last_heartbeat": datetime.now(timezone.utc),
                         }}
                     )
 
                 localities_processed.append({
-                    "city": target_city,
+                    "city": area_city,
                     "locality": area_name,
                     "pincode": area_pin,
                     "zone": f"PIN {area_pin}" if area_pin else "Discovered Postal Area",
@@ -1192,6 +1300,7 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                         {"$set": {
                             "total_collected": total_collected,
                             "duplicates_filtered": total_duplicates,
+                            "last_heartbeat": datetime.now(timezone.utc),
                         }}
                     )
 
@@ -1222,7 +1331,7 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
         else:
             # Mode C: Kutch Localities Catalog (for Kutch Tour Guide)
             iteration_steps = 0
-            max_iterations = total_catalog_len * 2
+            max_iterations = total_catalog_len
 
             while total_collected < target_for_this_run and iteration_steps < max_iterations:
                 locality_entry = KUTCH_LOCALITIES_CATALOG[curr_idx]
@@ -1320,6 +1429,7 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                         {"$set": {
                             "total_collected": total_collected,
                             "duplicates_filtered": total_duplicates,
+                            "last_heartbeat": datetime.now(timezone.utc),
                         }}
                     )
 

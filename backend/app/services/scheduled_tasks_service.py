@@ -708,7 +708,7 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                 run_last_hb = run.get("last_heartbeat") or run_started_utc
                 if run_last_hb.tzinfo is None:
                     run_last_hb = run_last_hb.replace(tzinfo=timezone.utc)
-                is_stale = (now_utc - run_started_utc) > timedelta(minutes=45) or (now_utc - run_last_hb) > timedelta(minutes=15)
+                is_stale = (now_utc - run_started_utc) > timedelta(hours=6) or (now_utc - run_last_hb) > timedelta(minutes=30)
                 if is_stale:
                     completion_state = _get_run_completion_state(run_leads, run_target)
                     run_status = completion_state["status"]

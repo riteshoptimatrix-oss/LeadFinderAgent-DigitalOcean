@@ -89,13 +89,13 @@ export default function LoginPage() {
       <div className="flex flex-1">
         <AuthBrandPanel mode="login" />
 
-      {/* Right Form Panel (40%) */}
-      <div className="flex flex-1 items-center justify-center p-6 lg:p-12 relative overflow-hidden bg-white">
+      {/* Right Form Panel */}
+      <div className="flex flex-1 items-center justify-center p-6 lg:p-12 relative overflow-hidden bg-slate-50/30">
 
         {/* Mobile Background Elements */}
         <div className="absolute top-0 right-0 w-64 h-64 bg-[#c1121f]/5 blur-3xl lg:hidden rounded-full pointer-events-none" />
 
-        <div className="w-full max-w-sm xl:max-w-md animate-fade-up relative z-10">
+        <div className="w-full max-w-md animate-fade-up relative z-10 bg-white rounded-2xl border border-slate-100 shadow-xl shadow-slate-200/50 p-8 sm:p-9">
           <div className="mb-8 xl:mb-10 flex flex-col items-center lg:items-start">
             <div className="h-16 mb-8 flex items-center justify-center lg:hidden">
               <img src="/logo.png" alt="Optimatrix" className="h-16 w-auto object-contain" onError={(e) => { e.currentTarget.style.display = 'none'; e.currentTarget.nextElementSibling?.classList.remove('hidden'); }} />

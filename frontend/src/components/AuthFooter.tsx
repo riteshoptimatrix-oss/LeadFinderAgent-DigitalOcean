@@ -19,7 +19,7 @@ export default function AuthFooter() {
             Contact Support
           </Link>
         </div>
-        <span className="text-slate-400">Powered by OptiMatrix (optiinfo.com)</span>
+        <span className="text-slate-400">Powered by <a href="https://www.optiinfo.com">OptiInfo</a></span>
       </div>
     </footer>
   );

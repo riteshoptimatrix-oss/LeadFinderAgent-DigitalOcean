@@ -1033,7 +1033,7 @@ export default function AutoLeadFinderPage() {
                   {showAreasModal ? 'Hide Areas' : `View ${discoveredAreas.length} Areas`}
                 </button>
               )}
-
+              {/* 
               {geminiRawResponse && (
                 <button
                   type="button"
@@ -1042,7 +1042,7 @@ export default function AutoLeadFinderPage() {
                 >
                   {showRawResponseModal ? 'Hide Place API Response' : 'View Place API Response'}
                 </button>
-              )}
+              )} */}
 
               {isKutchUser && (
                 <button

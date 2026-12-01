@@ -497,6 +497,10 @@ async def update_settings(payload: Dict[str, Any], user_email: Optional[str] = N
         update_data["discovered_areas"] = payload["discovered_areas"]
     if "discovered_pincodes" in payload and isinstance(payload["discovered_pincodes"], list):
         update_data["discovered_pincodes"] = payload["discovered_pincodes"]
+    if "gemini_raw_response" in payload and payload["gemini_raw_response"] is not None:
+        update_data["gemini_raw_response"] = str(payload["gemini_raw_response"])
+    if "last_discovery_source" in payload and payload["last_discovery_source"]:
+        update_data["last_discovery_source"] = str(payload["last_discovery_source"]).strip()
     if "current_area_index" in payload and payload["current_area_index"] is not None:
         try:
             update_data["current_area_index"] = max(0, int(payload["current_area_index"]))
@@ -735,6 +739,8 @@ async def get_kpi_stats(user_email: Optional[str] = None, db = None) -> Dict[str
         "target_cities": settings.get("target_cities", []),
         "discovered_areas": settings.get("discovered_areas", []),
         "discovered_pincodes": settings.get("discovered_pincodes", []),
+        "gemini_raw_response": settings.get("gemini_raw_response", ""),
+        "last_discovery_source": settings.get("last_discovery_source", ""),
         "current_area_index": settings.get("current_area_index", 0),
         "current_locality_index": curr_idx,
         "current_locality_name": f"{current_locality['locality']}, {current_locality['city']}" if is_kutch_target else (settings.get("city") or "Pending Setup"),

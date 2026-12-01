@@ -100,6 +100,15 @@ class DiscoverAreasRequest(BaseModel):
     user_email: Optional[str] = None
 
 
+class DiscoverAreasGeminiRequest(BaseModel):
+    city: str
+    state: str
+    country: str
+    keyword: Optional[str] = None
+    force_refresh: Optional[bool] = False
+    user_email: Optional[str] = None
+
+
 @router.get("/users-with-access")
 async def get_users_with_auto_leadfinder_access(
     current_user: UserInDB = Depends(require_kutch_tour_guide)
@@ -416,6 +425,108 @@ async def discover_city_postal_areas(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Area discovery failed: {str(e)}"
+        )
+
+
+@router.post("/discover-areas-gemini")
+async def discover_city_areas_gemini_playwright(
+    payload: DiscoverAreasGeminiRequest,
+    user_email: Optional[str] = Query(None),
+    current_user: UserInDB = Depends(require_kutch_tour_guide)
+) -> Any:
+    """
+    Launch Playwright to open https://gemini.google.com, send the exhaustive
+    location discovery prompt for Country -> State -> City, fetch Gemini's response,
+    persist the discovered areas, and automatically schedule them city-wise.
+    """
+    try:
+        from app.services.gemini_playwright_discovery_service import (
+            gemini_playwright_discovery_service,
+        )
+
+        target_email = resolve_target_user_email(current_user, user_email or payload.user_email)
+        current_stats = await get_kpi_stats(user_email=target_email)
+        active_keyword = (
+            (payload.keyword or "").strip()
+            or (current_stats.get("keyword") if current_stats else "")
+            or "Travel Agency"
+        )
+
+        result = await gemini_playwright_discovery_service.discover_city_areas_via_gemini(
+            city=payload.city,
+            state=payload.state,
+            country=payload.country,
+            keyword=active_keyword,
+            force_refresh=bool(payload.force_refresh),
+        )
+
+        discovered_areas = result.get("areas", [])
+        location_mode = (
+            "kutch_systematic"
+            if "kutch" in payload.city.lower()
+            else "custom_city"
+        )
+
+        await update_settings(
+            {
+                "is_configured": True,
+                "is_active": True,
+                "city": payload.city.strip(),
+                "state": payload.state.strip(),
+                "country": payload.country.strip(),
+                "district": payload.city.strip(),
+                "discovered_areas": discovered_areas,
+                "discovered_pincodes": [],
+                "current_area_index": 0,
+                "location_mode": location_mode,
+                "gemini_raw_response": result.get("raw_response", ""),
+                "last_discovery_source": "gemini_playwright",
+            },
+            user_email=target_email,
+        )
+
+        # Automatically schedule all received areas city-wise
+        stats = await get_kpi_stats(user_email=target_email)
+        sched_time = (stats.get("schedule_time") if stats else None) or "00:00"
+        scheduled = False
+        try:
+            from app.main import scheduler
+            from app.services.scheduled_tasks_service import schedule_auto_leadfinder_job
+
+            schedule_auto_leadfinder_job(
+                scheduler,
+                user_email=target_email,
+                schedule_time=sched_time,
+                is_active=True,
+            )
+            scheduled = True
+        except Exception as sched_err:
+            logger.warning(
+                f"[AUTO_LEADFINDER_API] Failed to auto-schedule Gemini areas for {target_email}: {sched_err}"
+            )
+
+        return {
+            "success": True,
+            "message": (
+                f"Discovered {result.get('total_areas', 0)} areas for {payload.city} via Gemini "
+                f"and automatically scheduled city-wise."
+            ),
+            "data": {
+                **result,
+                "scheduled": scheduled,
+                "schedule_time": sched_time,
+            },
+        }
+    except ValueError as ve:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(ve),
+        )
+    except Exception as e:
+        logger.error(f"[AUTO_LEADFINDER_API] Gemini Playwright discovery failed: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Gemini area discovery failed: {str(e)}"
         )
 
 

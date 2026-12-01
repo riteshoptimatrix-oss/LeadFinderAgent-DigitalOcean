@@ -115,6 +115,11 @@ export default function AutoLeadFinderPage() {
   const effectiveEmail = (isAdmin && selectedUserEmail ? selectedUserEmail : userEmail) || userEmail || TARGET_EMAIL;
   const isKutchUser = effectiveEmail.toLowerCase() === TARGET_EMAIL.toLowerCase();
 
+  const [isDiscovering, setIsDiscovering] = useState<boolean>(false);
+  const [discoveryStatusText, setDiscoveryStatusText] = useState<string>('');
+  const [geminiRawResponse, setGeminiRawResponse] = useState<string>('');
+  const [showRawResponseModal, setShowRawResponseModal] = useState<boolean>(false);
+
   // Settings & KPI stats query for this specific user
   const {
     data: settingsResponse,
@@ -130,7 +135,7 @@ export default function AutoLeadFinderPage() {
       return res.data?.data;
     },
     enabled: isAuthorized && !!effectiveEmail,
-    refetchInterval: 3000,
+    refetchInterval: isDiscovering ? false : 3000,
   });
 
   // Run history query for this specific user
@@ -148,7 +153,7 @@ export default function AutoLeadFinderPage() {
       return res.data?.data || [];
     },
     enabled: isAuthorized && !!effectiveEmail,
-    refetchInterval: 3000,
+    refetchInterval: isDiscovering ? false : 3000,
   });
 
   // Local state for unified configuration form
@@ -166,7 +171,6 @@ export default function AutoLeadFinderPage() {
   const [discoveredAreas, setDiscoveredAreas] = useState<any[]>([]);
   const [discoveredPincodes, setDiscoveredPincodes] = useState<string[]>([]);
   const [currentAreaIndex, setCurrentAreaIndex] = useState<number>(0);
-  const [isDiscovering, setIsDiscovering] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isTriggeringRun, setIsTriggeringRun] = useState<boolean>(false);
   const [showCatalog, setShowCatalog] = useState<boolean>(false);
@@ -175,8 +179,9 @@ export default function AutoLeadFinderPage() {
   const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
-  // Synchronize form state with fetched settings
+  // Synchronize form state with fetched settings (skip while Gemini discovery is in progress)
   useEffect(() => {
+    if (isDiscovering) return;
     if (settingsResponse) {
       setIsActive(settingsResponse.is_active ?? true);
       setDailyLimit(settingsResponse.daily_limit ?? (isKutchUser ? 500 : 100));
@@ -197,6 +202,7 @@ export default function AutoLeadFinderPage() {
       setDiscoveredAreas(settingsResponse.discovered_areas || []);
       setDiscoveredPincodes(settingsResponse.discovered_pincodes || []);
       setCurrentAreaIndex(settingsResponse.current_area_index || 0);
+      setGeminiRawResponse(settingsResponse.gemini_raw_response || '');
     } else if (!isKutchUser) {
       setKeywordInput('');
       setCity('');
@@ -229,42 +235,65 @@ export default function AutoLeadFinderPage() {
     );
   }
 
-  const handleTriggerDiscovery = async (forceRefresh: boolean = false, targetCityName?: string) => {
-    const cName = targetCityName || city || (isKutchUser ? 'Bhuj' : '');
-    if (!cName.trim()) {
-      toast.error('Please enter a target city first.');
+  const handleTriggerGeminiDiscovery = async (
+    forceRefresh: boolean = false,
+    targetCityName?: string,
+    targetStateName?: string,
+    targetCountryName?: string
+  ) => {
+    const cName = (targetCityName ?? city ?? '').trim();
+    const sName = (targetStateName ?? state ?? '').trim();
+    const coName = (targetCountryName ?? country ?? '').trim();
+    if (!coName || !sName || !cName) {
+      toast.error('Please select Country, State, and City first.');
       return;
     }
     setIsDiscovering(true);
+    setDiscoveryStatusText(`Launching browser & fetching all areas for ${cName}, ${sName}, ${coName} via Gemini...`);
     try {
       const res = await api.post(
-        '/auto-leadfinder/discover-areas',
+        '/auto-leadfinder/discover-areas-gemini',
         {
-          city: cName.trim(),
-          state: state || 'Gujarat',
-          country: country || 'India',
-          district: cName.trim(),
+          city: cName,
+          state: sName,
+          country: coName,
+          keyword: keywordInput.trim() || undefined,
           force_refresh: forceRefresh,
           user_email: effectiveEmail,
         },
-        { params: { user_email: effectiveEmail } }
+        {
+          params: { user_email: effectiveEmail },
+          timeout: 180000,
+        }
       );
       const data = res.data?.data;
       if (data) {
         setDiscoveredAreas(data.areas || []);
-        setDiscoveredPincodes(data.pincodes || []);
-        toast.success(`Discovered ${data.total_areas || 0} postal areas for ${cName}!`);
+        setDiscoveredPincodes([]);
+        setCurrentAreaIndex(0);
+        setGeminiRawResponse(data.raw_response || '');
+        toast.success(
+          `Discovered ${data.total_areas || 0} areas for ${cName} via Gemini & scheduled city-wise!`
+        );
         queryClient.invalidateQueries({ queryKey: ['auto-leadfinder-settings', effectiveEmail] });
         queryClient.invalidateQueries({ queryKey: ['scheduled-tasks-live-monitor', effectiveEmail] });
         refetchSettings();
       }
     } catch (err: unknown) {
       const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
-      const msg = errorObj?.response?.data?.detail || errorObj?.message || 'Failed to discover postal areas.';
+      const msg =
+        errorObj?.response?.data?.detail ||
+        errorObj?.message ||
+        'Failed to discover areas via Gemini.';
       toast.error(msg);
     } finally {
       setIsDiscovering(false);
+      setDiscoveryStatusText('');
     }
+  };
+
+  const handleTriggerDiscovery = async (forceRefresh: boolean = false, targetCityName?: string) => {
+    return handleTriggerGeminiDiscovery(forceRefresh, targetCityName);
   };
 
   const handleToggleAutomation = async (newVal: boolean) => {
@@ -584,7 +613,7 @@ export default function AutoLeadFinderPage() {
                 state={state}
                 stateCode={stateCode}
                 city={city}
-                disabled={false}
+                disabled={isDiscovering}
                 layout="vertical"
                 onChange={(loc) => {
                   setCountry(loc.country);
@@ -595,14 +624,25 @@ export default function AutoLeadFinderPage() {
                   if (loc.city !== city) {
                     setDiscoveredAreas([]);
                     setDiscoveredPincodes([]);
+                    setGeminiRawResponse('');
+                  }
+                  if (loc.country && loc.state && loc.city && loc.city.trim() && loc.city !== city) {
+                    void handleTriggerGeminiDiscovery(false, loc.city, loc.state, loc.country);
                   }
                 }}
               />
             </div>
 
-            {/* Selected Location Pill */}
+            {/* Selected Location Pill / Loading Indicator */}
             <div className="pt-2 border-t border-slate-200/60">
-              {city ? (
+              {isDiscovering ? (
+                <div className="flex items-center gap-2 text-[11px] font-bold text-teal-800 bg-teal-50 px-3 py-2 rounded-xl border border-teal-200 shadow-2xs animate-pulse">
+                  <Loader2 className="w-3.5 h-3.5 text-teal-600 animate-spin shrink-0" />
+                  <span className="truncate">
+                    {discoveryStatusText || `Discovering areas for ${city} via Gemini...`}
+                  </span>
+                </div>
+              ) : city ? (
                 <div className="flex items-center gap-1.5 text-[11px] font-bold text-teal-800 bg-teal-50 px-3 py-1.5 rounded-xl border border-teal-200 shadow-2xs">
                   <MapPin className="w-3.5 h-3.5 text-teal-600 shrink-0" />
                   <span className="truncate">{city}, {state || 'Gujarat'}, {country || 'India'}</span>
@@ -972,16 +1012,16 @@ export default function AutoLeadFinderPage() {
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
-                onClick={() => handleTriggerDiscovery(true)}
-                disabled={isDiscovering}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 transition-colors cursor-pointer"
-                title="Force refresh areas from Indian Postal PIN Code API"
+                onClick={() => handleTriggerGeminiDiscovery(true)}
+                disabled={isDiscovering || !country || !state || !city}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                title="Launch Playwright & force refresh areas from Gemini"
               >
                 <RotateCcw className={`w-3 h-3 ${isDiscovering ? 'animate-spin' : ''}`} />
-                <span>Re-Discover PIN Areas</span>
+                <span>{isDiscovering ? 'Discovering via Gemini...' : 'Re-Discover via Gemini'}</span>
               </button>
 
               {discoveredAreas.length > 0 && (
@@ -991,6 +1031,16 @@ export default function AutoLeadFinderPage() {
                   className="px-3 py-1.5 rounded-xl text-xs font-bold bg-teal-50 hover:bg-teal-100/70 border border-teal-200 text-teal-700 transition-colors cursor-pointer"
                 >
                   {showAreasModal ? 'Hide Areas' : `View ${discoveredAreas.length} Areas`}
+                </button>
+              )}
+
+              {geminiRawResponse && (
+                <button
+                  type="button"
+                  onClick={() => setShowRawResponseModal(!showRawResponseModal)}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100/70 border border-indigo-200 text-indigo-700 transition-colors cursor-pointer"
+                >
+                  {showRawResponseModal ? 'Hide Gemini Response' : 'View Gemini Response'}
                 </button>
               )}
 
@@ -1005,6 +1055,23 @@ export default function AutoLeadFinderPage() {
               )}
             </div>
           </div>
+
+          {/* Collapsible Gemini Raw Response */}
+          {showRawResponseModal && geminiRawResponse && (
+            <div className="bg-white border border-indigo-200/80 rounded-2xl p-4 shadow-2xs space-y-2 animate-in fade-in">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold text-indigo-900">
+                  Fetched Gemini Response for {displayCity || city}
+                </h4>
+                <span className="text-[10px] font-semibold text-indigo-600">
+                  {discoveredAreas.length} parsed areas
+                </span>
+              </div>
+              <pre className="p-3 rounded-xl bg-slate-900 text-slate-100 text-[11px] font-mono max-h-64 overflow-auto whitespace-pre-wrap break-words">
+                {geminiRawResponse}
+              </pre>
+            </div>
+          )}
 
           {/* Collapsible Discovered Areas Grid (Compact) */}
           {showAreasModal && discoveredAreas.length > 0 && (

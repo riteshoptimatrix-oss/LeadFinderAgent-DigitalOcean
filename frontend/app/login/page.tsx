@@ -26,11 +26,26 @@ export default function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setError('Please enter your email address.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (!password) {
+      setError('Please enter your password.');
+      return;
+    }
+
     setLoading(true);
 
     try {
       const formData = new FormData();
-      formData.append('username', email);
+      formData.append('username', trimmedEmail);
       formData.append('password', password);
 
       const response = await api.post('/auth/login', formData, {
@@ -102,10 +117,14 @@ export default function LoginPage() {
             </p>
           </div>
 
-          <form className="space-y-5" onSubmit={handleSubmit}>
+          <form className="space-y-5" onSubmit={handleSubmit} noValidate>
             {error && (
-              <div className="p-4 text-sm text-red-700 bg-red-50 rounded-xl border border-red-100 flex items-start gap-3 animate-fade-in">
-                <span className="w-1.5 h-1.5 mt-1.5 rounded-full bg-red-500 shrink-0" />
+              <div
+                role="alert"
+                aria-live="polite"
+                className="p-4 text-sm text-red-700 bg-red-50 rounded-xl border border-red-100 flex items-start gap-3 animate-fade-in"
+              >
+                <span className="w-1.5 h-1.5 mt-1.5 rounded-full bg-red-500 shrink-0" aria-hidden="true" />
                 <p>{error}</p>
               </div>
             )}
@@ -114,12 +133,13 @@ export default function LoginPage() {
               <div className="space-y-1.5">
                 <label htmlFor="login-email" className="block text-sm font-semibold text-slate-700">Email Address</label>
                 <div className="relative">
-                  <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+                  <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" aria-hidden="true" />
                   <input
                     id="login-email"
                     type="email"
                     autoComplete="email"
                     required
+                    aria-invalid={Boolean(error)}
                     className="w-full pl-11 pr-4 py-3.5 bg-white border border-slate-200 rounded-xl focus:ring-4 focus:ring-[#c1121f]/10 focus:border-[#c1121f] text-slate-900 transition-all outline-none placeholder:text-slate-400 text-sm shadow-sm"
                     placeholder="Enter your email"
                     value={email}
@@ -131,12 +151,13 @@ export default function LoginPage() {
               <div className="space-y-1.5">
                 <label htmlFor="login-password" className="block text-sm font-semibold text-slate-700">Password</label>
                 <div className="relative">
-                  <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+                  <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" aria-hidden="true" />
                   <input
                     id="login-password"
                     type={showPassword ? 'text' : 'password'}
                     autoComplete="current-password"
                     required
+                    aria-invalid={Boolean(error)}
                     className="w-full pl-11 pr-12 py-3.5 bg-white border border-slate-200 rounded-xl focus:ring-4 focus:ring-[#c1121f]/10 focus:border-[#c1121f] text-slate-900 transition-all outline-none placeholder:text-slate-400 text-sm shadow-sm"
                     placeholder="Enter your password"
                     value={password}
@@ -148,8 +169,7 @@ export default function LoginPage() {
                     type="button"
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 rounded-md transition-colors focus:outline-none"
-                    tabIndex={-1}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-slate-700 rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f]"
                   >
                     {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                   </button>
@@ -181,7 +201,7 @@ export default function LoginPage() {
                 <span className="text-sm font-medium text-slate-600 group-hover:text-slate-900 transition-colors">Remember for 30 days</span>
               </label>
 
-              <Link href="/forgot-password" className="text-sm font-semibold text-[#c1121f] hover:text-[#a00d18] transition-colors">
+              <Link href="/forgot-password" className="text-sm font-semibold text-[#c1121f] hover:text-[#a00d18] transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f]">
                 Forgot password?
               </Link>
             </div>
@@ -189,7 +209,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3.5 px-4 flex justify-center items-center gap-2 text-sm font-bold rounded-xl text-white bg-[#c1121f] hover:bg-[#a00d18] focus:outline-none focus:ring-4 focus:ring-[#c1121f]/20 disabled:opacity-70 disabled:cursor-wait transition-all shadow-lg shadow-[#c1121f]/25 mt-2"
+              className="w-full py-3.5 px-4 flex justify-center items-center gap-2 text-sm font-bold rounded-xl text-white bg-[#c1121f] hover:bg-[#a00d18] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#c1121f]/30 disabled:opacity-70 disabled:cursor-wait transition-all shadow-lg shadow-[#c1121f]/25 mt-2"
             >
               {loading ? (
                 <>
@@ -197,18 +217,30 @@ export default function LoginPage() {
                     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                     <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
                   </svg>
-                  Authenticating...
+                  Signing in...
                 </>
               ) : (
-                <>Sign in to Dashboard <ArrowRight className="w-5 h-5" /></>
+                <>Sign In <ArrowRight className="w-5 h-5" /></>
               )}
             </button>
 
-            <div className="text-center pt-2">
+            <p className="text-xs text-center text-slate-500 leading-relaxed">
+              By signing in, you agree to our{' '}
+              <Link href="/terms-conditions" className="font-semibold text-slate-700 hover:text-[#c1121f] underline underline-offset-2 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f]">
+                Terms &amp; Conditions
+              </Link>{' '}
+              and{' '}
+              <Link href="/privacy-policy" className="font-semibold text-slate-700 hover:text-[#c1121f] underline underline-offset-2 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f]">
+                Privacy Policy
+              </Link>
+              .
+            </p>
+
+            <div className="text-center pt-1">
               <p className="text-sm font-medium text-slate-600">
                 Don&apos;t have an account?{' '}
-                <Link href="/register" className="font-bold text-[#c1121f] hover:text-[#a00d18] transition-colors underline decoration-2 decoration-transparent hover:decoration-[#c1121f]/30 underline-offset-4">
-                  Create a free account
+                <Link href="/register" className="font-bold text-[#c1121f] hover:text-[#a00d18] transition-colors underline decoration-2 decoration-transparent hover:decoration-[#c1121f]/30 underline-offset-4 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f]">
+                  Create an account
                 </Link>
               </p>
             </div>

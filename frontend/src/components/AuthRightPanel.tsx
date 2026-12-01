@@ -45,7 +45,7 @@ export default function AuthRightPanel({ mode, children }: AuthRightPanelProps) 
           <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100/90 border border-slate-200/60 mb-7">
             <Link
               href="/login"
-              className={`text-center py-2 text-xs font-semibold rounded-lg transition-all ${
+              className={`text-center py-2.5 text-xs font-semibold rounded-lg transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f] ${
                 isLogin
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-500 hover:text-slate-800'
@@ -55,7 +55,7 @@ export default function AuthRightPanel({ mode, children }: AuthRightPanelProps) 
             </Link>
             <Link
               href="/register"
-              className={`text-center py-2 text-xs font-semibold rounded-lg transition-all ${
+              className={`text-center py-2.5 text-xs font-semibold rounded-lg transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f] ${
                 !isLogin
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-500 hover:text-slate-800'
@@ -72,20 +72,20 @@ export default function AuthRightPanel({ mode, children }: AuthRightPanelProps) 
         <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-slate-500 px-2">
           <span className="inline-flex items-center gap-1.5">
             <Lock className="w-3.5 h-3.5 text-emerald-600" />
-            256-bit SSL
+            Encrypted Connection
           </span>
-          <span className="text-slate-300">•</span>
+          <span className="text-slate-300" aria-hidden="true">•</span>
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-[#c1121f]" />
-            Role-Based Access
+            Account Access Controls
           </span>
-          <span className="text-slate-300">•</span>
+          <span className="text-slate-300" aria-hidden="true">•</span>
           <Link
             href="/contact-support"
-            className="inline-flex items-center gap-1.5 hover:text-[#c1121f] transition-colors font-medium"
+            className="inline-flex items-center gap-1.5 hover:text-[#c1121f] transition-colors font-medium rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f]"
           >
             <Headphones className="w-3.5 h-3.5" />
-            Need Help?
+            Contact Support
           </Link>
         </div>
       </div>

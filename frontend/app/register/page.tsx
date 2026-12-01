@@ -1,10 +1,11 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import api from '@/src/lib/axios';
 import { AxiosError } from 'axios';
-import { Eye, EyeOff, Mail, Lock, ArrowRight, ArrowLeft, ShieldCheck, User, Building, Phone, CheckCircle2, MapPin } from 'lucide-react';
+import { Eye, EyeOff, Mail, Lock, ArrowRight, ArrowLeft, User, Building, CheckCircle2, MapPin } from 'lucide-react';
 import AuthBrandPanel from '@/src/components/AuthBrandPanel';
 import AuthRightPanel from '@/src/components/AuthRightPanel';
 import AuthFooter from '@/src/components/AuthFooter';
@@ -107,11 +108,10 @@ export default function RegisterPage() {
     setError('');
     if (step === 1) {
       if (!fullName.trim() || !email.trim()) {
-        setError('Please fill in all fields to continue.');
+        setError('Please enter your full name and email address.');
         return;
       }
-      // Simple email validation
-      if (!/^\S+@\S+\.\S+$/.test(email)) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
         setError('Please enter a valid email address.');
         return;
       }
@@ -119,6 +119,10 @@ export default function RegisterPage() {
     } else if (step === 2) {
       if (!selectedCountry || !selectedState || !mobileNumber || !companyName.trim()) {
         setError('Please fill in all location and company details.');
+        return;
+      }
+      if (mobileNumber.length < 7) {
+        setError('Please enter a valid mobile number.');
         return;
       }
       setStep(3);
@@ -132,13 +136,16 @@ export default function RegisterPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (step !== 3) return;
+    if (step !== 3) {
+      nextStep();
+      return;
+    }
 
     setError('');
     setSuccess('');
 
     if (!isPasswordValid) {
-      setError('Password is too weak. Please check requirements.');
+      setError('Password does not meet all requirements.');
       return;
     }
 
@@ -151,13 +158,13 @@ export default function RegisterPage() {
 
     try {
       await api.post('/auth/register', {
-        email,
+        email: email.trim(),
         password,
-        full_name: fullName,
+        full_name: fullName.trim(),
         mobile_number: mobileNumber,
         country: selectedCountry,
         state: selectedState,
-        company_name: companyName
+        company_name: companyName.trim()
       });
 
       setSuccess('Account Created Successfully. Redirecting to Login...');
@@ -211,46 +218,51 @@ export default function RegisterPage() {
               </div>
             </div>
 
-            <div className="mb-7 flex flex-col items-center lg:items-start">
-              <div className="h-20 mb-4 flex items-center justify-center lg:hidden">
-                <img src="/logo.png" alt="Optimatrix" className="h-20 w-auto object-contain" onError={(e) => { e.currentTarget.style.display = 'none'; e.currentTarget.nextElementSibling?.classList.remove('hidden'); }} />
-                <div className="hidden items-center text-xl font-bold tracking-tighter">
-                  <span className="text-black">Opti</span><span className="text-[#c1121f]">Matrix</span>
-                </div>
-              </div>
-              <h1 className="text-2xl font-semibold tracking-tight text-slate-900 text-center lg:text-left">
+            <div className="mb-7">
+              <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
                 {step === 1 ? 'Personal Details' : step === 2 ? 'Company Details' : 'Secure Account'}
               </h1>
-              <p className="mt-1 text-sm text-slate-500 text-center lg:text-left">
+              <p className="mt-1 text-sm text-slate-500">
                 {step === 1 ? 'Tell us a bit about yourself.' : step === 2 ? 'Where is your business located?' : 'Choose a strong password.'}
               </p>
             </div>
 
-            <form className="space-y-5" onSubmit={handleSubmit}>
+            <form className="space-y-5" onSubmit={handleSubmit} noValidate>
               {error && (
-                <div className="p-3.5 text-sm text-red-600 bg-red-50 rounded-xl border border-red-100 flex items-center gap-2.5 animate-fade-up">
-                  <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
-                  {error}
+                <div
+                  role="alert"
+                  aria-live="polite"
+                  className="p-3.5 text-sm text-red-700 bg-red-50 rounded-xl border border-red-100 flex items-start gap-2.5 animate-fade-up"
+                >
+                  <span className="w-1.5 h-1.5 mt-1.5 rounded-full bg-red-500 shrink-0" aria-hidden="true" />
+                  <span>{error}</span>
                 </div>
               )}
               {success && (
-                <div className="p-3.5 text-sm text-green-600 bg-green-50 rounded-xl border border-green-100 flex items-center gap-2.5 animate-fade-up">
-                  <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
-                  {success}
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="p-3.5 text-sm text-emerald-700 bg-emerald-50 rounded-xl border border-emerald-100 flex items-start gap-2.5 animate-fade-up"
+                >
+                  <span className="w-1.5 h-1.5 mt-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
+                  <span>{success}</span>
                 </div>
               )}
 
-              <div className="space-y-4 relative min-h-[220px]">
+              <div className="space-y-4">
                 {/* STEP 1 */}
-                <div className={`transition-all duration-300 absolute w-full ${step === 1 ? 'opacity-100 translate-x-0 pointer-events-auto z-10' : '-translate-x-full opacity-0 pointer-events-none'}`}>
+                {step === 1 && (
                   <div className="space-y-4">
                     <div className="space-y-1.5">
-                      <label className="block text-sm font-medium text-slate-700">Full Name</label>
+                      <label htmlFor="reg-full-name" className="block text-sm font-medium text-slate-700">Full Name</label>
                       <div className="relative">
-                        <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                        <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" aria-hidden="true" />
                         <input
+                          id="reg-full-name"
                           type="text"
-                          required={step === 1}
+                          autoComplete="name"
+                          required
+                          aria-invalid={Boolean(error && !fullName.trim())}
                           className="w-full pl-10 pr-3 py-3 bg-slate-50/60 border border-slate-200 rounded-xl focus:bg-white focus:ring-4 focus:ring-[#c1121f]/10 focus:border-[#c1121f] text-slate-900 transition-all outline-none placeholder:text-slate-400 text-sm"
                           placeholder="Enter your full name"
                           value={fullName}
@@ -259,12 +271,15 @@ export default function RegisterPage() {
                       </div>
                     </div>
                     <div className="space-y-1.5">
-                      <label className="block text-sm font-medium text-slate-700">Email Address</label>
+                      <label htmlFor="reg-email" className="block text-sm font-medium text-slate-700">Email Address</label>
                       <div className="relative">
-                        <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                        <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" aria-hidden="true" />
                         <input
+                          id="reg-email"
                           type="email"
-                          required={step === 1}
+                          autoComplete="email"
+                          required
+                          aria-invalid={Boolean(error)}
                           className="w-full pl-10 pr-3 py-3 bg-slate-50/60 border border-slate-200 rounded-xl focus:bg-white focus:ring-4 focus:ring-[#c1121f]/10 focus:border-[#c1121f] text-slate-900 transition-all outline-none placeholder:text-slate-400 text-sm"
                           placeholder="Enter your email address"
                           value={email}
@@ -273,17 +288,18 @@ export default function RegisterPage() {
                       </div>
                     </div>
                   </div>
-                </div>
+                )}
 
                 {/* STEP 2 */}
-                <div className={`transition-all duration-300 absolute w-full ${step === 2 ? 'opacity-100 translate-x-0 pointer-events-auto z-10' : step > 2 ? '-translate-x-full opacity-0 pointer-events-none' : 'translate-x-full opacity-0 pointer-events-none'}`}>
+                {step === 2 && (
                   <div className="space-y-4">
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="space-y-1.5">
-                        <label className="block text-sm font-medium text-slate-700">Country</label>
+                        <label htmlFor="country-select-input" className="block text-sm font-medium text-slate-700">Country</label>
                         <div className="relative">
-                          <MapPin className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 z-10" />
+                          <MapPin className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 z-10" aria-hidden="true" />
                           <Select
+                            inputId="country-select-input"
                             options={countries}
                             value={countries.find(c => c.value === selectedCountry)}
                             onChange={(option) => {
@@ -300,10 +316,11 @@ export default function RegisterPage() {
                       </div>
 
                       <div className="space-y-1.5">
-                        <label className="block text-sm font-medium text-slate-700">State</label>
+                        <label htmlFor="state-select-input" className="block text-sm font-medium text-slate-700">State</label>
                         <div className="relative">
-                          <MapPin className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 z-10" />
+                          <MapPin className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 z-10" aria-hidden="true" />
                           <Select
+                            inputId="state-select-input"
                             options={states}
                             value={states.find(s => s.value === selectedState) || null}
                             onChange={(option) => setSelectedState(option?.value || '')}
@@ -319,14 +336,17 @@ export default function RegisterPage() {
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="block text-sm font-medium text-slate-700">Mobile Number</label>
+                      <label htmlFor="reg-mobile" className="block text-sm font-medium text-slate-700">Mobile Number</label>
                       <div className="flex relative">
-                        <span className="inline-flex items-center px-3 border border-r-0 border-slate-200 rounded-l-xl bg-slate-100 text-slate-600 text-sm">
+                        <span className="inline-flex items-center px-3 border border-r-0 border-slate-200 rounded-l-xl bg-slate-100 text-slate-600 text-sm shrink-0">
                           {flag} +{phoneCode}
                         </span>
                         <input
+                          id="reg-mobile"
                           type="tel"
-                          required={step === 2}
+                          autoComplete="tel-national"
+                          inputMode="numeric"
+                          required
                           pattern="[0-9]*"
                           className="w-full pl-3 pr-3 py-3 bg-slate-50/60 border border-slate-200 rounded-r-xl focus:bg-white focus:ring-4 focus:ring-[#c1121f]/10 focus:border-[#c1121f] text-slate-900 transition-all outline-none placeholder:text-slate-400 text-sm"
                           placeholder="Enter mobile number"
@@ -337,12 +357,14 @@ export default function RegisterPage() {
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="block text-sm font-medium text-slate-700">Company Name</label>
+                      <label htmlFor="reg-company" className="block text-sm font-medium text-slate-700">Company Name</label>
                       <div className="relative">
-                        <Building className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                        <Building className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" aria-hidden="true" />
                         <input
+                          id="reg-company"
                           type="text"
-                          required={step === 2}
+                          autoComplete="organization"
+                          required
                           className="w-full pl-10 pr-3 py-3 bg-slate-50/60 border border-slate-200 rounded-xl focus:bg-white focus:ring-4 focus:ring-[#c1121f]/10 focus:border-[#c1121f] text-slate-900 transition-all outline-none placeholder:text-slate-400 text-sm"
                           placeholder="Enter your company name"
                           value={companyName}
@@ -351,28 +373,30 @@ export default function RegisterPage() {
                       </div>
                     </div>
                   </div>
-                </div>
+                )}
 
                 {/* STEP 3 */}
-                <div className={`transition-all duration-300 absolute w-full ${step === 3 ? 'opacity-100 translate-x-0 pointer-events-auto z-10' : 'translate-x-full opacity-0 pointer-events-none'}`}>
+                {step === 3 && (
                   <div className="space-y-4">
                     <div className="space-y-1.5">
-                      <label className="block text-sm font-medium text-slate-700">Password</label>
+                      <label htmlFor="reg-password" className="block text-sm font-medium text-slate-700">Password</label>
                       <div className="relative">
-                        <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                        <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" aria-hidden="true" />
                         <input
+                          id="reg-password"
                           type={showPassword ? 'text' : 'password'}
-                          required={step === 3}
-                          className="w-full pl-10 pr-11 py-3 bg-slate-50/60 border border-slate-200 rounded-xl focus:bg-white focus:ring-4 focus:ring-[#c1121f]/10 focus:border-[#c1121f] text-slate-900 transition-all outline-none placeholder:text-slate-400 text-sm"
+                          autoComplete="new-password"
+                          required
+                          className="w-full pl-10 pr-12 py-3 bg-slate-50/60 border border-slate-200 rounded-xl focus:bg-white focus:ring-4 focus:ring-[#c1121f]/10 focus:border-[#c1121f] text-slate-900 transition-all outline-none placeholder:text-slate-400 text-sm"
                           placeholder="Create password"
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                         />
                         <button
                           type="button"
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
                           onClick={() => setShowPassword(!showPassword)}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 rounded-md transition-colors focus:outline-none"
-                          tabIndex={-1}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-slate-700 rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f]"
                         >
                           {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                         </button>
@@ -389,12 +413,14 @@ export default function RegisterPage() {
                     </div>
 
                     <div className="space-y-1.5">
-                      <label className="block text-sm font-medium text-slate-700">Confirm Password</label>
+                      <label htmlFor="reg-confirm-password" className="block text-sm font-medium text-slate-700">Confirm Password</label>
                       <div className="relative">
-                        <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                        <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" aria-hidden="true" />
                         <input
+                          id="reg-confirm-password"
                           type={showPassword ? 'text' : 'password'}
-                          required={step === 3}
+                          autoComplete="new-password"
+                          required
                           className="w-full pl-10 pr-11 py-3 bg-slate-50/60 border border-slate-200 rounded-xl focus:bg-white focus:ring-4 focus:ring-[#c1121f]/10 focus:border-[#c1121f] text-slate-900 transition-all outline-none placeholder:text-slate-400 text-sm"
                           placeholder="Re-enter password"
                           value={confirmPassword}
@@ -408,16 +434,16 @@ export default function RegisterPage() {
                       )}
                     </div>
                   </div>
-                </div>
+                )}
               </div>
 
-              <div className="pt-6 flex gap-3">
+              <div className="pt-2 flex gap-3">
                 {step > 1 && (
                   <button
                     type="button"
                     onClick={prevStep}
                     disabled={loading}
-                    className="flex-1 py-3 px-4 flex justify-center items-center gap-2 text-sm font-medium rounded-xl text-slate-700 bg-slate-100 hover:bg-slate-200 focus:outline-none transition-all active:scale-[0.99] disabled:opacity-50"
+                    className="flex-1 py-3 px-4 flex justify-center items-center gap-2 text-sm font-medium rounded-xl text-slate-700 bg-slate-100 hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 transition-all active:scale-[0.99] disabled:opacity-50"
                   >
                     <ArrowLeft className="w-4 h-4" /> Back
                   </button>
@@ -427,7 +453,7 @@ export default function RegisterPage() {
                   <button
                     type="button"
                     onClick={nextStep}
-                    className="flex-[2] py-3 px-4 flex justify-center items-center gap-2 text-sm font-medium rounded-xl text-white bg-[#c1121f] hover:bg-[#a00d18] focus:outline-none shadow-lg shadow-[#c1121f]/20 transition-all active:scale-[0.99]"
+                    className="flex-[2] py-3 px-4 flex justify-center items-center gap-2 text-sm font-medium rounded-xl text-white bg-[#c1121f] hover:bg-[#a00d18] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#c1121f]/30 shadow-lg shadow-[#c1121f]/20 transition-all active:scale-[0.99]"
                   >
                     Next <ArrowRight className="w-4 h-4" />
                   </button>
@@ -435,7 +461,7 @@ export default function RegisterPage() {
                   <button
                     type="submit"
                     disabled={loading || !isPasswordValid || !isPasswordsMatch}
-                    className="flex-[2] py-3 px-4 flex justify-center items-center gap-2 text-sm font-medium rounded-xl text-white bg-[#c1121f] hover:bg-[#a00d18] focus:outline-none shadow-lg shadow-[#c1121f]/20 transition-all active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed"
+                    className="flex-[2] py-3 px-4 flex justify-center items-center gap-2 text-sm font-medium rounded-xl text-white bg-[#c1121f] hover:bg-[#a00d18] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#c1121f]/30 shadow-lg shadow-[#c1121f]/20 transition-all active:scale-[0.99] disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     {loading ? (
                       <>
@@ -452,11 +478,23 @@ export default function RegisterPage() {
                 )}
               </div>
 
-              <div className="text-center text-sm text-slate-600 mt-4">
+              <p className="text-xs text-center text-slate-500 leading-relaxed">
+                By creating an account, you agree to our{' '}
+                <Link href="/terms-conditions" className="font-semibold text-slate-700 hover:text-[#c1121f] underline underline-offset-2 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f]">
+                  Terms &amp; Conditions
+                </Link>{' '}
+                and{' '}
+                <Link href="/privacy-policy" className="font-semibold text-slate-700 hover:text-[#c1121f] underline underline-offset-2 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f]">
+                  Privacy Policy
+                </Link>
+                .
+              </p>
+
+              <div className="text-center text-sm text-slate-600">
                 Already have an account?{' '}
-                <a href="/login" className="font-semibold text-[#c1121f] hover:text-[#a00d18] transition-colors">
+                <Link href="/login" className="font-semibold text-[#c1121f] hover:text-[#a00d18] transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f]">
                   Sign In
-                </a>
+                </Link>
               </div>
             </form>
       </AuthRightPanel>

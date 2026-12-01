@@ -81,16 +81,20 @@ export default function ForgotPasswordPage() {
             </p>
           </div>
 
-          <form className="space-y-5" onSubmit={handleSubmit}>
+          <form className="space-y-5" onSubmit={handleSubmit} noValidate>
             {error && (
-              <div className="p-4 text-sm text-red-700 bg-red-50 rounded-xl border border-red-100 flex items-start gap-3 animate-fade-in">
-                <span className="w-1.5 h-1.5 mt-1.5 rounded-full bg-red-500 shrink-0" />
+              <div
+                role="alert"
+                aria-live="polite"
+                className="p-4 text-sm text-red-700 bg-red-50 rounded-xl border border-red-100 flex items-start gap-3 animate-fade-in"
+              >
+                <span className="w-1.5 h-1.5 mt-1.5 rounded-full bg-red-500 shrink-0" aria-hidden="true" />
                 <div className="space-y-1.5">
                   <p>{error}</p>
                   {userNotFound && (
                     <Link
                       href="/register"
-                      className="inline-flex items-center gap-1 font-bold text-[#c1121f] hover:text-[#a00d18] underline underline-offset-4"
+                      className="inline-flex items-center gap-1 font-bold text-[#c1121f] hover:text-[#a00d18] underline underline-offset-4 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c1121f]"
                     >
                       Create a new account <ArrowRight className="w-3.5 h-3.5" />
                     </Link>
@@ -100,8 +104,12 @@ export default function ForgotPasswordPage() {
             )}
 
             {success && (
-              <div className="p-4 text-sm text-emerald-700 bg-emerald-50 rounded-xl border border-emerald-100 flex items-start gap-3 animate-fade-in">
-                <span className="w-1.5 h-1.5 mt-1.5 rounded-full bg-emerald-500 shrink-0" />
+              <div
+                role="status"
+                aria-live="polite"
+                className="p-4 text-sm text-emerald-700 bg-emerald-50 rounded-xl border border-emerald-100 flex items-start gap-3 animate-fade-in"
+              >
+                <span className="w-1.5 h-1.5 mt-1.5 rounded-full bg-emerald-500 shrink-0" aria-hidden="true" />
                 <p>{success}</p>
               </div>
             )}
@@ -111,11 +119,12 @@ export default function ForgotPasswordPage() {
                 Email Address
               </label>
               <div className="relative">
-                <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+                <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" aria-hidden="true" />
                 <input
                   id="forgot-email"
                   type="email"
                   required
+                  aria-invalid={Boolean(error)}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full pl-11 pr-4 py-3.5 bg-white border border-slate-200 rounded-xl focus:ring-4 focus:ring-[#c1121f]/10 focus:border-[#c1121f] text-slate-900 transition-all outline-none placeholder:text-slate-400 text-sm shadow-sm"
@@ -128,7 +137,7 @@ export default function ForgotPasswordPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3.5 px-4 flex justify-center items-center gap-2 text-sm font-bold rounded-xl text-white bg-[#c1121f] hover:bg-[#a00d18] focus:outline-none focus:ring-4 focus:ring-[#c1121f]/20 disabled:opacity-70 disabled:cursor-wait transition-all shadow-lg shadow-[#c1121f]/25 mt-2"
+              className="w-full py-3.5 px-4 flex justify-center items-center gap-2 text-sm font-bold rounded-xl text-white bg-[#c1121f] hover:bg-[#a00d18] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#c1121f]/30 disabled:opacity-70 disabled:cursor-wait transition-all shadow-lg shadow-[#c1121f]/25 mt-2"
             >
               {loading ? (
                 <>

@@ -150,7 +150,8 @@ async def get_users_with_auto_leadfinder_access(
                 "country": u.get("country", ""),
                 "keyword": keyword,
                 "is_kutch": is_kutch,
-                "visibility": u.get("auto_leadfinder_visibility", "visible")
+                "visibility": u.get("auto_leadfinder_visibility", "visible"),
+                "easyadserver_access": bool(u.get("easyadserver_access", False)),
             })
 
         # Ensure current admin is in the list
@@ -241,7 +242,15 @@ async def update_settings_endpoint(
                     detail="Invalid auto_send_eas_time format. Please use HH:MM in 24-hour format."
                 )
 
-        await update_settings(payload.model_dump(exclude_unset=True), user_email=target_email)
+        update_payload = payload.model_dump(exclude_unset=True)
+        # Enforce admin-controlled EasyAdServer permission as single source of truth
+        pre_stats = await get_kpi_stats(user_email=target_email)
+        has_eas_access = bool(pre_stats.get("easyadserver_access", False)) if pre_stats else False
+        if not has_eas_access:
+            update_payload["auto_send_eas"] = False
+            update_payload["auto_send_eas_mode"] = "disabled"
+
+        await update_settings(update_payload, user_email=target_email)
         stats = await get_kpi_stats(user_email=target_email)
 
         # Synchronize live APScheduler job for this user's Auto LeadFinder schedule
@@ -252,8 +261,8 @@ async def update_settings_endpoint(
             is_act = payload.is_active if payload.is_active is not None else (stats.get("is_active", True) if stats else True)
             schedule_auto_leadfinder_job(scheduler, user_email=target_email, schedule_time=sched_time, is_active=is_act)
 
-            # Synchronize Auto Send to EAS custom-time schedule if configured
-            if payload.auto_send_eas_mode is not None or payload.auto_send_eas is not None:
+            # Synchronize Auto Send to EAS custom-time schedule if configured and permitted
+            if not has_eas_access or payload.auto_send_eas_mode is not None or payload.auto_send_eas is not None:
                 eas_mode = stats.get("auto_send_eas_mode", "disabled")
                 eas_time = stats.get("auto_send_eas_time", "18:00")
                 target_uid = stats.get("assigned_user_id")
@@ -267,7 +276,7 @@ async def update_settings_endpoint(
                     if hasattr(raw_db, "_db"):
                         raw_db = raw_db._db
                     now_utc = datetime.now(timezone.utc)
-                    if eas_mode == "custom_time" and eas_time:
+                    if has_eas_access and eas_mode == "custom_time" and eas_time:
                         parts = eas_time.strip().split(":")
                         formatted_eas_time = f"{int(parts[0]):02d}:{int(parts[1]):02d}"
                         await raw_db["eas_schedules"].update_one(

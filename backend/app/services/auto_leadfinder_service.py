@@ -704,26 +704,32 @@ async def get_kpi_stats(user_email: Optional[str] = None, db = None) -> Dict[str
             user_access = bool(user.get("auto_leadfinder_access", False))
 
     effective_is_active = bool(settings.get("is_active", True)) and user_access
+    easyadserver_access = bool(user.get("easyadserver_access", False)) if user else False
 
-    eas_mode = settings.get("auto_send_eas_mode")
-    eas_time = settings.get("auto_send_eas_time") or "18:00"
-    if not eas_mode:
-        if user_id:
-            eas_doc = await db["eas_schedules"].find_one({"user_id": user_id})
-            if eas_doc and eas_doc.get("is_active") and eas_doc.get("schedule_time"):
-                eas_mode = "custom_time"
-                eas_time = eas_doc["schedule_time"]
+    if not easyadserver_access:
+        eas_mode = "disabled"
+        eas_time = settings.get("auto_send_eas_time") or "18:00"
+    else:
+        eas_mode = settings.get("auto_send_eas_mode")
+        eas_time = settings.get("auto_send_eas_time") or "18:00"
         if not eas_mode:
-            eas_mode = "after_completion" if settings.get("auto_send_eas") else "disabled"
+            if user_id:
+                eas_doc = await db["eas_schedules"].find_one({"user_id": user_id})
+                if eas_doc and eas_doc.get("is_active") and eas_doc.get("schedule_time"):
+                    eas_mode = "custom_time"
+                    eas_time = eas_doc["schedule_time"]
+            if not eas_mode:
+                eas_mode = "after_completion" if settings.get("auto_send_eas") else "disabled"
 
     return {
         "user_email": clean_email,
         "user_name": user_display_name,
         "is_configured": is_configured,
         "is_active": effective_is_active,
+        "easyadserver_access": easyadserver_access,
         "daily_limit": settings.get("daily_limit", 500 if is_kutch_target else 100),
         "schedule_time": settings.get("schedule_time", "00:00"),
-        "auto_send_eas": bool(settings.get("auto_send_eas", False)),
+        "auto_send_eas": bool(settings.get("auto_send_eas", False)) and easyadserver_access,
         "auto_send_eas_mode": eas_mode,
         "auto_send_eas_time": eas_time,
         "priority_region": settings.get("priority_region") or ("Kutch City & District" if is_kutch_target else ""),
@@ -1496,8 +1502,9 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
 
         # Option 1: If user enabled automatic dispatch to EasyAdServer upon run completion
         # Chain: Auto LeadFinder Completed -> Bulk AI Analysis (pending leads) -> EasyAdServer Dispatch
+        user_has_eas_access = bool(user.get("easyadserver_access", False)) if user else False
         eas_mode = settings.get("auto_send_eas_mode") or ("after_completion" if settings.get("auto_send_eas") else "disabled")
-        if completion_state["status"] == "COMPLETED" and eas_mode == "after_completion" and user_id:
+        if completion_state["status"] == "COMPLETED" and user_has_eas_access and eas_mode == "after_completion" and user_id:
             async def _post_scrape_bulk_ai_and_eas():
                 try:
                     # 1. Find all non-hidden, unsent leads for this user

@@ -908,6 +908,10 @@ async def sync_all_schedules_from_db(scheduler):
             email = doc.get("user_email")
             sched_time = doc.get("schedule_time")
             if uid and email and sched_time:
+                u_query = {"_id": ObjectId(uid)} if ObjectId.is_valid(str(uid)) else {"email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}}
+                u_doc = await db["users"].find_one(u_query)
+                if not u_doc or not u_doc.get("easyadserver_access"):
+                    continue
                 schedule_eas_jobs(scheduler, user_id=uid, user_email=email, schedule_time=sched_time)
                 eas_count += 1
         logger.info(f"[SCHEDULER_SYNC] Re-registered {eas_count} EAS & silent Bulk Analysis schedule sets.")

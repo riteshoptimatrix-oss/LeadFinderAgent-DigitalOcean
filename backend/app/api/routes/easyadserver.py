@@ -181,6 +181,14 @@ async def get_easyadserver_logs(
     user_id_str = str(current_user.id)
     user_email = (current_user.email or "").strip().lower()
 
+    user_query = {"_id": ObjectId(user_id_str)} if ObjectId.is_valid(user_id_str) else {"_id": user_id_str}
+    user_doc = await raw_db["users"].find_one(user_query)
+    if not user_doc or not user_doc.get("easyadserver_access"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="EasyAdServer integration is not enabled for your account. Please contact an administrator."
+        )
+
     filter_q: Dict[str, Any] = {
         "$or": [
             {"user_id": user_id_str},
@@ -224,6 +232,12 @@ async def execute_scheduled_eas_send(user_id: str, user_email: str):
         logger.error("[EAS_SCHEDULER] Database unavailable for scheduled EAS send.")
         return
 
+    user_query = {"_id": ObjectId(user_id)} if ObjectId.is_valid(user_id) else {"_id": user_id}
+    user_doc = await raw_db["users"].find_one(user_query)
+    if not user_doc or not user_doc.get("easyadserver_access"):
+        logger.info(f"[EAS_SCHEDULER] Skipping scheduled EAS auto-send for {user_email}: easyadserver_access is disabled.")
+        return
+
     res = await dispatch_user_leads_to_easyadserver(
         db=raw_db,
         user_id=user_id,
@@ -255,6 +269,12 @@ async def execute_scheduled_bulk_analysis(user_id: str, user_email: str):
     raw_db = get_raw_db()
     if raw_db is None:
         logger.error("[EAS_SCHEDULER] Database unavailable for pre-EAS bulk analysis.")
+        return
+
+    user_query = {"_id": ObjectId(user_id)} if ObjectId.is_valid(user_id) else {"_id": user_id}
+    user_doc = await raw_db["users"].find_one(user_query)
+    if not user_doc or not user_doc.get("easyadserver_access"):
+        logger.info(f"[EAS_SCHEDULER] Skipping pre-EAS bulk analysis for {user_email}: easyadserver_access is disabled.")
         return
 
     # Find all leads for this user that are going to be dispatched to EasyAdServer (excluding already sent & hidden)
@@ -388,6 +408,18 @@ async def get_easyadserver_schedule(
     """Retrieve the current user's Auto Send to EAS schedule."""
     raw_db = get_raw_db()
     user_id_str = str(current_user.id)
+    user_query = {"_id": ObjectId(user_id_str)} if ObjectId.is_valid(user_id_str) else {"_id": user_id_str}
+    user_doc = await raw_db["users"].find_one(user_query)
+    if not user_doc or not user_doc.get("easyadserver_access"):
+        return {
+            "has_schedule": False,
+            "is_active": False,
+            "schedule_time": None,
+            "bulk_analysis_time": None,
+            "timezone": "Asia/Kolkata",
+            "next_run_at": None,
+            "last_eas_run_at": None
+        }
     doc = await raw_db["eas_schedules"].find_one({"user_id": user_id_str})
 
     if not doc:
@@ -430,6 +462,14 @@ async def save_easyadserver_schedule(
     raw_db = get_raw_db()
     user_id_str = str(current_user.id)
     user_email = (current_user.email or "").strip().lower()
+
+    user_query = {"_id": ObjectId(user_id_str)} if ObjectId.is_valid(user_id_str) else {"_id": user_id_str}
+    user_doc = await raw_db["users"].find_one(user_query)
+    if not user_doc or not user_doc.get("easyadserver_access"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="EasyAdServer integration is not enabled for your account. Please contact an administrator."
+        )
 
     # Validate HH:MM
     match = re.match(r"^([0-1]?[0-9]|2[0-3]):([0-5][0-9])$", payload.schedule_time.strip())

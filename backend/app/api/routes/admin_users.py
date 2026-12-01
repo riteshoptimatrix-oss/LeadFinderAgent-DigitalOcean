@@ -373,6 +373,10 @@ async def update_user(
     if update_fields:
         await raw_db["users"].update_one(target_query, {"$set": update_fields})
 
+        # Keep EasyAdServer schedules & Auto LeadFinder EAS flags in sync when disabled
+        if payload.easyadserver_access is False:
+            await _cleanup_eas_for_user(raw_db, user_id=user_id, user_email=effective_user_email)
+
         # Keep auto_leadfinder_settings in sync if access was modified
         if payload.auto_leadfinder_access is not None and effective_user_email:
             new_acc = bool(payload.auto_leadfinder_access)
@@ -486,6 +490,22 @@ async def toggle_auto_leadfinder_access(
     }
 
 
+async def _cleanup_eas_for_user(raw_db, user_id: str, user_email: str) -> None:
+    """Deactivate EasyAdServer schedules, APScheduler jobs, and Auto LeadFinder EAS flags for a user."""
+    try:
+        await raw_db["eas_schedules"].delete_many({"user_id": user_id})
+        if user_email:
+            await raw_db["auto_leadfinder_settings"].update_many(
+                {"user_email": {"$regex": f"^{re.escape(user_email)}$", "$options": "i"}},
+                {"$set": {"auto_send_eas": False, "auto_send_eas_mode": "disabled"}}
+            )
+        from app.main import scheduler
+        from app.api.routes.easyadserver import remove_eas_jobs
+        remove_eas_jobs(scheduler, user_id=user_id)
+    except Exception as cleanup_err:
+        logger.warning(f"[ADMIN_EAS_TOGGLE] Failed to clean up EAS schedules for {user_id}: {cleanup_err}")
+
+
 class AdminToggleEasyAdServerRequest(BaseModel):
     easyadserver_access: Optional[bool] = None
     easyadserver_token: Optional[str] = None
@@ -522,6 +542,11 @@ async def toggle_easyadserver_access(
         update_doc["easyadserver_token"] = payload.easyadserver_token.strip() if payload.easyadserver_token else None
 
     await raw_db["users"].update_one(target_query, {"$set": update_doc})
+
+    # If EasyAdServer access was disabled, immediately deactivate any EAS schedules & Auto LeadFinder EAS flags
+    if not new_state:
+        target_email = (existing_user.get("email") or "").strip().lower()
+        await _cleanup_eas_for_user(raw_db, user_id=user_id, user_email=target_email)
 
     ip_address = request.client.host if request.client else "Unknown"
     await log_audit_action(

@@ -138,6 +138,19 @@ export default function AutoLeadFinderPage() {
     refetchInterval: isDiscovering ? false : 3000,
   });
 
+  const selectedUserAccessItem = usersWithAccess.find(
+    (u) => (u?.email || '').toLowerCase() === effectiveEmail.toLowerCase()
+  );
+  const isEasyAdServerEnabled = Boolean(
+    settingsResponse
+      ? settingsResponse.easyadserver_access
+      : (selectedUserAccessItem?.easyadserver_access ??
+         (effectiveEmail.toLowerCase() === userEmail
+           ? (userProfile?.easyadserver_access ?? (user as any)?.easyadserver_access)
+           : false) ??
+         false)
+  );
+
   // Run history query for this specific user
   const {
     data: historyResponse,
@@ -333,8 +346,8 @@ export default function AutoLeadFinderPage() {
         city: (city || '').trim(),
         district: (city || '').trim(),
         schedule_time: scheduleTime || '00:00',
-        auto_send_eas: autoSendEASMode === 'after_completion',
-        auto_send_eas_mode: autoSendEASMode,
+        auto_send_eas: isEasyAdServerEnabled ? autoSendEASMode === 'after_completion' : false,
+        auto_send_eas_mode: isEasyAdServerEnabled ? autoSendEASMode : 'disabled',
         auto_send_eas_time: autoSendEASTime || '18:00',
         discovered_areas: discoveredAreas,
         discovered_pincodes: discoveredPincodes,
@@ -592,8 +605,8 @@ export default function AutoLeadFinderPage() {
           </div>
         </div>
 
-        {/* 4-Part Preferences Form: 4 Vertical Columns Side-by-Side */}
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch pt-1">
+        {/* Preferences Form: 4 Columns when EasyAdServer is enabled, 3 Columns when disabled */}
+        <div className={`grid grid-cols-1 md:grid-cols-2 ${isEasyAdServerEnabled ? 'xl:grid-cols-4' : 'xl:grid-cols-3'} gap-4 items-stretch pt-1`}>
           {/* ─────────────────────────────────────────────────────────── */}
           {/* COLUMN 1 / PART 1: Location Selector                        */}
           {/* ─────────────────────────────────────────────────────────── */}
@@ -768,17 +781,29 @@ export default function AutoLeadFinderPage() {
               />
             </div>
 
-            {/* Schedule Notice */}
-            <div className="pt-2 border-t border-slate-200/70">
+            {/* Schedule Notice & Save Button when EasyAdServer is disabled */}
+            <div className="pt-2 border-t border-slate-200/70 space-y-3">
               <div className="text-[10px] text-slate-500 bg-white px-3 py-2 rounded-xl border border-slate-200/80 leading-relaxed">
                 Runs automatically every day at the selected <strong className="text-slate-800">IST</strong> time in the background.
               </div>
+              {!isEasyAdServerEnabled && (
+                <button
+                  type="button"
+                  onClick={handleSaveSettings}
+                  disabled={isSaving}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white shadow-xs transition-all cursor-pointer disabled:opacity-50 active:scale-98"
+                >
+                  {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                  <span>Save Configuration &amp; Schedule</span>
+                </button>
+              )}
             </div>
           </div>
 
           {/* ─────────────────────────────────────────────────────────── */}
-          {/* COLUMN 4 / PART 4: Auto Send to EAS                         */}
+          {/* COLUMN 4 / PART 4: Auto Send to EAS (Admin-Controlled)      */}
           {/* ─────────────────────────────────────────────────────────── */}
+          {isEasyAdServerEnabled && (
           <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/90 flex flex-col justify-between shadow-2xs space-y-4">
             <div className="space-y-3">
               <div className="flex items-center justify-between flex-wrap gap-1.5 border-b border-slate-200/70 pb-2.5">
@@ -873,6 +898,7 @@ export default function AutoLeadFinderPage() {
               </button>
             </div>
           </div>
+          )}
         </div>
       </div>
 

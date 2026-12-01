@@ -421,8 +421,9 @@ function LeadsPageContent() {
   const impersonatedEmail = typeof window !== 'undefined' ? localStorage.getItem('impersonated_target_email') : '';
   const activeUserEmail = (impersonatedEmail || userProfile?.email || authUser?.email || '').toLowerCase();
   const isEasyAdServerEnabled = Boolean(
-    userProfile?.easyadserver_access ||
-    (authUser as any)?.easyadserver_access
+    userProfile
+      ? userProfile.easyadserver_access
+      : (authUser as any)?.easyadserver_access
   );
 
   const { data: easyAdServerStatus, refetch: refetchEasyAdServerStatus } = useQuery({

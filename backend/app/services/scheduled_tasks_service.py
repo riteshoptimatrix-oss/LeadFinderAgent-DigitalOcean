@@ -8,7 +8,11 @@ from bson import ObjectId
 import zoneinfo
 
 from app.db.database import get_db, db_instance
-from app.services.auto_leadfinder_service import TARGET_USER_EMAIL, KUTCH_LOCALITIES_CATALOG
+from app.services.auto_leadfinder_service import (
+    TARGET_USER_EMAIL,
+    KUTCH_LOCALITIES_CATALOG,
+    _get_run_completion_state,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -683,11 +687,20 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
             run_full_area = format_clean_location(run_area_name, run_city, target_district, target_state, target_country)
 
             run_leads = run.get("total_collected", 0)
-            raw_status = (run.get("status") or "COMPLETED").strip().upper()
+            run_target = run.get("target_for_this_run") or run.get("daily_limit_target") or lead_target
+            raw_status = (run.get("status") or "").strip().upper()
             if raw_status in ("SCHEDULED", "RUNNING", "COMPLETED", "FAILED", "CANCELLED", "DISABLED", "PAUSED"):
                 run_status = raw_status
             else:
-                run_status = "FAILED" if run.get("error_message") else "COMPLETED"
+                run_status = _get_run_completion_state(run_leads, run_target)["status"]
+
+            if run_status == "COMPLETED" and run_leads < run_target:
+                completion_state = _get_run_completion_state(run_leads, run_target)
+                run_status = completion_state["status"]
+                await db["auto_leadfinder_runs"].update_one(
+                    {"_id": run["_id"]},
+                    {"$set": completion_state}
+                )
 
             is_active_running = False
 
@@ -697,10 +710,11 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                     run_last_hb = run_last_hb.replace(tzinfo=timezone.utc)
                 is_stale = (now_utc - run_started_utc) > timedelta(minutes=45) or (now_utc - run_last_hb) > timedelta(minutes=15)
                 if is_stale:
-                    run_status = "COMPLETED" if run_leads > 0 else "CANCELLED"
+                    completion_state = _get_run_completion_state(run_leads, run_target)
+                    run_status = completion_state["status"]
                     await db["auto_leadfinder_runs"].update_one(
                         {"_id": run["_id"]},
-                        {"$set": {"status": run_status, "completed_at": now_utc}}
+                        {"$set": {**completion_state, "completed_at": now_utc}}
                     )
                 else:
                     is_active_running = True
@@ -727,7 +741,7 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                             {"$set": {"total_collected": run_leads, "last_heartbeat": now_utc}}
                         )
 
-            calc_progress = round((run_leads / lead_target) * 100) if lead_target and lead_target > 0 else 0
+            calc_progress = round((run_leads / run_target) * 100) if run_target and run_target > 0 else 0
             run_item = {
                 "id": str(run["_id"]),
                 "title": f"{target_keyword} Scraping Run ({run_city})",
@@ -741,7 +755,9 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                 "pincode": "",
                 "status": run_status,
                 "leads_received": run_leads,
-                "target": lead_target,
+                "target": run_target,
+                "remaining_leads": max(run_target - run_leads, 0),
+                "error_message": run.get("error_message"),
                 "progress_percentage": calc_progress,
                 "is_upcoming": False,
                 "created_at": run_started_str

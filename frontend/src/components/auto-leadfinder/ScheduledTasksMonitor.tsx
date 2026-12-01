@@ -32,6 +32,25 @@ interface ScheduledTasksMonitorProps {
   onScheduleDeleted?: () => void;
 }
 
+interface ScheduledTaskItem {
+  id: string;
+  status: string;
+  leads_received?: number;
+  target?: number;
+  progress_percentage?: number;
+  area?: string;
+  city?: string;
+  is_upcoming?: boolean;
+  day_label?: string;
+  title?: string;
+  scheduled_date_time?: string;
+  created_at?: string;
+  next_execution_time?: string;
+  next_execution_relative?: string;
+  area_name?: string;
+  pincode?: string;
+}
+
 /**
  * Normalizes and deduplicates location components into a clean, human-readable address.
  * Eliminates duplicate components (e.g., area == city, or city == district)
@@ -84,7 +103,7 @@ export default function ScheduledTasksMonitor({
     refetchInterval: 3000, // True real-time update every 3 seconds
   });
 
-  const schedules: any[] = tasksData?.lead_schedules || [];
+  const schedules: ScheduledTaskItem[] = tasksData?.lead_schedules || [];
   const serverTime = tasksData?.server_time_ist || 'Loading server time...';
 
   // Calculate live counters with complete status coverage (including Cancelled / Paused)
@@ -538,6 +557,11 @@ export default function ScheduledTasksMonitor({
                         style={{ width: `${visualBarWidth}%` }}
                       />
                     </div>
+                    {item.status === 'FAILED' && receivedLeads < targetQuota && (
+                      <p className="text-xs font-semibold text-rose-700">
+                        Incomplete: {Math.max(targetQuota - receivedLeads, 0)} more valid unique leads needed.
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>

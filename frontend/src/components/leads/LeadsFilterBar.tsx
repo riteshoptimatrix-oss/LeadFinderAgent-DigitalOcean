@@ -196,10 +196,10 @@ function SearchableDropdown({
   const trimmedQuery = query.trim().toLowerCase();
   const filteredOptions = trimmedQuery
     ? options.filter(
-        (o) =>
-          o.label.toLowerCase().includes(trimmedQuery) ||
-          o.value.toLowerCase().includes(trimmedQuery)
-      )
+      (o) =>
+        o.label.toLowerCase().includes(trimmedQuery) ||
+        o.value.toLowerCase().includes(trimmedQuery)
+    )
     : options;
 
   return (
@@ -215,11 +215,10 @@ function SearchableDropdown({
           setOpen((prev) => !prev);
           setQuery('');
         }}
-        className={`h-10 px-3 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer shadow-2xs max-w-[210px] ${
-          value
+        className={`h-10 px-3 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer shadow-2xs max-w-[210px] ${value
             ? 'bg-teal-50/90 border-teal-300 text-teal-800'
             : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-        } ${open ? 'ring-2 ring-teal-500/20 border-teal-400' : ''}`}
+          } ${open ? 'ring-2 ring-teal-500/20 border-teal-400' : ''}`}
       >
         <span className={value ? 'text-teal-600 shrink-0' : 'text-slate-400 shrink-0'}>{icon}</span>
         <span className="truncate">{value ? displayLabel : label}</span>
@@ -247,9 +246,8 @@ function SearchableDropdown({
           </span>
         ) : (
           <ChevronDown
-            className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-200 ${
-              open ? 'rotate-180 text-teal-600' : ''
-            }`}
+            className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-200 ${open ? 'rotate-180 text-teal-600' : ''
+              }`}
           />
         )}
       </button>
@@ -341,20 +339,18 @@ function SearchableDropdown({
                       setOpen(false);
                     }
                   }}
-                  className={`flex items-center justify-between px-3 py-2 rounded-lg cursor-pointer transition-colors text-xs select-none ${
-                    isSelected
+                  className={`flex items-center justify-between px-3 py-2 rounded-lg cursor-pointer transition-colors text-xs select-none ${isSelected
                       ? 'bg-teal-50/70 text-teal-950 font-semibold'
                       : 'hover:bg-slate-50 text-slate-700'
-                  }`}
+                    }`}
                   title={opt.label}
                 >
                   <div className="flex items-center gap-2.5 truncate pr-2">
                     <div
-                      className={`w-4 h-4 rounded border flex items-center justify-center transition-colors shrink-0 ${
-                        isSelected
+                      className={`w-4 h-4 rounded border flex items-center justify-center transition-colors shrink-0 ${isSelected
                           ? 'bg-teal-600 border-teal-600 text-white'
                           : 'border-slate-300 bg-white'
-                      }`}
+                        }`}
                     >
                       {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
                     </div>
@@ -545,11 +541,10 @@ export default function LeadsFilterBar({
           <button
             type="button"
             onClick={() => onLeadSourceChange('all')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
-              leadSource === 'all'
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${leadSource === 'all'
                 ? 'bg-white text-slate-900 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900'
-            }`}
+              }`}
           >
             <Layers className="w-3.5 h-3.5" />
             <span>All Leads</span>
@@ -557,11 +552,10 @@ export default function LeadsFilterBar({
           <button
             type="button"
             onClick={() => onLeadSourceChange('manual')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
-              leadSource === 'manual'
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${leadSource === 'manual'
                 ? 'bg-white text-blue-700 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900'
-            }`}
+              }`}
           >
             <UserPlus className="w-3.5 h-3.5" />
             <span>Manual</span>
@@ -569,11 +563,10 @@ export default function LeadsFilterBar({
           <button
             type="button"
             onClick={() => onLeadSourceChange('auto')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
-              leadSource === 'auto'
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${leadSource === 'auto'
                 ? 'bg-white text-teal-700 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900'
-            }`}
+              }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>Auto LeadFinder</span>
@@ -614,9 +607,8 @@ export default function LeadsFilterBar({
             <button
               type="button"
               onClick={() => onViewModeChange('list')}
-              className={`p-1.5 rounded-lg transition-all cursor-pointer ${
-                viewMode === 'list' ? 'bg-white text-blue-600 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
-              }`}
+              className={`p-1.5 rounded-lg transition-all cursor-pointer ${viewMode === 'list' ? 'bg-white text-blue-600 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                }`}
               title="Table View"
               aria-label="Table View"
             >
@@ -629,9 +621,8 @@ export default function LeadsFilterBar({
             <button
               type="button"
               onClick={() => onViewModeChange('grid')}
-              className={`p-1.5 rounded-lg transition-all cursor-pointer ${
-                viewMode === 'grid' ? 'bg-white text-blue-600 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
-              }`}
+              className={`p-1.5 rounded-lg transition-all cursor-pointer ${viewMode === 'grid' ? 'bg-white text-blue-600 shadow-2xs' : 'text-slate-500 hover:text-slate-800'
+                }`}
               title="Grid View"
               aria-label="Grid View"
             >
@@ -654,11 +645,10 @@ export default function LeadsFilterBar({
             type="button"
             aria-expanded={dateOpen}
             onClick={() => setDateOpen((prev) => !prev)}
-            className={`h-10 px-3 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer shadow-2xs ${
-              isDateActive
+            className={`h-10 px-3 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer shadow-2xs ${isDateActive
                 ? 'bg-blue-50/90 border-blue-300 text-blue-700'
                 : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-            }`}
+              }`}
           >
             <Calendar className={`w-3.5 h-3.5 ${isDateActive ? 'text-blue-600' : 'text-slate-400'}`} />
             <span>{dateDisplayLabel}</span>
@@ -712,11 +702,10 @@ export default function LeadsFilterBar({
                       onDateChange(preset, '', '');
                       setDateOpen(false);
                     }}
-                    className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold text-left cursor-pointer transition-colors ${
-                      datePreset === preset
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold text-left cursor-pointer transition-colors ${datePreset === preset
                         ? 'bg-blue-600 text-white'
                         : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
-                    }`}
+                      }`}
                   >
                     {DATE_PRESET_LABELS[preset]}
                   </button>

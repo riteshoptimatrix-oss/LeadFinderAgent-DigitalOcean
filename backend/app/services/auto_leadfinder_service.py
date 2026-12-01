@@ -230,6 +230,20 @@ def get_next_scheduled_run_ist() -> datetime:
     return next_run
 
 
+def _get_run_completion_state(total_collected: int, target: int) -> Dict[str, Any]:
+    remaining = max(target - total_collected, 0)
+    if remaining == 0:
+        return {"status": "COMPLETED", "remaining_leads": 0, "error_message": None}
+    return {
+        "status": "FAILED",
+        "remaining_leads": remaining,
+        "error_message": (
+            f"Target not met: collected {total_collected} of {target} valid unique leads; "
+            f"{remaining} remaining."
+        ),
+    }
+
+
 async def get_target_user(user_email: Optional[str] = None, db = None) -> Optional[Dict[str, Any]]:
     """Look up user from database by email (defaults to TARGET_USER_EMAIL)."""
     if db is None:
@@ -609,10 +623,11 @@ async def get_kpi_stats(user_email: Optional[str] = None, db = None) -> Dict[str
 
         # Stale run cleanup: ONLY if running for more than 45 mins or no heartbeat for 15 mins
         if (now_utc - run_start) > timedelta(minutes=45) or (now_utc - last_hb) > timedelta(minutes=15):
-            final_status = "COMPLETED" if active_run.get("total_collected", 0) > 0 else "CANCELLED"
+            run_target = active_run.get("target_for_this_run") or active_run.get("daily_limit_target") or settings.get("daily_limit", 500)
+            completion_state = _get_run_completion_state(active_run.get("total_collected", 0), run_target)
             await db["auto_leadfinder_runs"].update_one(
                 {"_id": active_run["_id"]},
-                {"$set": {"status": final_status, "completed_at": now_utc}}
+                {"$set": {**completion_state, "completed_at": now_utc}}
             )
             await db["auto_leadfinder_settings"].update_one(
                 {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
@@ -822,34 +837,9 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
             )
         return {"status": "skipped", "message": "Automation is currently inactive."}
 
-    # Check today's quota already collected for this user
-    today_midnight = get_today_midnight_utc()
-    user_match_filters = [
-        {"assigned_user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}}
-    ]
-    if user_id:
-        user_match_filters.append({"user_id": user_id})
-        user_match_filters.append({"assigned_to": user_id})
-
-    today_already_collected = await db["leads"].count_documents({
-        "created_at": {"$gte": today_midnight},
-        "$or": user_match_filters,
-        "$and": [{
-            "$or": [
-                {"source": "auto_leadfinder"},
-                {"requested_provider": "Auto LeadFinder"},
-                {"is_auto_lead": True}
-            ]
-        }]
-    })
-
-    quota_remaining = max(0, daily_limit - today_already_collected)
-    if trigger_type == "SCHEDULED":
-        # Rule 1.2: Each scheduled run must fetch at least 100 leads (minimum 100, no fewer)
-        target_for_this_run = max(quota_remaining, 100)
-    else:
-        target_for_this_run = daily_limit if quota_remaining <= 0 else quota_remaining
-        target_for_this_run = max(target_for_this_run, 100)
+    # Keep the configured target for this run; an area yielding fewer leads must not
+    # silently reduce the run's target.
+    target_for_this_run = max(daily_limit, 100)
 
     now_utc = datetime.now(timezone.utc)
     now_ist = datetime.now(KOLKATA_TZ)
@@ -1013,7 +1003,7 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                     except Exception as exec_err:
                         logger.warning(f"[AUTO_LEADFINDER] Postal area batch failed for {keyword} in {area_name}, {target_city}: {exec_err}")
 
-                    tag_result = await db["leads"].update_many(
+                    await db["leads"].update_many(
                         {"source_job_id": job_id},
                         {"$set": {
                             "is_auto_lead": True,
@@ -1036,7 +1026,7 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                         }}
                     )
 
-                    newly_saved = tag_result.modified_count
+                    newly_saved = await db["leads"].count_documents({"source_job_id": job_id})
                     job_progress = await progress_service.get_job(job_id)
                     job_duplicates = job_progress.get("duplicates", 0) if job_progress else 0
 
@@ -1167,7 +1157,7 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                     except Exception as exec_err:
                         logger.warning(f"[AUTO_LEADFINDER] Custom batch failed for {keyword} in {area}, {target_city}: {exec_err}")
 
-                    tag_result = await db["leads"].update_many(
+                    await db["leads"].update_many(
                         {"source_job_id": job_id},
                         {"$set": {
                             "is_auto_lead": True,
@@ -1188,7 +1178,7 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                         }}
                     )
 
-                    newly_saved = tag_result.modified_count
+                    newly_saved = await db["leads"].count_documents({"source_job_id": job_id})
                     job_progress = await progress_service.get_job(job_id)
                     job_duplicates = job_progress.get("duplicates", 0) if job_progress else 0
 
@@ -1297,7 +1287,7 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                     except Exception as exec_err:
                         logger.warning(f"[AUTO_LEADFINDER] Batch failed for {keyword} in {locality}, {city}: {exec_err}")
 
-                    tag_result = await db["leads"].update_many(
+                    await db["leads"].update_many(
                         {"source_job_id": job_id},
                         {"$set": {
                             "is_auto_lead": True,
@@ -1316,7 +1306,7 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                         }}
                     )
 
-                    newly_saved = tag_result.modified_count
+                    newly_saved = await db["leads"].count_documents({"source_job_id": job_id})
                     job_progress = await progress_service.get_job(job_id)
                     job_duplicates = job_progress.get("duplicates", 0) if job_progress else 0
 
@@ -1371,12 +1361,12 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                     }}
                 )
 
-        # Mark run as COMPLETED
+        completion_state = _get_run_completion_state(total_collected, target_for_this_run)
         end_utc = datetime.now(timezone.utc)
         await db["auto_leadfinder_runs"].update_one(
             {"_id": run_id},
             {"$set": {
-                "status": "COMPLETED",
+                **completion_state,
                 "completed_at": end_utc,
                 "total_collected": total_collected,
                 "duplicates_filtered": total_duplicates,
@@ -1391,7 +1381,7 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
         # Option 1: If user enabled automatic dispatch to EasyAdServer upon run completion
         # Chain: Auto LeadFinder Completed -> Bulk AI Analysis (pending leads) -> EasyAdServer Dispatch
         eas_mode = settings.get("auto_send_eas_mode") or ("after_completion" if settings.get("auto_send_eas") else "disabled")
-        if eas_mode == "after_completion" and user_id:
+        if completion_state["status"] == "COMPLETED" and eas_mode == "after_completion" and user_id:
             async def _post_scrape_bulk_ai_and_eas():
                 try:
                     # 1. Find all non-hidden, unsent leads for this user
@@ -1482,12 +1472,18 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
 
             asyncio.create_task(_post_scrape_bulk_ai_and_eas())
 
-        logger.info(f"[AUTO_LEADFINDER] [{clean_email}] Systematic run {run_id} completed. Total unique: {total_collected}, Duplicates: {total_duplicates}.")
+        logger.info(
+            f"[AUTO_LEADFINDER] [{clean_email}] Systematic run {run_id} ended with status "
+            f"{completion_state['status']}. Total unique: {total_collected}/{target_for_this_run}, "
+            f"remaining: {completion_state['remaining_leads']}, duplicates: {total_duplicates}."
+        )
         return {
-            "status": "success",
+            "status": "success" if completion_state["status"] == "COMPLETED" else "incomplete",
             "run_id": str(run_id),
             "user_email": clean_email,
             "total_collected": total_collected,
+            "target_for_this_run": target_for_this_run,
+            "remaining_leads": completion_state["remaining_leads"],
             "duplicates_filtered": total_duplicates,
             "localities_processed": localities_processed,
         }
@@ -1499,8 +1495,11 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
             {"$set": {
                 "status": "FAILED",
                 "completed_at": datetime.now(timezone.utc),
-                "error_message": str(e),
+                "error_message": (
+                    f"{e}; {max(target_for_this_run - total_collected, 0)} target leads remaining."
+                ),
                 "total_collected": total_collected,
+                "remaining_leads": max(target_for_this_run - total_collected, 0),
                 "duplicates_filtered": total_duplicates,
                 "localities_processed": localities_processed
             }}

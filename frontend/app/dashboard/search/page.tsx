@@ -1,29 +1,40 @@
 'use client';
 
-import { useState, useEffect, useMemo, useRef, Suspense } from 'react';
+import { useState, useEffect, useMemo, useRef, Suspense, useId } from 'react';
 import { useForm, Controller } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 import {
   Loader2,
   Search,
   History,
-  MapPin,
-  SlidersHorizontal,
-  Settings2,
   ChevronDown,
   X,
   Sparkles,
-  Globe,
+  AlertCircle,
+  MapPin,
   Building2,
-  ListChecks
+  Globe,
+  Landmark,
+  Home,
+  LayoutGrid,
+  Store,
+  Briefcase,
+  Users,
+  TrendingUp,
+  Star,
+  Check,
+  Bot,
+  Pencil,
+  Rocket,
+  ArrowRight,
+  Lock,
+  BarChart3
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { DataTable } from '@/src/components/common/DataTable';
-import { StatusBadge } from '@/src/components/common/StatusBadge';
 import { PageHeader } from '@/src/components/common/PageHeader';
 import { Country, State, City } from 'country-state-city';
 
@@ -42,48 +53,99 @@ const searchSchema = z.object({
 
 type SearchFormValues = z.infer<typeof searchSchema>;
 
+const TARGET_CAP_OPTIONS = [
+  {
+    value: 'SMALL_MEDIUM_CAP',
+    label: 'SME & Local Market',
+    badge: 'RECOMMENDED',
+    desc: 'Independent shops, local agencies & mid-market firms (Filters out giant corporate chains)',
+    icon: Store,
+    iconStyle: 'bg-blue-50 text-blue-600'
+  },
+  {
+    value: 'SMALL_CAP',
+    label: 'Small Businesses',
+    badge: 'SMB / Micro',
+    desc: 'Boutique stores, local service providers & startups ',
+    icon: Building2,
+    iconStyle: 'bg-indigo-50 text-indigo-600'
+  },
+  {
+    value: 'MEDIUM_CAP',
+    label: 'Medium Businesses',
+    badge: 'Mid-Market',
+    desc: 'Established regional businesses & medium enterprises ',
+    icon: Briefcase,
+    iconStyle: 'bg-sky-50 text-sky-600'
+  },
+  {
+    value: 'LARGE_CAP',
+    label: 'Large Organizations',
+    badge: 'Enterprise',
+    desc: 'Multinational corporations & national brand chains ',
+    icon: Users,
+    iconStyle: 'bg-violet-50 text-violet-600'
+  },
+  {
+    value: 'ALL',
+    label: 'Every Business',
+    badge: 'Unfiltered',
+    desc: 'Scrape all businesses without size or cap restrictions',
+    icon: TrendingUp,
+    iconStyle: 'bg-cyan-50 text-cyan-600'
+  }
+] as const;
+
 function getUnicodeFlag(countryCode: string): string {
-  if (!countryCode || countryCode.length !== 2) return "";
+  if (!countryCode || countryCode.length !== 2) return '';
   try {
     const codePoints = countryCode
       .toUpperCase()
       .split('')
-      .map(char => 127397 + char.charCodeAt(0));
+      .map((char) => 127397 + char.charCodeAt(0));
     return String.fromCodePoint(...codePoints);
-  } catch (e) {
-    return "";
+  } catch {
+    return '';
   }
 }
 
-// Searchable Select (Combobox) component with performance optimizations for large lists
 interface SearchableSelectProps {
+  id?: string;
   options: { label: string; value: string; icon?: string }[];
   value: string;
   onChange: (val: string) => void;
   placeholder: string;
+  searchPlaceholder?: string;
   disabled?: boolean;
   error?: string;
   label?: string;
+  labelIcon?: React.ReactNode;
   required?: boolean;
 }
 
 function SearchableSelect({
+  id,
   options,
   value,
   onChange,
   placeholder,
+  searchPlaceholder = 'Search...',
   disabled = false,
   error,
   label,
+  labelIcon,
   required = false
 }: SearchableSelectProps) {
+  const generatedId = useId();
+  const controlId = id || generatedId;
+  const errorId = `${controlId}-error`;
+
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const containerRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
-  // Click outside handler
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
@@ -94,36 +156,32 @@ function SearchableSelect({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Filter options
   const filtered = useMemo(() => {
     const lower = search.toLowerCase();
-    return options.filter(opt =>
-      opt.label.toLowerCase().includes(lower) ||
-      opt.value.toLowerCase().includes(lower)
+    return options.filter(
+      (opt) =>
+        opt.label.toLowerCase().includes(lower) ||
+        opt.value.toLowerCase().includes(lower)
     );
   }, [options, search]);
 
-  // Limit rendering for large sets
-  const displayedOptions = useMemo(() => {
-    return filtered.slice(0, 100);
-  }, [filtered]);
+  const displayedOptions = useMemo(() => filtered.slice(0, 100), [filtered]);
 
-  const selectedOption = useMemo(() => {
-    return options.find(opt => opt.value === value);
-  }, [options, value]);
+  const selectedOption = useMemo(
+    () => options.find((opt) => opt.value === value),
+    [options, value]
+  );
 
-  // Reset search and set initial focus index when opening
   useEffect(() => {
     if (isOpen) {
       setSearch('');
-      const idx = options.findIndex(opt => opt.value === value);
+      const idx = options.findIndex((opt) => opt.value === value);
       setFocusedIndex(idx >= 0 ? idx : 0);
     } else {
       setFocusedIndex(-1);
     }
   }, [isOpen, value, options]);
 
-  // Keyboard navigation support
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (disabled) return;
 
@@ -137,11 +195,11 @@ function SearchableSelect({
 
     switch (e.key) {
       case 'ArrowDown':
-        setFocusedIndex(prev => (prev < displayedOptions.length - 1 ? prev + 1 : 0));
+        setFocusedIndex((prev) => (prev < displayedOptions.length - 1 ? prev + 1 : 0));
         e.preventDefault();
         break;
       case 'ArrowUp':
-        setFocusedIndex(prev => (prev > 0 ? prev - 1 : displayedOptions.length - 1));
+        setFocusedIndex((prev) => (prev > 0 ? prev - 1 : displayedOptions.length - 1));
         e.preventDefault();
         break;
       case 'Enter':
@@ -171,7 +229,6 @@ function SearchableSelect({
     }
   };
 
-  // Scroll focused element into view
   useEffect(() => {
     if (focusedIndex >= 0 && listRef.current) {
       const activeEl = listRef.current.children[focusedIndex] as HTMLElement;
@@ -182,54 +239,54 @@ function SearchableSelect({
   }, [focusedIndex]);
 
   return (
-    <div
-      className="space-y-2 relative w-full"
-      ref={containerRef}
-      onKeyDown={handleKeyDown}
-    >
+    <div className="space-y-1.5 relative w-full" ref={containerRef} onKeyDown={handleKeyDown}>
       {label && (
-        <label className="block text-sm font-semibold text-slate-800">
-          {label} {required && <span className="text-red-500">*</span>}
+        <label htmlFor={controlId} className="flex items-center gap-1.5 text-[13px] font-semibold text-slate-700">
+          {labelIcon}
+          <span>{label}</span>
+          {required && <span className="text-rose-500" aria-hidden="true">*</span>}
         </label>
       )}
       <div className="relative">
         <button
+          id={controlId}
           type="button"
           disabled={disabled}
           onClick={() => setIsOpen(!isOpen)}
           aria-haspopup="listbox"
           aria-expanded={isOpen}
-          className={`w-full px-4 py-3 bg-white border rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-slate-900 text-sm text-left flex items-center justify-between transition-all disabled:opacity-60 disabled:bg-slate-50 cursor-pointer ${error ? 'border-red-500 focus:ring-red-500 focus:border-red-500' : 'border-slate-300'
+          aria-invalid={error ? 'true' : undefined}
+          aria-describedby={error ? errorId : undefined}
+          className={`w-full h-10.5 px-3.5 bg-white hover:bg-slate-50/60 border rounded-xl text-[13.5px] text-left flex items-center justify-between transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/20 focus-visible:border-blue-500 disabled:opacity-50 disabled:bg-slate-50 cursor-pointer ${error ? 'border-rose-400 focus-visible:ring-rose-500/20' : 'border-slate-200'
             }`}
         >
-          <span className={selectedOption ? 'text-slate-900 font-medium' : 'text-slate-400'}>
+          <span className={`truncate ${selectedOption ? 'text-slate-900 font-medium' : 'text-slate-400'}`}>
             {selectedOption ? (
               <span className="flex items-center gap-2">
-                {selectedOption.icon && <span className="text-lg shrink-0 flag-emoji">{selectedOption.icon}</span>}
+                {selectedOption.icon && <span className="text-base shrink-0 flag-emoji">{selectedOption.icon}</span>}
                 <span className="truncate">{selectedOption.label}</span>
               </span>
             ) : (
               placeholder
             )}
           </span>
-          <ChevronDown className={`w-4 h-4 text-slate-500 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+          <ChevronDown className={`w-4 h-4 text-slate-400 shrink-0 ml-2 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
         </button>
 
         {isOpen && (
-          <div className="absolute z-50 w-full mt-1.5 bg-white border border-slate-200 rounded-lg shadow-xl overflow-hidden animate-in fade-in slide-in-from-top-1 duration-100">
-            {/* Search Input */}
-            <div className="p-2 border-b border-slate-100 flex items-center gap-2 bg-slate-50">
-              <Search className="w-4 h-4 text-slate-400 shrink-0 ml-1" />
+          <div className="absolute z-50 w-full mt-1.5 bg-white border border-slate-200/80 rounded-xl shadow-[0_10px_28px_rgba(15,23,42,0.1)] overflow-hidden">
+            <div className="p-2 border-b border-slate-100 flex items-center gap-2 bg-slate-50/70">
+              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0 ml-1" />
               <input
                 type="text"
                 autoFocus
-                placeholder="🔍 Search Country..."
+                placeholder={searchPlaceholder}
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
                   setFocusedIndex(0);
                 }}
-                className="w-full bg-transparent border-0 py-1 px-1 text-sm outline-none text-slate-900 placeholder:text-slate-400"
+                className="w-full bg-transparent border-0 py-0.5 px-1 text-[13px] outline-none text-slate-900 placeholder:text-slate-400"
               />
               {search && (
                 <button
@@ -238,26 +295,18 @@ function SearchableSelect({
                     setSearch('');
                     setFocusedIndex(0);
                   }}
-                  className="p-1 hover:bg-slate-200 rounded-full text-slate-400 hover:text-slate-600 transition-colors"
+                  aria-label="Clear search"
+                  className="p-0.5 hover:bg-slate-200/70 rounded-lg text-slate-400 hover:text-slate-600 transition-colors"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
 
-            {/* Options List */}
-            <ul
-              ref={listRef}
-              role="listbox"
-              className="max-h-60 overflow-y-auto py-1"
-            >
+            <ul ref={listRef} role="listbox" className="max-h-56 overflow-y-auto py-1">
               {displayedOptions.length > 0 ? (
                 displayedOptions.map((opt, index) => (
-                  <li
-                    key={opt.value}
-                    role="option"
-                    aria-selected={opt.value === value}
-                  >
+                  <li key={opt.value} role="option" aria-selected={opt.value === value}>
                     <button
                       type="button"
                       onClick={() => {
@@ -265,25 +314,23 @@ function SearchableSelect({
                         setIsOpen(false);
                       }}
                       onMouseEnter={() => setFocusedIndex(index)}
-                      className={`w-full px-4 py-2.5 text-sm text-left flex items-center gap-2 transition-colors cursor-pointer ${index === focusedIndex
-                        ? 'bg-slate-100 text-slate-900 font-bold'
+                      className={`w-full px-3.5 py-2 text-[13.5px] text-left flex items-center gap-2 transition-colors cursor-pointer ${index === focusedIndex
+                        ? 'bg-blue-50/80 text-slate-900 font-semibold'
                         : opt.value === value
-                          ? 'bg-slate-50 text-slate-900 font-semibold'
-                          : 'text-slate-700 hover:bg-slate-50'
+                          ? 'bg-slate-50 text-blue-600 font-semibold'
+                          : 'text-slate-700 hover:bg-slate-50/80'
                         }`}
                     >
-                      {opt.icon && <span className="text-lg shrink-0 flag-emoji">{opt.icon}</span>}
+                      {opt.icon && <span className="text-base shrink-0 flag-emoji">{opt.icon}</span>}
                       <span className="truncate">{opt.label}</span>
                     </button>
                   </li>
                 ))
               ) : (
-                <li className="px-4 py-3 text-sm text-slate-400 text-center">
-                  No matching options found
-                </li>
+                <li className="px-3.5 py-3 text-xs text-slate-400 text-center">No matching options found</li>
               )}
               {filtered.length > 100 && (
-                <li className="px-4 py-2 text-[10px] text-slate-400 bg-slate-50 text-center border-t border-slate-100 sticky bottom-0">
+                <li className="px-3.5 py-1.5 text-[11px] text-slate-400 bg-slate-50/70 text-center border-t border-slate-100 sticky bottom-0">
                   Showing first 100 of {filtered.length} results. Refine search input.
                 </li>
               )}
@@ -291,7 +338,11 @@ function SearchableSelect({
           </div>
         )}
       </div>
-      {error && <p className="text-xs text-red-500 font-medium">{error}</p>}
+      {error && (
+        <p id={errorId} className="text-xs text-rose-600 font-medium">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
@@ -301,7 +352,14 @@ function SearchPageContent() {
   const searchParams = useSearchParams();
   const urlKeyword = searchParams.get('keyword') || searchParams.get('q') || '';
 
-  const { register, handleSubmit, control, watch, setValue, formState: { errors, isValid } } = useForm<SearchFormValues>({
+  const {
+    register,
+    handleSubmit,
+    control,
+    watch,
+    setValue,
+    formState: { errors, isValid }
+  } = useForm<SearchFormValues>({
     resolver: zodResolver(searchSchema),
     mode: 'onChange',
     defaultValues: {
@@ -323,12 +381,10 @@ function SearchPageContent() {
   const selectedStateCode = watch('state');
   const watchKeyword = watch('keyword');
   const watchProvider = watch('provider');
-  const watchTargetCap = watch('target_cap');
-  const watchArea = watch('area');
-  const watchMaxLeads = watch('max_leads');
   const watchCity = watch('city');
-  const watchExhaustive = watch('exhaustive');
-  const watchGridSize = watch('grid_size');
+  const watchArea = watch('area');
+  const watchTargetCap = watch('target_cap');
+  const watchMaxLeads = watch('max_leads');
 
   const [countries, setCountries] = useState<any[]>([]);
   const [states, setStates] = useState<any[]>([]);
@@ -357,28 +413,25 @@ function SearchPageContent() {
     }
   }, [selectedCountryCode, selectedStateCode, setValue]);
 
-  // Form options conversion
-  const countryOptions = useMemo(() => {
-    return countries.map((c) => ({
-      label: c.name,
-      value: c.isoCode,
-      icon: getUnicodeFlag(c.isoCode) || c.flag
-    }));
-  }, [countries]);
+  const countryOptions = useMemo(
+    () =>
+      countries.map((c) => ({
+        label: c.name,
+        value: c.isoCode,
+        icon: getUnicodeFlag(c.isoCode) || c.flag
+      })),
+    [countries]
+  );
 
-  const stateOptions = useMemo(() => {
-    return states.map((s) => ({
-      label: s.name,
-      value: s.isoCode
-    }));
-  }, [states]);
+  const stateOptions = useMemo(
+    () => states.map((s) => ({ label: s.name, value: s.isoCode })),
+    [states]
+  );
 
-  const cityOptions = useMemo(() => {
-    return cities.map((c) => ({
-      label: c.name,
-      value: c.name
-    }));
-  }, [cities]);
+  const cityOptions = useMemo(
+    () => cities.map((c) => ({ label: c.name, value: c.name })),
+    [cities]
+  );
 
   const selectedCountryName = useMemo(() => {
     if (!selectedCountryCode) return '';
@@ -389,6 +442,10 @@ function SearchPageContent() {
     if (!selectedCountryCode || !selectedStateCode) return '';
     return State.getStateByCodeAndCountry(selectedStateCode, selectedCountryCode)?.name || '';
   }, [selectedCountryCode, selectedStateCode]);
+
+  const selectedCapLabel = useMemo(() => {
+    return TARGET_CAP_OPTIONS.find((opt) => opt.value === watchTargetCap)?.label || 'SME & Local Market';
+  }, [watchTargetCap]);
 
   const searchMutation = useMutation({
     mutationFn: async (data: SearchFormValues) => {
@@ -416,7 +473,7 @@ function SearchPageContent() {
         payload.limit = 1000;
       } else {
         if (maxLeads == null || Number.isNaN(maxLeads) || maxLeads <= 0) {
-          payload.limit = 100; // reasonable default if empty
+          payload.limit = 100;
         } else {
           payload.limit = maxLeads;
         }
@@ -427,13 +484,6 @@ function SearchPageContent() {
     },
     onSuccess: (data) => {
       router.push(`/dashboard/search/job/detail?id=${data.job_id || data._id || data.id}`);
-    },
-  });
-  const { data: historyData, isLoading: historyLoading } = useQuery({
-    queryKey: ['searchHistory', 'preview'],
-    queryFn: async () => {
-      const res = await api.get('/search/jobs?limit=10');
-      return res.data.data;
     }
   });
 
@@ -441,439 +491,448 @@ function SearchPageContent() {
     searchMutation.mutate(data);
   };
 
-  const historyColumns = [
-    { header: 'Search ID', accessor: (row: any) => <span className="font-mono text-xs text-slate-500">{row.job_id || row._id || row.id}</span> },
-    { header: 'Keyword', accessor: (row: any) => <span className="font-semibold text-slate-900">{row.keyword}</span> },
-    { header: 'Location', accessor: (row: any) => <span className="text-slate-600">{row.city ? `${row.city}, ` : ''}{row.state ? `${row.state}, ` : ''}{row.country}</span> },
-    { header: 'Status', accessor: (row: any) => <StatusBadge status={row.status} /> },
-    { header: 'Date', accessor: (row: any) => <span className="text-slate-600">{new Date(row.started_at || row.created_at).toLocaleDateString()}</span> },
-    {
-      header: 'Action', accessor: (row: any) => (
-        <Link href={`/dashboard/search/job/detail?id=${row.job_id || row._id || row.id}`} className="text-slate-900 hover:text-slate-600 font-bold text-sm transition-colors underline decoration-slate-300 underline-offset-4">
-          View Details
-        </Link>
-      )
+  const focusField = (fieldId: string) => {
+    const el = document.getElementById(fieldId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.focus();
     }
-  ];
+  };
 
   return (
-    <div className="w-full space-y-8 font-sans pb-12">
+    <div className="w-full space-y-6 pb-12">
       <PageHeader
         title="Search Leads"
         description="Configure your parameters to extract high-quality business leads."
         action={
-          <Link href="/dashboard/search/history" className="px-5 py-2.5 text-sm font-medium rounded-lg text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 shadow-sm transition-all flex items-center gap-2">
+          <Link
+            href="/dashboard/search/history"
+            className="inline-flex items-center gap-2 px-4 py-2 text-[13.5px] font-semibold rounded-xl text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50/90 hover:text-slate-900 shadow-xs transition-all duration-200"
+          >
             <History className="w-4 h-4 text-slate-500" />
             View History
           </Link>
         }
       />
 
-      <form onSubmit={handleSubmit(onSubmit)} className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-
-        {/* Left Form Settings */}
-        <div className="lg:col-span-8 xl:col-span-9 space-y-8">
-
-          {/* CARD 1: Search Configuration */}
-          <div className="bg-white border border-slate-200 rounded-xl shadow-sm">
-            <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/50 rounded-t-xl flex items-center gap-3">
-              <div className="p-2 bg-white rounded-md shadow-sm border border-slate-100">
-                <SlidersHorizontal className="w-4 h-4 text-slate-700" />
+      <search>
+        <form
+          onSubmit={handleSubmit(onSubmit)}
+          className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+        >
+          {/* Left: Search Inputs Card */}
+          <div className="lg:col-span-8 bg-white border border-slate-200/70 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden">
+            {/* Card Header */}
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center gap-3.5">
+              <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center shrink-0">
+                <Search className="w-4 h-4" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-slate-900">1. Industry & Provider</h3>
-                <p className="text-xs text-slate-500 mt-0.5">Define your target industry and data source.</p>
+                <h2 className="text-[15px] font-bold text-slate-900 leading-tight">Search Prompts</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Configure your parameters to extract high-quality business leads
+                </p>
               </div>
             </div>
 
-            <div className="p-6 md:p-8 grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-2">
-                <label className="block text-sm font-semibold text-slate-800">Keyword / Industry <span className="text-red-500">*</span></label>
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    {...register('keyword')}
-                    disabled={searchMutation.isPending}
-                    className="w-full pl-10 pr-4 py-3 bg-white border border-slate-300 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-slate-900 text-sm text-slate-900 placeholder:text-slate-400 transition-all disabled:opacity-60 disabled:bg-slate-50 font-medium"
-                    placeholder="e.g. Real Estate, Plumbers"
-                  />
-                </div>
-                {errors.keyword && <p className="text-xs text-red-500 font-medium">{errors.keyword.message}</p>}
-              </div>
-
-              <div className="space-y-2">
-                <label className="block text-sm font-semibold text-slate-800">Provider</label>
-                <div className="relative">
-                  <select
-                    {...register('provider')}
-                    disabled={searchMutation.isPending}
-                    className="w-full px-4 py-3 bg-white border border-slate-300 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-slate-900 text-sm text-slate-900 transition-all disabled:opacity-60 disabled:bg-slate-50 appearance-none cursor-pointer font-medium"
-                  >
-                    <option value="Google Maps">Google Maps</option>
-                    <option value="IndiaMart">IndiaMart</option>
-                    <option value="Justdial">Justdial</option>
-                    <option value="Clutch">Clutch</option>
-                    <option value="Yellow Pages">Yellow Pages</option>
-                    <option value="Yelp">Yelp</option>
-                  </select>
-                  <ChevronDown className="w-4 h-4 text-slate-500 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
-                </div>
-                {watchProvider && (
-                  <div className="flex items-center gap-2 pt-1">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-md bg-blue-50 text-blue-700 border border-blue-200/80">
-                      <Building2 className="w-3 h-3" />
-                      {watchProvider}
-                    </span>
-                    <span className="text-[10px] text-slate-400 font-medium">will be searched</span>
+            <div className="p-6 space-y-6">
+              {/* 2-Column Inputs Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label htmlFor="keyword" className="flex items-center gap-1.5 text-[13px] font-semibold text-slate-700">
+                    <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                    <span>Keyword / Industry</span>
+                    <span className="text-rose-500" aria-hidden="true">*</span>
+                  </label>
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="keyword"
+                      type="text"
+                      required
+                      autoCorrect="off"
+                      spellCheck={false}
+                      {...register('keyword')}
+                      disabled={searchMutation.isPending}
+                      aria-invalid={errors.keyword ? 'true' : undefined}
+                      aria-describedby={errors.keyword ? 'keyword-error' : undefined}
+                      className={`w-full h-10.5 pl-10 pr-3.5 bg-white border rounded-xl text-[13.5px] text-slate-900 placeholder:text-slate-400 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/20 focus-visible:border-blue-500 disabled:opacity-50 disabled:bg-slate-50 ${errors.keyword ? 'border-rose-400 focus-visible:ring-rose-500/20' : 'border-slate-200'
+                        }`}
+                      placeholder="e.g. Real Estate, Plumbers"
+                    />
                   </div>
-                )}
-              </div>
-            </div>
-          </div>
+                  {errors.keyword && (
+                    <p id="keyword-error" className="text-xs text-rose-600 font-medium">
+                      {errors.keyword.message}
+                    </p>
+                  )}
+                </div>
 
-          {/* CARD 2: Location Targeting with Searchable Selects */}
-          <div className="bg-white border border-slate-200 rounded-xl shadow-sm">
-            <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/50 rounded-t-xl flex items-center gap-3">
-              <div className="p-2 bg-white rounded-md shadow-sm border border-slate-100">
-                <MapPin className="w-4 h-4 text-slate-700" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">2. Location Details</h3>
-                <p className="text-xs text-slate-500 mt-0.5">Narrow down leads by specific geographical areas using searchable dropdowns.</p>
-              </div>
-            </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="provider" className="flex items-center gap-1.5 text-[13px] font-semibold text-slate-700">
+                    <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                    <span>Provider</span>
+                  </label>
+                  <div className="relative">
+                    <select
+                      id="provider"
+                      {...register('provider')}
+                      disabled={searchMutation.isPending}
+                      className="w-full h-10.5 px-3.5 pr-9 bg-white hover:bg-slate-50/60 border border-slate-200 rounded-xl text-[13.5px] text-slate-900 font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/20 focus-visible:border-blue-500 disabled:opacity-50 appearance-none cursor-pointer"
+                    >
+                      <option value="Google Maps">Google Maps</option>
+                      <option value="IndiaMart">IndiaMart</option>
+                      <option value="Justdial">Justdial</option>
+                      <option value="Clutch">Clutch</option>
+                      <option value="Yellow Pages">Yellow Pages</option>
+                      <option value="Yelp">Yelp</option>
+                    </select>
+                    <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+                </div>
 
-            <div className="p-6 md:p-8 grid grid-cols-1 md:grid-cols-2 gap-6">
-
-              {/* Country Selection */}
-              <Controller
-                name="country"
-                control={control}
-                render={({ field }) => (
-                  <SearchableSelect
-                    label="Country"
-                    required
-                    options={countryOptions}
-                    value={field.value || ''}
-                    onChange={field.onChange}
-                    placeholder="Select Country"
-                    disabled={searchMutation.isPending}
-                    error={errors.country?.message}
-                  />
-                )}
-              />
-
-              {/* State Selection */}
-              <Controller
-                name="state"
-                control={control}
-                render={({ field }) => (
-                  <SearchableSelect
-                    label="State / Region"
-                    options={stateOptions}
-                    value={field.value || ''}
-                    onChange={field.onChange}
-                    placeholder={selectedCountryCode ? "Any State" : "Select Country First"}
-                    disabled={!selectedCountryCode || searchMutation.isPending}
-                  />
-                )}
-              />
-
-              {/* City Selection */}
-              <Controller
-                name="city"
-                control={control}
-                render={({ field }) => (
-                  <SearchableSelect
-                    label="City"
-                    options={cityOptions}
-                    value={field.value || ''}
-                    onChange={field.onChange}
-                    placeholder={selectedStateCode ? "Any City" : "Select State First"}
-                    disabled={!selectedStateCode || searchMutation.isPending}
-                  />
-                )}
-              />
-
-              <div className="space-y-2">
-                <label className="block text-sm font-semibold text-slate-800 flex items-center justify-between">
-                  Area / Neighborhood
-                  <span className="text-xs font-normal text-slate-400">Optional</span>
-                </label>
-                <input
-                  type="text"
-                  {...register('area')}
-                  disabled={searchMutation.isPending}
-                  className="w-full px-4 py-3 bg-white border border-slate-300 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-slate-900 text-sm text-slate-900 placeholder:text-slate-400 transition-all disabled:opacity-60 disabled:bg-slate-50 font-medium"
-                  placeholder="e.g. Downtown"
+                <Controller
+                  name="country"
+                  control={control}
+                  render={({ field }) => (
+                    <SearchableSelect
+                      id="country-select"
+                      label="Country"
+                      labelIcon={<Globe className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
+                      required
+                      options={countryOptions}
+                      value={field.value || ''}
+                      onChange={field.onChange}
+                      placeholder="Select Country"
+                      searchPlaceholder="Search Country..."
+                      disabled={searchMutation.isPending}
+                      error={errors.country?.message}
+                    />
+                  )}
                 />
-              </div>
-            </div>
-          </div>
 
-          {/* CARD 3: Target Business Scale & Market Cap Filter */}
-          <div className="bg-white border border-slate-200 rounded-xl shadow-sm">
-            <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/50 rounded-t-xl flex items-center gap-3">
-              <div className="p-2 bg-white rounded-md shadow-sm border border-slate-100">
-                <Building2 className="w-4 h-4 text-slate-700" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">3. Business Scale &amp; Target Cap Filter</h3>
-                <p className="text-xs text-slate-500 mt-0.5">Filter leads perfectly by business scale (Small Cap, Medium Cap, SMEs vs Large Enterprises).</p>
-              </div>
-            </div>
+                <Controller
+                  name="state"
+                  control={control}
+                  render={({ field }) => (
+                    <SearchableSelect
+                      id="state-select"
+                      label="State / Region"
+                      labelIcon={<Landmark className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
+                      options={stateOptions}
+                      value={field.value || ''}
+                      onChange={field.onChange}
+                      placeholder={selectedCountryCode ? 'Any State' : 'Select Country First'}
+                      searchPlaceholder="Search State..."
+                      disabled={!selectedCountryCode || searchMutation.isPending}
+                    />
+                  )}
+                />
 
-            <div className="p-6 md:p-8 space-y-4">
-              <label className="block text-sm font-semibold text-slate-800">Target Business Cap / Size</label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {[
-                  { value: 'SMALL_MEDIUM_CAP', label: '⭐ Small & Medium Cap (SMEs)', badge: 'RECOMMENDED', desc: 'Independent shops, local agencies & mid-market firms (Filters out giant corporate chains)' },
-                  { value: 'SMALL_CAP', label: '🏪 Small Cap Only', badge: 'SMB / Micro', desc: 'Boutique stores, local service providers & startups (<150 reviews)' },
-                  { value: 'MEDIUM_CAP', label: '🏢 Medium Cap Only', badge: 'Mid-Market', desc: 'Established regional businesses & medium enterprises (150-1000 reviews)' },
-                  { value: 'LARGE_CAP', label: '🏛️ Large Cap / Corporate', badge: 'Enterprise', desc: 'Multinational corporations & national brand chains (>1000 reviews)' },
-                  { value: 'ALL', label: '🌍 All Business Sizes', badge: 'Unfiltered', desc: 'Scrape all businesses without size or cap restrictions' },
-                ].map((option) => (
-                  <label
-                    key={option.value}
-                    className={`p-4 rounded-xl border cursor-pointer transition-all flex flex-col justify-between ${
-                      watchTargetCap === option.value
-                        ? 'border-blue-600 bg-blue-50/60 text-slate-900 shadow-sm ring-2 ring-blue-500/20'
-                        : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50/80'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="font-bold text-sm flex items-center gap-2 text-slate-900">
+                <Controller
+                  name="city"
+                  control={control}
+                  render={({ field }) => (
+                    <SearchableSelect
+                      id="city-select"
+                      label="City"
+                      labelIcon={<Building2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
+                      options={cityOptions}
+                      value={field.value || ''}
+                      onChange={field.onChange}
+                      placeholder={selectedStateCode ? 'Any City' : 'Select State First'}
+                      searchPlaceholder="Search City..."
+                      disabled={!selectedStateCode || searchMutation.isPending}
+                    />
+                  )}
+                />
+
+                <div className="space-y-1.5">
+                  <label htmlFor="area" className="flex items-center justify-between text-[13px] font-semibold text-slate-700">
+                    <span className="flex items-center gap-1.5">
+                      <Home className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                      <span>Area / Neighborhood</span>
+                    </span>
+                    <span className="text-[11px] font-medium text-slate-400">Optional</span>
+                  </label>
+                  <input
+                    id="area"
+                    type="text"
+                    {...register('area')}
+                    disabled={searchMutation.isPending}
+                    className="w-full h-10.5 px-3.5 bg-white border border-slate-200 rounded-xl text-[13.5px] text-slate-900 placeholder:text-slate-400 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/20 focus-visible:border-blue-500 disabled:opacity-50 disabled:bg-slate-50"
+                    placeholder="e.g. Downtown"
+                  />
+                </div>
+              </div>
+
+              {/* Target Business Cap / Size + Maximum Leads */}
+              <fieldset className="pt-2 space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <legend className="flex items-center gap-2 text-[13.5px] font-bold text-slate-900">
+                    <LayoutGrid className="w-4 h-4 text-blue-600 shrink-0" />
+                    <span>Target Business Cap / Size</span>
+                  </legend>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {TARGET_CAP_OPTIONS.map((option) => {
+                    const isSelected = watchTargetCap === option.value;
+                    const Icon = option.icon;
+                    return (
+                      <label
+                        key={option.value}
+                        className={`group relative p-3.5 rounded-xl border cursor-pointer transition-all duration-200 flex items-start gap-3 focus-within:ring-2 focus-within:ring-blue-600/20 ${isSelected
+                          ? 'border-blue-500 bg-blue-50/35 ring-2 ring-blue-500/10 shadow-xs'
+                          : 'border-slate-200/80 bg-white hover:border-slate-300 hover:bg-slate-50/50'
+                          }`}
+                      >
                         <input
                           type="radio"
                           value={option.value}
                           {...register('target_cap')}
-                          className="hidden"
+                          className="sr-only"
                         />
-                        {option.label}
-                      </span>
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                        watchTargetCap === option.value
-                          ? 'bg-blue-600 text-white shadow-2xs'
-                          : option.badge === 'RECOMMENDED'
-                            ? 'bg-amber-50 text-amber-700 border border-amber-200/80'
-                            : 'bg-slate-100 text-slate-600 border border-slate-200'
-                      }`}>
-                        {option.badge}
-                      </span>
+
+                        {/* Left Pastel Icon Box */}
+                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${option.iconStyle}`}>
+                          <Icon className="w-4.5 h-4.5" />
+                        </div>
+
+                        {/* Middle Content */}
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[13.5px] font-bold text-slate-900 truncate">
+                              {option.label}
+                            </span>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${option.badge === 'RECOMMENDED'
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-slate-100 text-slate-500'
+                                }`}
+                            >
+                              {option.badge}
+                            </span>
+                          </div>
+                          <div className="flex items-end justify-between gap-2 mt-1">
+                            <p className="text-[11.5px] text-slate-500 leading-snug">{option.desc}</p>
+                            {/* Radio Circle Indicator */}
+                            <span
+                              aria-hidden="true"
+                              className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 transition-colors ${isSelected
+                                ? 'bg-blue-600 text-white'
+                                : 'border border-slate-300 bg-white group-hover:border-slate-400'
+                                }`}
+                            >
+                              {isSelected && <Check className="w-2.5 h-2.5" strokeWidth={3} />}
+                            </span>
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })}
+
+                  {/* 6th Slot: Maximum Leads */}
+                  <div className="p-3.5 rounded-xl border border-slate-200/80 bg-white flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-500 flex items-center justify-center shrink-0">
+                      <Star className="w-4.5 h-4.5 fill-amber-400 text-amber-400" />
                     </div>
-                    <p className={`text-xs leading-relaxed ${
-                      watchTargetCap === option.value ? 'text-slate-600 font-medium' : 'text-slate-500'
-                    }`}>
-                      {option.desc}
-                    </p>
-                  </label>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* CARD 4: Limits */}
-          <div className="bg-white border border-slate-200 rounded-xl shadow-sm">
-            <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/50 rounded-t-xl flex items-center gap-3">
-              <div className="p-2 bg-white rounded-md shadow-sm border border-slate-100">
-                <ListChecks className="w-4 h-4 text-slate-700" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">4. Extraction Limits</h3>
-                <p className="text-xs text-slate-500 mt-0.5">Control the maximum count of leads details collected.</p>
-              </div>
-            </div>
-
-            <div className="p-6 md:p-8 space-y-6">
-              <label className="flex items-start gap-3 cursor-pointer group select-none">
-                <div className="relative flex items-center mt-0.5">
-                  <input
-                    type="checkbox"
-                    {...register('exhaustive')}
-                    disabled={searchMutation.isPending}
-                    className="w-4 h-4 rounded border-slate-300 bg-white checked:bg-[#c1121f] checked:border-[#c1121f] focus:ring-[#c1121f] focus:ring-1 focus:ring-offset-1 transition-all appearance-none cursor-pointer"
-                  />
-                  {watchExhaustive && (
-                    <svg className="absolute w-3 h-3 text-white pointer-events-none left-0.5 top-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                    </svg>
-                  )}
-                </div>
-                <div>
-                  <span className="text-sm font-semibold text-slate-800">Exhaustive scrape (collect ALL)</span>
-                  <p className="text-xs text-slate-500 mt-0.5">Covers the area with a grid of map viewports so every matching business is returned — not just Google's first results.</p>
-                </div>
-              </label>
-
-              {watchExhaustive ? (
-                <div className="max-w-md space-y-2">
-                  <label className="block text-sm font-semibold text-slate-800">Grid Coverage</label>
-                  <div className="relative">
-                    <select
-                      {...register('grid_size', { valueAsNumber: true })}
-                      disabled={searchMutation.isPending}
-                      className="w-full px-4 py-3 bg-white border border-slate-300 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-slate-900 text-sm text-slate-900 transition-all disabled:opacity-60 disabled:bg-slate-50 appearance-none cursor-pointer font-medium"
-                    >
-                      <option value={3}>3 × 3 (recommended)</option>
-                      <option value={5}>5 × 5 (dense areas)</option>
-                      <option value={7}>7 × 7 (very large areas)</option>
-                    </select>
-                    <ChevronDown className="w-4 h-4 text-slate-500 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <div className="flex-1 min-w-0 space-y-1.5">
+                      <label htmlFor="max_leads" className="flex items-center justify-between gap-2">
+                        <span className="text-[13.5px] font-bold text-slate-900">Maximum Leads</span>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-600 shrink-0">
+                          Optional
+                        </span>
+                      </label>
+                      <input
+                        id="max_leads"
+                        type="number"
+                        {...register('max_leads', { valueAsNumber: true })}
+                        disabled={searchMutation.isPending}
+                        className="w-full h-9 px-3 bg-slate-50/70 focus:bg-white border border-slate-200/80 rounded-lg text-[13px] text-slate-900 placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/20 focus-visible:border-blue-500 transition-all duration-200"
+                        placeholder="e.g. 500"
+                      />
+                    </div>
                   </div>
-                  <p className="text-xs text-slate-400">Higher coverage = more requests &amp; longer runtime.</p>
                 </div>
-              ) : (
-                <div className="max-w-md space-y-2">
-                  <label className="block text-sm font-semibold text-slate-800 flex items-center justify-between">
-                    Maximum Leads
-                    <span className="text-xs font-normal text-slate-400">Optional</span>
-                  </label>
-                  <input
-                    type="number"
-                    {...register('max_leads', { valueAsNumber: true })}
-                    disabled={searchMutation.isPending}
-                    className="w-full px-4 py-3 bg-white border border-slate-300 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-slate-900 text-sm text-slate-900 placeholder:text-slate-400 transition-all disabled:opacity-60 disabled:bg-slate-50 font-medium"
-                    placeholder="e.g. 500"
-                  />
+              </fieldset>
+
+              {searchMutation.isError && (
+                <div
+                  role="alert"
+                  className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-rose-50/80 border border-rose-200/70 text-xs font-medium text-rose-600"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>Failed to start search. Please check your inputs and try again.</span>
                 </div>
               )}
             </div>
           </div>
 
-        </div>
-
-        {/* Right Sticky Preview Card & Launch Button */}
-        <div className="lg:col-span-4 xl:col-span-3 lg:sticky lg:top-8 space-y-6">
-          <div className="bg-white border border-slate-200 rounded-xl shadow-sm relative">
-            <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/50 rounded-t-xl flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-amber-500 animate-pulse shrink-0" />
-              <h3 className="text-xs font-bold tracking-wider uppercase text-slate-700">Live Agent Preview</h3>
+          {/* Right: Agent Summary Card */}
+          <div className="lg:col-span-4 lg:sticky lg:top-6 bg-white border border-slate-200/70 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden">
+            {/* Soft Blue Gradient Header */}
+            <div className="px-5 py-4 bg-gradient-to-br from-blue-50/90 via-indigo-50/50 to-white border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-white border border-blue-100 shadow-xs flex items-center justify-center text-blue-600 shrink-0">
+                  <Bot className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-[15px] font-bold text-slate-900 leading-tight">Agent Summary</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">Review your selections</p>
+                </div>
+              </div>
+              <Sparkles className="w-4 h-4 text-blue-500/70 shrink-0" />
             </div>
 
-            <div className="p-6 space-y-6">
-              <div className="space-y-4">
-
-                {/* Industry */}
-                <div className="flex items-start gap-3">
-                  <div className="p-1.5 bg-slate-50 rounded text-slate-500 mt-0.5 shrink-0 border border-slate-100">
-                    <Search className="w-3.5 h-3.5" />
+            {/* Summary List */}
+            <dl className="divide-y divide-slate-100 px-5">
+              <div className="py-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                    <Search className="w-4 h-4" />
                   </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 block font-bold tracking-wider uppercase">Target Industry</span>
-                    <span className="text-sm font-bold text-slate-800">
-                      {watchKeyword ? (
-                        <span className="text-slate-900 font-extrabold">{watchKeyword}</span>
-                      ) : (
-                        <span className="text-slate-400 italic font-normal">Enter industry...</span>
-                      )}
-                    </span>
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-medium text-slate-400">Target Industry</dt>
+                    <dd className="text-[13.5px] font-bold text-slate-900 truncate">
+                      {watchKeyword || <span className="text-slate-400 font-normal">Enter industry...</span>}
+                    </dd>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => focusField('keyword')}
+                  className="px-2.5 py-1 rounded-full bg-slate-50 hover:bg-blue-50 text-slate-500 hover:text-blue-600 border border-slate-200/70 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors shrink-0 cursor-pointer"
+                >
+                  <Pencil className="w-2.5 h-2.5" />
+                  Edit
+                </button>
+              </div>
 
-
-                {/* Location */}
-                <div className="flex items-start gap-3">
-                  <div className="p-1.5 bg-slate-50 rounded text-slate-500 mt-0.5 shrink-0 border border-slate-100">
-                    <MapPin className="w-3.5 h-3.5" />
+              <div className="py-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-pink-50 text-pink-600 flex items-center justify-center shrink-0">
+                    <MapPin className="w-4 h-4" />
                   </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 block font-bold tracking-wider uppercase">Location</span>
-                    <span className="text-sm font-semibold text-slate-800">
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-medium text-slate-400">Location</dt>
+                    <dd className="text-[13.5px] font-bold text-slate-900">
                       {selectedCountryCode ? (
-                        <span className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-lg leading-none shrink-0 flag-emoji">{getUnicodeFlag(selectedCountryCode)}</span>
-                          <span className="text-slate-900 font-bold">
-                            {watchCity ? `${watchCity}, ` : ''}{selectedStateName ? `${selectedStateName}, ` : ''}{selectedCountryName}
+                        <span className="inline-flex flex-wrap items-center gap-1.5">
+                          <span className="text-base leading-none flag-emoji">{getUnicodeFlag(selectedCountryCode)}</span>
+                          <span className="truncate">
+                            {watchCity ? `${watchCity}, ` : ''}
+                            {selectedStateName ? `${selectedStateName}, ` : ''}
+                            {selectedCountryName}
                           </span>
                         </span>
                       ) : (
-                        <span className="text-slate-400 italic font-normal">Select country...</span>
+                        <span className="text-slate-400 font-normal">Select country...</span>
                       )}
-                      {watchArea && <span className="block text-xs text-slate-500 mt-0.5 font-medium">Area: <span className="text-slate-700">{watchArea}</span></span>}
-                    </span>
+                      {watchArea && (
+                        <span className="block text-[11px] text-slate-500 font-medium mt-0.5">
+                          Area: {watchArea}
+                        </span>
+                      )}
+                    </dd>
                   </div>
                 </div>
-
-                {/* Provider */}
-                <div className="flex items-start gap-3">
-                  <div className="p-1.5 bg-slate-50 rounded text-slate-500 mt-0.5 shrink-0 border border-slate-100">
-                    <Building2 className="w-3.5 h-3.5" />
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 block font-bold tracking-wider uppercase">Data Provider</span>
-                    <span className="text-sm font-semibold text-slate-800">
-                      {watchProvider ? (
-                        <span className="text-slate-900 font-bold">{watchProvider}</span>
-                      ) : (
-                        <span className="text-slate-400 italic font-normal">Select provider...</span>
-                      )}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Max Leads */}
-                <div className="flex items-start gap-3">
-                  <div className="p-1.5 bg-slate-50 rounded text-slate-500 mt-0.5 shrink-0 border border-slate-100">
-                    <ListChecks className="w-3.5 h-3.5" />
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 block font-bold tracking-wider uppercase">Extraction Limit</span>
-                    <span className="text-sm font-semibold text-slate-800">
-                      {watchExhaustive ? (
-                        <span className="text-slate-900 font-bold">Exhaustive · {watchGridSize || 3}×{watchGridSize || 3} grid</span>
-                      ) : watchMaxLeads ? (
-                        <span className="text-slate-900 font-bold">{watchMaxLeads} leads</span>
-                      ) : (
-                        <span className="text-slate-500 font-normal">Default (100)</span>
-                      )}
-                    </span>
-                  </div>
-                </div>
-
-              </div>
-
-              <div className="pt-4 border-t border-slate-100">
                 <button
-                  type="submit"
-                  disabled={!isValid || searchMutation.isPending}
-                  className="w-full py-3 flex justify-center items-center gap-2 text-sm font-bold rounded-lg text-white bg-[#0f172a] hover:bg-slate-800 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed transition-all shadow-sm cursor-pointer"
+                  type="button"
+                  onClick={() => focusField('country-select')}
+                  className="px-2.5 py-1 rounded-full bg-slate-50 hover:bg-blue-50 text-slate-500 hover:text-blue-600 border border-slate-200/70 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors shrink-0 cursor-pointer"
                 >
-                  {searchMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                  {searchMutation.isPending ? 'Launching Agent...' : 'Launch Scraper Agent'}
+                  <Pencil className="w-2.5 h-2.5" />
+                  Edit
                 </button>
-                <p className="text-[10px] text-center text-slate-400 mt-2 font-medium">
-                  The agent runs in the background to automatically scrape email address, phone numbers, website links, and social reviews.
-                </p>
               </div>
+
+              <div className="py-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                    <Briefcase className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-medium text-slate-400">Provider &amp; Scale</dt>
+                    <dd className="text-[13.5px] font-bold text-slate-900 truncate">
+                      {watchProvider || 'Google Maps'}
+                    </dd>
+                    <dd className="text-[11.5px] text-slate-500 font-medium truncate">{selectedCapLabel}</dd>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => focusField('provider')}
+                  className="px-2.5 py-1 rounded-full bg-slate-50 hover:bg-blue-50 text-slate-500 hover:text-blue-600 border border-slate-200/70 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors shrink-0 cursor-pointer"
+                >
+                  <Pencil className="w-2.5 h-2.5" />
+                  Edit
+                </button>
+              </div>
+
+              <div className="py-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-amber-50 text-amber-500 flex items-center justify-center shrink-0">
+                    <BarChart3 className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-medium text-slate-400">Maximum Leads</dt>
+                    <dd className="text-[13.5px] font-bold text-slate-900">
+                      {watchMaxLeads ? (
+                        <span>{watchMaxLeads} leads</span>
+                      ) : (
+                        <span className="text-slate-600 font-semibold">Default (100)</span>
+                      )}
+                    </dd>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => focusField('max_leads')}
+                  className="px-2.5 py-1 rounded-full bg-slate-50 hover:bg-blue-50 text-slate-500 hover:text-blue-600 border border-slate-200/70 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors shrink-0 cursor-pointer"
+                >
+                  <Pencil className="w-2.5 h-2.5" />
+                  Edit
+                </button>
+              </div>
+            </dl>
+
+            {/* Launch CTA Footer */}
+            <div className="p-5 pt-3 space-y-3">
+              <button
+                type="submit"
+                disabled={!isValid || searchMutation.isPending}
+                className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-[13.5px] font-semibold rounded-full text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed shadow-sm shadow-blue-600/20 transition-all duration-200 active:scale-[0.98] cursor-pointer"
+              >
+                {searchMutation.isPending ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Rocket className="w-4 h-4" />
+                )}
+                <span>{searchMutation.isPending ? 'Launching Agent...' : 'Launch Scraper Agent'}</span>
+                {!searchMutation.isPending && <ArrowRight className="w-4 h-4" />}
+              </button>
+              <p className="text-[11px] text-center text-slate-400 font-medium leading-relaxed flex items-start justify-center gap-1.5">
+                <Lock className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
+                <span>Runs in the background to extract emails, phone numbers, websites, and reviews.</span>
+              </p>
             </div>
           </div>
-        </div>
-
-      </form>
-
-      {/* History Section */}
-      <div className="pt-8 border-t border-slate-200">
-        <div className="flex items-center gap-3 mb-6">
-          <Settings2 className="w-5 h-5 text-slate-400" />
-          <h2 className="text-lg font-bold text-slate-900">Recent Searches</h2>
-        </div>
-        <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-          <DataTable
-            data={historyData || []}
-            columns={historyColumns}
-            keyExtractor={(row: any) => row._id}
-            isLoading={historyLoading}
-          />
-        </div>
-      </div>
+        </form>
+      </search>
     </div>
   );
 }
 
 export default function SearchPage() {
   return (
-    <Suspense fallback={<div className="w-full py-12 flex items-center justify-center text-sm text-slate-400">Loading search...</div>}>
+    <Suspense
+      fallback={
+        <div className="w-full py-12 flex items-center justify-center text-sm text-slate-400">
+          Loading search...
+        </div>
+      }
+    >
       <SearchPageContent />
     </Suspense>
   );

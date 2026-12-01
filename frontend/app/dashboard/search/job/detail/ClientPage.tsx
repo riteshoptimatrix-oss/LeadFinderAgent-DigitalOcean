@@ -916,29 +916,29 @@ export default function JobProgressPage() {
   }
 
   return (
-    <div className="w-full space-y-6 animate-in fade-in duration-300">
+    <div className="w-full space-y-6 animate-in fade-in duration-300 pb-10">
       {/* Top Header & Context Bar */}
-      <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-sm space-y-4">
+      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           {/* Breadcrumb + Title */}
           <div className="flex items-center gap-3.5">
             <Link
               href="/dashboard/search"
-              className="p-2.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-600 hover:text-slate-900 rounded-xl transition-all shadow-2xs group"
+              className="w-10 h-10 rounded-full bg-blue-50 hover:bg-blue-100/80 border border-blue-100/80 text-blue-600 flex items-center justify-center transition-all group shrink-0"
               title="Back to Search"
             >
               <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
             </Link>
 
             <div className="space-y-0.5">
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-xl lg:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-lg lg:text-xl font-bold text-slate-900 tracking-tight">
                   Search Execution Engine
                 </h1>
 
                 {/* Status Pill Badge */}
                 {job.status === 'RUNNING' ? (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200 shadow-2xs">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200/80">
                     <span className="relative flex h-2 w-2">
                       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
                       <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-600"></span>
@@ -946,27 +946,27 @@ export default function JobProgressPage() {
                     RUNNING
                   </span>
                 ) : job.status === 'COMPLETED' ? (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                     COMPLETED
                   </span>
                 ) : job.status === 'PARTIALLY_COMPLETED' ? (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 shadow-2xs">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200/80">
                     <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
                     PARTIALLY COMPLETED
                   </span>
                 ) : job.status === 'STOPPED' ? (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 shadow-2xs">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200/80">
                     <StopCircle className="w-3.5 h-3.5 text-amber-600" />
                     STOPPED
                   </span>
                 ) : (job.status === 'QUEUED' || job.status === 'PENDING') ? (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200 shadow-2xs">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200/80">
                     <Clock className="w-3.5 h-3.5 text-slate-500" />
                     PENDING
                   </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200 shadow-2xs">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200/80">
                     <XCircle className="w-3.5 h-3.5 text-rose-600" />
                     {job.status}
                   </span>
@@ -974,20 +974,20 @@ export default function JobProgressPage() {
 
                 {/* Connection Status Pill */}
                 {wsConnected ? (
-                  <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                  <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
                     WS Live
                   </span>
                 ) : !isTerminalStatus && (
-                  <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/80">
+                  <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/70">
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
                     Polling
                   </span>
                 )}
               </div>
 
-              <div className="flex items-center gap-2 text-xs text-slate-500">
-                <span className="font-mono text-slate-400">ID: {job._id ? String(job._id).slice(-8) : 'Session'}</span>
+              <div className="flex items-center gap-2 text-xs text-slate-400">
+                <span className="font-mono">ID: {job._id ? String(job._id).slice(-8) : 'Session'}</span>
                 <span>•</span>
                 <span>Created {new Date().toLocaleDateString()}</span>
               </div>
@@ -995,35 +995,35 @@ export default function JobProgressPage() {
           </div>
 
           {/* Action Toolbar */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {/* Drawer Toggle */}
             <button
               onClick={() => setShowConfigDrawer(true)}
-              className="px-3.5 py-2 text-xs font-bold rounded-xl text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 transition-all flex items-center gap-2 hover:shadow-2xs"
+              className="px-3.5 py-2 text-xs font-semibold rounded-xl text-slate-700 bg-slate-50/80 hover:bg-slate-100 border border-slate-200/80 transition-all flex items-center gap-2 cursor-pointer"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
+              <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
               <span>Job Info</span>
               {consistencyReport && (
-                <span className={`w-2 h-2 rounded-full ${consistencyReport.is_consistent ? 'bg-emerald-500' : 'bg-red-500'}`}></span>
+                <span className={`w-2 h-2 rounded-full ${consistencyReport.is_consistent ? 'bg-emerald-500' : 'bg-rose-500'}`}></span>
               )}
             </button>
 
             {/* Quick Export Button */}
             <button
               onClick={() => handleExport('csv')}
-              className="px-3.5 py-2 text-xs font-bold rounded-xl text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 transition-all flex items-center gap-2 hover:shadow-2xs"
+              className="px-3.5 py-2 text-xs font-semibold rounded-xl text-slate-700 bg-slate-50/80 hover:bg-slate-100 border border-slate-200/80 transition-all flex items-center gap-2 cursor-pointer"
               title="Download CSV"
             >
-              <DownloadCloud className="w-3.5 h-3.5 text-slate-500" />
+              <DownloadCloud className="w-3.5 h-3.5 text-blue-600" />
               <span className="hidden sm:inline">Export CSV</span>
             </button>
 
-            {/* Retry / Resume Search Button for Partially Completed, Stopped, or Failed Jobs */}
+            {/* Retry / Resume Search Button */}
             {isTerminalStatus && job.status !== 'COMPLETED' && (
               <button
                 onClick={() => retryMutation.mutate()}
                 disabled={retryMutation.isPending}
-                className="px-4 py-2 text-xs font-bold rounded-xl text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 transition-all flex items-center gap-2 disabled:opacity-50 hover:shadow-2xs cursor-pointer"
+                className="px-4 py-2 text-xs font-semibold rounded-xl text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-all flex items-center gap-2 disabled:opacity-50 cursor-pointer"
                 title={`Continue search for remaining ${Math.max(0, targetLeads - completedLeads)} leads without duplicating existing`}
               >
                 {retryMutation.isPending ? (
@@ -1040,7 +1040,7 @@ export default function JobProgressPage() {
               <button
                 onClick={() => stopMutation.mutate()}
                 disabled={stopMutation.isPending}
-                className="px-4 py-2 text-xs font-bold rounded-xl text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 transition-all flex items-center gap-2 disabled:opacity-50 hover:shadow-2xs"
+                className="px-4 py-2 text-xs font-semibold rounded-xl text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 transition-all flex items-center gap-2 disabled:opacity-50 cursor-pointer"
               >
                 {stopMutation.isPending ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1054,7 +1054,7 @@ export default function JobProgressPage() {
             {/* View Leads Link */}
             <Link
               href={`/dashboard/leads?job_id=${id || job?._id}`}
-              className="px-4 py-2 text-xs font-bold rounded-xl text-white bg-blue-600 hover:bg-blue-700 transition-all flex items-center gap-1.5 shadow-sm shadow-blue-500/20"
+              className="px-4 py-2 text-xs font-semibold rounded-full text-white bg-blue-600 hover:bg-blue-700 transition-all flex items-center gap-1.5 shadow-sm shadow-blue-600/20"
               title={`View ${totalCampaignLeads} leads generated by this campaign`}
             >
               <span>View Leads ({totalCampaignLeads})</span>
@@ -1065,30 +1065,30 @@ export default function JobProgressPage() {
 
         {/* Compact Search Query Parameter Strip */}
         <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100 text-xs">
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200/80 text-slate-700 font-medium">
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50/70 border border-slate-200/70 text-slate-700 font-medium">
             <Radio className="w-3.5 h-3.5 text-blue-600" />
             <span className="text-slate-400 font-normal">Provider:</span>
             <span className="font-semibold text-slate-900">{job.requested_provider || job.provider || 'Google Maps'}</span>
             {job.fallback_used && (
-              <span className="text-[10px] font-semibold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-100" title={job.fallback_reason || 'Routed via Google Maps index'}>
+              <span className="text-[10px] font-semibold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded-md border border-blue-100" title={job.fallback_reason || 'Routed via Google Maps index'}>
                 via {job.active_provider || 'Google Maps'}
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200/80 text-slate-700 font-medium">
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50/70 border border-slate-200/70 text-slate-700 font-medium">
             <Search className="w-3.5 h-3.5 text-blue-600" />
             <span className="text-slate-400 font-normal">Query:</span>
             <span className="font-semibold text-slate-900">{job.keyword || '--'}</span>
           </div>
 
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200/80 text-slate-700 font-medium">
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50/70 border border-slate-200/70 text-slate-700 font-medium">
             <MapPin className="w-3.5 h-3.5 text-blue-600" />
             <span className="text-slate-400 font-normal">Location:</span>
             <span className="font-semibold text-slate-900">{job.location || job.city || '--'}</span>
           </div>
 
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 border border-slate-200/80 text-slate-700 font-medium">
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50/70 border border-slate-200/70 text-slate-700 font-medium">
             <Target className="w-3.5 h-3.5 text-blue-600" />
             <span className="text-slate-400 font-normal">Target:</span>
             <span className="font-semibold text-slate-900">
@@ -1097,7 +1097,7 @@ export default function JobProgressPage() {
           </div>
 
           {leadsPerMin && (
-            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50/70 border border-blue-200/60 text-blue-700 font-medium ml-auto">
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50/70 border border-blue-200/60 text-blue-700 font-medium ml-auto">
               <Zap className="w-3.5 h-3.5 text-blue-600" />
               <span>Velocity: <strong>{leadsPerMin}</strong> leads/min</span>
             </div>
@@ -1139,23 +1139,23 @@ export default function JobProgressPage() {
         </div>
       )}
 
-      {/* Progress & 4-Card KPI Funnel (Zero Truncation!) */}
-      <div className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-sm space-y-6">
-        {/* Progress Bar & Current Activity Header */}
-        <div className="space-y-3">
+      {/* Progress & Disciplined 4-Metric KPI Strip */}
+      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-4">
+        {/* Progress Header */}
+        <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-1">
+            <div className="space-y-0.5 min-w-0">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Current Phase</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Current Phase</span>
                 {!isTerminalStatus && (
-                  <span className="flex items-center gap-1 text-[11px] font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100">
-                    <Activity className="w-3 h-3 animate-pulse" />
-                    Executing Scraper
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full">
+                    <Activity className="w-2.5 h-2.5 animate-pulse" />
+                    Active
                   </span>
                 )}
               </div>
-              <p className="text-base font-bold text-slate-800 flex items-center gap-2">
-                {!isTerminalStatus && <Loader2 className="w-4 h-4 animate-spin text-blue-600 shrink-0" />}
+              <p className="text-sm font-semibold text-slate-900 flex items-center gap-2 truncate">
+                {!isTerminalStatus && <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 shrink-0" />}
                 {job.status === 'COMPLETED'
                   ? (completedLeads === 0
                       ? 'Search Completed — 0 Results Found'
@@ -1172,27 +1172,27 @@ export default function JobProgressPage() {
               </p>
             </div>
 
-            {/* Big Progress Percentage */}
-            <div className="text-right">
-              <div className="text-4xl lg:text-5xl font-black text-slate-900 tracking-tight flex items-baseline justify-end">
-                {progressPercent}
-                <span className="text-xl lg:text-2xl font-bold text-slate-400 ml-1">%</span>
-              </div>
-              <p className="text-xs font-semibold text-slate-500 mt-0.5">
-                {completedLeads} of {targetLeads} leads collected
-              </p>
+            <div className="flex items-baseline gap-2 shrink-0">
+              <span className="text-2xl font-bold text-slate-900 tabular-nums tracking-tight">
+                {progressPercent}%
+              </span>
+              <span className="text-xs font-medium text-slate-400 tabular-nums">
+                {completedLeads} / {targetLeads} leads
+              </span>
             </div>
           </div>
 
-          {/* Smooth High-Definition Progress Bar */}
-          <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden p-0.5 border border-slate-200/60 shadow-inner">
+          {/* Sleek Progress Bar */}
+          <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
             <div
               className={`h-full rounded-full transition-all duration-500 ease-out relative ${
                 job.status === 'FAILED'
-                  ? 'bg-red-500'
+                  ? 'bg-rose-500'
                   : job.status === 'PARTIALLY_COMPLETED'
                   ? 'bg-amber-500'
-                  : 'bg-gradient-to-r from-blue-600 via-indigo-600 to-emerald-500'
+                  : job.status === 'COMPLETED'
+                  ? 'bg-emerald-500'
+                  : 'bg-blue-600'
               }`}
               style={{ width: `${progressPercent}%` }}
             >
@@ -1203,97 +1203,77 @@ export default function JobProgressPage() {
           </div>
         </div>
 
-        {/* 4 Spacious KPI Cards (Zero Truncation, Full Context!) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
-          {/* 1. Saved Leads */}
-          <div className="bg-slate-50/70 hover:bg-slate-50 border border-slate-200/70 rounded-xl p-4.5 transition-all shadow-2xs group">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Saved Leads</span>
-              <div className="p-2 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-100 group-hover:scale-105 transition-transform">
-                <CheckCircle2 className="w-4 h-4" />
+        {/* Disciplined 4-Column Metric Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-100 border border-slate-100 rounded-xl bg-slate-50/40">
+          {[
+            {
+              label: 'Saved Leads',
+              value: completedLeads,
+              unit: `/ ${targetLeads} target`,
+              sub: `${Math.min(100, Math.round((completedLeads / (targetLeads || 1)) * 100))}% of target`,
+              icon: CheckCircle2,
+              iconClass: 'bg-emerald-50 text-emerald-600'
+            },
+            {
+              label: 'Discovered',
+              value: job.total_found || 0,
+              unit: 'found',
+              sub: `${job.accepted_leads || 0} passed validation`,
+              icon: Globe,
+              iconClass: 'bg-blue-50 text-blue-600'
+            },
+            {
+              label: 'Filtered Out',
+              value: (job.duplicates_removed || 0) + (job.rejected_leads || 0),
+              unit: 'skipped',
+              sub: `${job.duplicates_removed || 0} dupes · ${job.rejected_leads || 0} rejected`,
+              icon: ShieldAlert,
+              iconClass: 'bg-amber-50 text-amber-600'
+            },
+            {
+              label: 'Elapsed Time',
+              value: formatTime(displayDuration),
+              unit: '',
+              sub:
+                job.status === 'COMPLETED'
+                  ? 'Completed run'
+                  : job.status === 'PARTIALLY_COMPLETED'
+                  ? 'Partially completed run'
+                  : job.status === 'STOPPED'
+                  ? 'Stopped run'
+                  : job.status === 'FAILED'
+                  ? 'Failed run'
+                  : isTerminalStatus
+                  ? 'Finished run'
+                  : 'Real-time scraper',
+              icon: Clock,
+              iconClass: 'bg-indigo-50 text-indigo-600',
+              mono: true
+            }
+          ].map((metric) => {
+            const Icon = metric.icon;
+            return (
+              <div key={metric.label} className="px-4 py-3.5 flex flex-col justify-between gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                    {metric.label}
+                  </span>
+                  <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${metric.iconClass}`}>
+                    <Icon className="w-3.5 h-3.5" />
+                  </span>
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className={`text-2xl font-bold text-slate-900 tracking-tight tabular-nums ${metric.mono ? 'font-mono' : ''}`}>
+                    {metric.value}
+                  </span>
+                  {metric.unit && (
+                    <span className="text-xs font-medium text-slate-400">{metric.unit}</span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500 truncate">{metric.sub}</p>
               </div>
-            </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl lg:text-3xl font-black text-slate-900 tracking-tight">
-                {completedLeads}
-              </span>
-              <span className="text-xs font-semibold text-slate-500">
-                / {targetLeads} target
-              </span>
-            </div>
-            <div className="mt-2.5 w-full bg-slate-200/70 rounded-full h-1.5 overflow-hidden">
-              <div
-                className="bg-emerald-500 h-full rounded-full transition-all duration-300"
-                style={{ width: `${Math.min(100, Math.round((completedLeads / (targetLeads || 1)) * 100))}%` }}
-              ></div>
-            </div>
-          </div>
-
-          {/* 2. Discovered Leads */}
-          <div className="bg-slate-50/70 hover:bg-slate-50 border border-slate-200/70 rounded-xl p-4.5 transition-all shadow-2xs group">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Discovered</span>
-              <div className="p-2 rounded-lg bg-blue-50 text-blue-600 border border-blue-100 group-hover:scale-105 transition-transform">
-                <Globe className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl lg:text-3xl font-black text-slate-900 tracking-tight">
-                {job.total_found || 0}
-              </span>
-              <span className="text-xs font-medium text-slate-500">found</span>
-            </div>
-            <p className="text-xs font-medium text-slate-500 mt-2">
-              <span className="text-blue-600 font-bold">{job.accepted_leads || 0}</span> passed validation
-            </p>
-          </div>
-
-          {/* 3. Filtered & Deduplicated */}
-          <div className="bg-slate-50/70 hover:bg-slate-50 border border-slate-200/70 rounded-xl p-4.5 transition-all shadow-2xs group">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Filtered Out</span>
-              <div className="p-2 rounded-lg bg-amber-50 text-amber-600 border border-amber-100 group-hover:scale-105 transition-transform">
-                <ShieldAlert className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl lg:text-3xl font-black text-slate-900 tracking-tight">
-                {(job.duplicates_removed || 0) + (job.rejected_leads || 0)}
-              </span>
-              <span className="text-xs font-medium text-slate-500">skipped</span>
-            </div>
-            <p className="text-xs font-medium text-slate-500 mt-2">
-              <span className="text-amber-600 font-bold">{job.duplicates_removed || 0}</span> dupes • <span className="text-red-500 font-bold">{job.rejected_leads || 0}</span> rejected
-            </p>
-          </div>
-
-          {/* 4. Execution Time */}
-          <div className="bg-slate-50/70 hover:bg-slate-50 border border-slate-200/70 rounded-xl p-4.5 transition-all shadow-2xs group">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Elapsed Time</span>
-              <div className="p-2 rounded-lg bg-indigo-50 text-indigo-600 border border-indigo-100 group-hover:scale-105 transition-transform">
-                <Clock className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl lg:text-3xl font-black text-slate-900 tracking-tight font-mono">
-                {formatTime(displayDuration)}
-              </span>
-            </div>
-            <p className="text-xs font-medium text-slate-500 mt-2">
-              {job.status === 'COMPLETED'
-                ? 'Completed run'
-                : job.status === 'PARTIALLY_COMPLETED'
-                ? 'Partially completed run'
-                : job.status === 'STOPPED'
-                ? 'Stopped run'
-                : job.status === 'FAILED'
-                ? 'Failed run'
-                : isTerminalStatus
-                ? 'Finished run'
-                : 'Real-time scraper'}
-            </p>
-          </div>
+            );
+          })}
         </div>
 
         {/* Concurrency Worker Strip (if active) */}
@@ -1331,23 +1311,23 @@ export default function JobProgressPage() {
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left Column (60%): Live Discoveries Stream */}
         <div className="xl:col-span-7 space-y-4">
-          <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden flex flex-col h-[640px]">
+          <div className="bg-white border border-slate-200/70 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden flex flex-col h-[640px]">
             {/* Discoveries Header */}
             <div className="p-4 lg:p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-white sticky top-0 z-10">
               <div className="flex items-center gap-3">
-                <div className="p-2 rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
+                <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center shrink-0">
                   <Building2 className="w-4 h-4" />
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
+                    <h2 className="text-[15px] font-bold text-slate-900">
                       Live Discoveries
                     </h2>
-                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-600 border border-blue-100/80">
                       {totalCampaignLeads} leads generated
                     </span>
                   </div>
-                  <p className="text-xs text-slate-400 mt-0.5">Real-time extracted business records</p>
+                  <p className="text-xs text-slate-500 mt-0.5">Real-time extracted business records</p>
                 </div>
               </div>
 
@@ -1589,23 +1569,23 @@ export default function JobProgressPage() {
 
         {/* Right Column (40%): Live Engine Console & Terminal */}
         <div className="xl:col-span-5 space-y-4">
-          <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden flex flex-col h-[640px]">
+          <div className="bg-white border border-slate-200/70 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden flex flex-col h-[640px]">
             {/* Terminal Header */}
-            <div className="p-4 lg:p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-white sticky top-0 z-10">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-slate-100 text-slate-700 border border-slate-200">
+            <div className="p-4 lg:p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-br from-blue-50/60 via-indigo-50/30 to-white sticky top-0 z-10">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-white text-blue-600 border border-blue-100 shadow-xs flex items-center justify-center shrink-0">
                   <Terminal className="w-4 h-4" />
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
+                    <h2 className="text-[15px] font-bold text-slate-900">
                       Terminal Logs
                     </h2>
                     <span className="text-[11px] font-mono text-slate-400">
                       ({filteredLogs.length})
                     </span>
                   </div>
-                  <p className="text-xs text-slate-400 mt-0.5">Live execution telemetry stream</p>
+                  <p className="text-xs text-slate-500 mt-0.5">Live execution telemetry stream</p>
                 </div>
               </div>
 
@@ -1944,57 +1924,55 @@ export default function JobProgressPage() {
 
       {/* Search Completed / Partially Completed Modal */}
       {(job.status === 'COMPLETED' || job.status === 'PARTIALLY_COMPLETED') && showCompletedModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm transition-all">
-          <div className="bg-white rounded-3xl p-8 max-w-xl w-full shadow-2xl border border-slate-200 relative overflow-hidden animate-in fade-in zoom-in-95 duration-300">
-            {/* Close Button */}
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/35 backdrop-blur-xs transition-all">
+          <div className="bg-white rounded-2xl p-6 max-w-md w-full shadow-xl border border-slate-200/80 relative animate-in fade-in zoom-in-95 duration-200">
             <button
               onClick={() => setShowCompletedModal(false)}
-              className="absolute top-5 right-5 z-20 p-2 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-500 hover:text-slate-900 transition-all border border-slate-200"
+              className="absolute top-4 right-4 p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
               aria-label="Close"
             >
               <X className="w-4 h-4" />
             </button>
 
-            {/* Header / Celebration */}
-            <div className="text-center space-y-3 mb-8">
-              <div className={`w-16 h-16 mx-auto rounded-2xl flex items-center justify-center shadow-sm ${
+            <div className="text-center space-y-2 mb-5">
+              <div className={`w-11 h-11 mx-auto rounded-full flex items-center justify-center ${
                 job.status === 'PARTIALLY_COMPLETED'
-                  ? 'bg-amber-50 border border-amber-200 text-amber-600'
-                  : 'bg-emerald-50 border border-emerald-200 text-emerald-600'
+                  ? 'bg-amber-50 text-amber-600'
+                  : 'bg-emerald-50 text-emerald-600'
               }`}>
                 {job.status === 'PARTIALLY_COMPLETED' ? (
-                  <AlertTriangle className="w-8 h-8" />
+                  <AlertTriangle className="w-5 h-5" />
                 ) : (
-                  <CheckCircle2 className="w-8 h-8" />
+                  <CheckCircle2 className="w-5 h-5" />
                 )}
               </div>
-              <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-                {job.status === 'PARTIALLY_COMPLETED' ? 'Search Partially Completed' : 'Search Completed!'}
+              <h2 className="text-lg font-bold text-slate-900 tracking-tight">
+                {job.status === 'PARTIALLY_COMPLETED' ? 'Search Partially Completed' : 'Search Completed'}
               </h2>
-              <p className="text-sm text-slate-500 max-w-md mx-auto">
+              <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
                 {job.status === 'PARTIALLY_COMPLETED' || job.source_exhausted
-                  ? `${job.active_provider || job.fallback_provider || job.provider || 'Selected provider'} ran out of unique usable results for this search area. Extracted ${job.actual_collected ?? completedLeads} of ${targetLeads} requested leads.`
-                  : 'All qualified leads have been extracted, validated, and saved to your database.'}
+                  ? `${job.active_provider || job.fallback_provider || job.provider || 'Selected provider'} ran out of results. Extracted ${job.actual_collected ?? completedLeads} of ${targetLeads} leads.`
+                  : 'All qualified leads have been extracted and saved.'}
               </p>
             </div>
 
-            {/* Stats Summary Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-8">
+            {/* Compact Summary Strip */}
+            <div className="grid grid-cols-4 divide-x divide-slate-200/70 bg-slate-50/70 border border-slate-200/70 rounded-xl py-2.5 mb-5">
               {[
-                { label: 'Target', value: targetLeads, color: 'text-blue-600' },
-                { label: 'Collected', value: job.actual_collected ?? completedLeads, color: 'text-emerald-600' },
-                { label: 'Duplicates', value: job.duplicates_removed || 0, color: 'text-amber-600' },
-                { label: 'Duration', value: formatTime(displayDuration), color: 'text-indigo-600' }
+                { label: 'Target', value: targetLeads },
+                { label: 'Collected', value: job.actual_collected ?? completedLeads },
+                { label: 'Dupes', value: job.duplicates_removed || 0 },
+                { label: 'Time', value: formatTime(displayDuration) }
               ].map((stat, idx) => (
-                <div key={idx} className="bg-slate-50 rounded-xl p-3.5 border border-slate-200/80 text-center">
-                  <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">{stat.label}</p>
-                  <p className={`text-xl font-black ${stat.color}`}>{stat.value}</p>
+                <div key={idx} className="text-center px-2">
+                  <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">{stat.label}</p>
+                  <p className="text-sm font-bold text-slate-900 mt-0.5">{stat.value}</p>
                 </div>
               ))}
             </div>
 
-            {/* Primary Action Buttons */}
-            <div className="flex flex-col sm:flex-row gap-3">
+            {/* Actions */}
+            <div className="flex flex-col sm:flex-row gap-2.5">
               {job.status === 'PARTIALLY_COMPLETED' && (
                 <button
                   onClick={() => {
@@ -2002,43 +1980,44 @@ export default function JobProgressPage() {
                     retryMutation.mutate();
                   }}
                   disabled={retryMutation.isPending}
-                  className="flex-1 px-5 py-3 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold text-center text-sm transition-all flex items-center justify-center gap-2 shadow-sm shadow-amber-500/20 cursor-pointer disabled:opacity-50"
+                  className="flex-1 px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-full font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   {retryMutation.isPending ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <RefreshCw className="w-4 h-4" />
+                    <RefreshCw className="w-3.5 h-3.5" />
                   )}
-                  Resume Search ({Math.max(0, targetLeads - completedLeads)} remaining)
+                  Resume ({Math.max(0, targetLeads - completedLeads)})
                 </button>
               )}
               <Link
                 href={`/dashboard/leads?job_id=${id || job?._id}`}
-                className="flex-1 px-5 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-center text-sm transition-all flex items-center justify-center gap-2 shadow-sm shadow-blue-500/20"
+                className="flex-1 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-full font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 shadow-xs"
               >
-                <LayoutDashboard className="w-4 h-4" /> View Campaign Leads ({totalCampaignLeads})
+                <span>View Leads ({totalCampaignLeads})</span>
+                <ArrowRight className="w-3.5 h-3.5" />
               </Link>
               <Link
                 href="/dashboard/search"
-                className="flex-1 px-5 py-3 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl font-bold text-center text-sm transition-all"
+                className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-full font-semibold text-center text-xs transition-colors"
               >
                 New Search
               </Link>
             </div>
 
-            {/* Quick Export Links */}
-            <div className="mt-6 pt-6 border-t border-slate-100 flex justify-center gap-6 text-xs font-semibold text-slate-500">
+            {/* Export Links */}
+            <div className="mt-4 pt-4 border-t border-slate-100 flex justify-center gap-5 text-[11px] font-medium text-slate-400">
               <button
                 onClick={() => handleExport('csv')}
-                className="hover:text-blue-600 flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="hover:text-slate-700 flex items-center gap-1 transition-colors cursor-pointer"
               >
-                <DownloadCloud className="w-4 h-4" /> Export CSV
+                <DownloadCloud className="w-3.5 h-3.5" /> Export CSV
               </button>
               <button
                 onClick={() => handleExport('excel')}
-                className="hover:text-emerald-600 flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="hover:text-slate-700 flex items-center gap-1 transition-colors cursor-pointer"
               >
-                <FileText className="w-4 h-4" /> Export Excel
+                <FileText className="w-3.5 h-3.5" /> Export Excel
               </button>
             </div>
           </div>

@@ -283,7 +283,7 @@ export default function Sidebar() {
       {/* Main Sidebar Aside */}
       <aside
         className={cn(
-          "bg-white border-r border-slate-100 flex flex-col h-screen shrink-0 z-50 select-none shadow-[2px_0_12px_rgba(0,0,0,0.015)] transition-[width,transform] duration-300 ease-in-out",
+          "bg-white border-r border-slate-200/70 flex flex-col h-screen shrink-0 z-50 select-none shadow-[2px_0_16px_rgba(15,23,42,0.03)] transition-[width,transform] duration-300 ease-in-out",
           // Desktop sizing: 76px when collapsed, 264px (xl: 272px) when expanded
           isCollapsed ? "w-[76px]" : "w-[264px] xl:w-[272px]",
           // Mobile off-canvas drawer
@@ -293,7 +293,7 @@ export default function Sidebar() {
       >
         {/* Top Header: Logo + Collapse Button + App Title */}
         <div className={cn(
-          "pt-4 pb-3 shrink-0 transition-all duration-300",
+          "pt-4 pb-3.5 shrink-0 bg-gradient-to-b from-blue-50/50 to-white border-b border-slate-100 transition-all duration-300",
           isCollapsed ? "px-2" : "px-5"
         )}>
           {!isCollapsed ? (
@@ -328,10 +328,10 @@ export default function Sidebar() {
                 <button
                   onClick={toggleCollapse}
                   aria-label="Collapse sidebar"
-                  className="w-7 h-7 rounded-xl bg-slate-50 hover:bg-slate-100/90 border border-slate-200/80 flex items-center justify-center text-slate-500 hover:text-slate-800 transition-all duration-200 shadow-xs shrink-0 cursor-pointer"
+                  className="w-7 h-7 rounded-full bg-white hover:bg-blue-50 border border-slate-200/80 flex items-center justify-center text-slate-500 hover:text-blue-600 transition-all duration-200 shadow-2xs shrink-0 cursor-pointer"
                   title="Collapse sidebar"
                 >
-                  <ChevronLeft className="w-3.5 h-3.5 text-slate-500" strokeWidth={2.5} />
+                  <ChevronLeft className="w-3.5 h-3.5" strokeWidth={2.5} />
                 </button>
               </div>
 
@@ -358,10 +358,10 @@ export default function Sidebar() {
               <button
                 onClick={toggleCollapse}
                 aria-label="Expand sidebar"
-                className="w-7 h-7 rounded-xl bg-slate-50 hover:bg-slate-100/90 border border-slate-200/80 flex items-center justify-center text-slate-500 hover:text-slate-800 transition-all duration-200 shadow-xs cursor-pointer"
+                className="w-7 h-7 rounded-full bg-white hover:bg-blue-50 border border-slate-200/80 flex items-center justify-center text-slate-500 hover:text-blue-600 transition-all duration-200 shadow-2xs cursor-pointer"
                 title="Expand sidebar"
               >
-                <ChevronRight className="w-3.5 h-3.5 text-slate-500" strokeWidth={2.5} />
+                <ChevronRight className="w-3.5 h-3.5" strokeWidth={2.5} />
               </button>
             </div>
           )}
@@ -430,25 +430,25 @@ export default function Sidebar() {
                           onClick={handleLinkClick}
                           title={isCollapsed ? tooltipLabel : undefined}
                           className={cn(
-                            "relative group flex items-center transition-all duration-200",
+                            "relative group flex items-center border transition-all duration-200",
                             isCollapsed
                               ? "justify-center w-11 h-11 mx-auto my-0.5 rounded-xl"
                               : "justify-between px-3 py-2 my-0.5 rounded-xl font-medium",
                             isActive
                               ? isCollapsed
-                                ? "bg-blue-50/90 text-blue-600 border border-blue-200/80 shadow-xs before:absolute before:-left-2 before:top-2 before:bottom-2 before:w-[3px] before:bg-blue-600 before:rounded-r-full"
-                                : "bg-gradient-to-r from-blue-50/90 via-blue-50/40 to-transparent text-slate-900 font-bold before:absolute before:left-0 before:top-2 before:bottom-2 before:w-[3.5px] before:bg-blue-600 before:rounded-r-md"
-                              : "text-slate-600 hover:text-slate-900 hover:bg-slate-50/80"
+                                ? "bg-blue-50/80 text-blue-600 border-blue-200/80 ring-2 ring-blue-500/10 shadow-2xs"
+                                : "bg-blue-50/50 border-blue-200/80 ring-2 ring-blue-500/10 text-slate-900 font-semibold shadow-2xs"
+                              : "border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50/80 hover:border-slate-200/60"
                           )}
                         >
                           <div className={cn(
                             "flex items-center min-w-0",
                             isCollapsed ? "justify-center" : "gap-3"
                           )}>
-                            {/* Icon with badge box */}
+                            {/* Icon with circular pastel badge */}
                             {hasBadgeBox && item.badgeBox ? (
                               <div className={cn(
-                                "w-8 h-8 rounded-xl flex items-center justify-center shrink-0 border transition-all duration-200 shadow-xs",
+                                "w-8 h-8 rounded-full flex items-center justify-center shrink-0 border transition-all duration-200",
                                 item.badgeBox.bg,
                                 item.badgeBox.text,
                                 item.badgeBox.border,
@@ -457,9 +457,9 @@ export default function Sidebar() {
                                 <Icon className="w-4 h-4" />
                               </div>
                             ) : (
-                              <div className="w-8 h-8 flex items-center justify-center shrink-0">
+                              <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0">
                                 <Icon className={cn(
-                                  "w-[19px] h-[19px] transition-colors duration-200",
+                                  "w-[18px] h-[18px] transition-colors duration-200",
                                   isActive
                                     ? "text-blue-600"
                                     : "text-slate-500 group-hover:text-slate-800"
@@ -528,7 +528,7 @@ export default function Sidebar() {
             onClick={handleLinkClick}
             title={isCollapsed ? `${displayEmail} (${displayRole})` : undefined}
             className={cn(
-              "group rounded-2xl bg-slate-50/70 hover:bg-slate-100/70 border border-slate-100/90 transition-all duration-200 flex items-center cursor-pointer relative",
+              "group rounded-xl bg-slate-50/70 hover:bg-slate-100/70 border border-slate-200/70 transition-all duration-200 flex items-center cursor-pointer relative",
               isCollapsed
                 ? "w-11 h-11 mx-auto justify-center p-1"
                 : "justify-between p-2.5 gap-2.5"
@@ -580,8 +580,8 @@ export default function Sidebar() {
             onClick={logout}
             title={isCollapsed ? "Sign out" : undefined}
             className={cn(
-              "rounded-xl bg-rose-50/70 hover:bg-rose-100/80 border border-rose-100/60 text-rose-600 font-semibold text-[13.5px] flex items-center justify-center gap-2 transition-all duration-200 active:scale-[0.98] cursor-pointer relative group",
-              isCollapsed ? "w-11 h-11 mx-auto mt-2" : "w-full mt-2.5 py-2.5 px-4"
+              "rounded-full bg-rose-50/80 hover:bg-rose-100/80 border border-rose-200/70 text-rose-600 font-semibold text-[13px] flex items-center justify-center gap-2 transition-all duration-200 active:scale-[0.98] cursor-pointer relative group",
+              isCollapsed ? "w-11 h-11 mx-auto mt-2" : "w-full mt-2.5 py-2 px-4"
             )}
           >
             <LogOut className="w-4 h-4 text-rose-600 shrink-0" />

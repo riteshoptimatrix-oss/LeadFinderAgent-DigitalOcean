@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/src/features/auth/store';
 import api from '@/src/lib/axios';
 import { AxiosError } from 'axios';
-import { Eye, EyeOff, Mail, Lock, ArrowRight, ShieldCheck, Target, Zap, Sparkles, Send, Database, BarChart3 } from 'lucide-react';
+import { Eye, EyeOff, Mail, Lock, ArrowRight, ShieldCheck, Target, Zap, Sparkles, Send, Database, BarChart3, MapPin } from 'lucide-react';
 
 
 export default function LoginPage() {
@@ -99,40 +99,135 @@ export default function LoginPage() {
           </div>
         </div>
 
-        {/* Static Content */}
+                {/* Static Content */}
         <div className="relative z-10 max-w-2xl mt-12 mb-auto">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-slate-200 shadow-sm text-xs font-semibold text-slate-700 tracking-wide uppercase mb-8">
             <Sparkles className="w-3.5 h-3.5 text-[#c1121f]" /> Enterprise Account
           </span>
 
           <h1 className="text-4xl sm:text-5xl font-extrabold leading-[1.1] text-slate-900 tracking-tight mb-6">
-            Start building your<br />lead engine<br /><span className="text-[#c1121f]">today.</span>
+            Enterprise Lead Generation Platform<br />by OptiMatrix
           </h1>
-
-          <p className="text-lg text-slate-500 leading-relaxed max-w-lg mb-10">
-            Join LeadFinderAgent to discover high-intent businesses, enrich contacts, and automate your outreach at scale.
+          <p className="text-slate-500 text-sm mb-8 max-w-lg">
+            Find Better Leads. Build Better Business.
           </p>
 
-          <div className="space-y-4">
-            {[
-              { icon: Target, text: 'Precision lead discovery by keyword & area' },
-              { icon: Zap, text: 'AI enrichment, scoring & website intelligence' },
-              { icon: Send, text: 'Email & WhatsApp automation at scale' },
-            ].map(({ icon: Icon, text }) => (
-              <div key={text} className="flex items-center gap-4">
-                <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-white shadow-sm border border-slate-100 text-[#c1121f]">
-                  <Icon className="w-5 h-5" />
-                </div>
-                <span className="text-base font-medium text-slate-700">{text}</span>
+          <p className="text-lg text-slate-500 leading-relaxed max-w-lg mb-6">
+            Turn Every Search Into Your Next Business Opportunity.
+          </p>
+
+          <p className="text-slate-500 text-xs italic mb-8 max-w-lg">
+            Discover high-intent businesses, identify decision-makers, enrich contact data, and automate your sales outreach — all from one intelligent platform.
+          </p>
+
+          <div className="space-y-3 mb-8 max-w-lg">
+            <div className="flex items-center gap-3">
+              <div className="flex items-center justify-center w-5 h-5 rounded-full bg-[#c1121f]/10 text-[#c1121f]">
+                <Target className="w-2.5 h-2.5 text-[#c1121f]" />
               </div>
-            ))}
+              <span className="text-slate-600 text-xs">AI-Powered Lead Discovery</span>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="flex items-center justify-center w-5 h-5 rounded-full bg-[#c1121f]/10 text-[#c1121f]">
+                <Zap className="w-2.5 h-2.5 text-[#c1121f]" />
+              </div>
+              <span className="text-slate-600 text-xs">Smart Lead Scoring &amp; Enrichment</span>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="flex items-center justify-center w-5 h-5 rounded-full bg-[#c1121f]/10 text-[#c1121f]">
+                <MapPin className="w-2.5 h-2.5 text-[#c1121f]" />
+              </div>
+              <span className="text-slate-600 text-xs">Website Intelligence</span>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="flex items-center justify-center w-5 h-5 rounded-full bg-[#c1121f]/10 text-[#c1121f]">
+                <Send className="w-2.5 h-2.5 text-[#c1121f]" />
+              </div>
+              <span className="text-slate-600 text-xs">Automated Email Outreach</span>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="flex items-center justify-center w-5 h-5 rounded-full bg-[#c1121f]/10 text-[#c1121f]">
+                <Sparkles className="w-2.5 h-2.5 text-[#c1121f]" />
+              </div>
+              <span className="text-slate-600 text-xs">WhatsApp Automation</span>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="flex items-center justify-center w-5 h-5 rounded-full bg-[#c1121f]/10 text-[#c1121f]">
+                <BarChart3 className="w-2.5 h-2.5 text-[#c1121f]" />
+              </div>
+              <span className="text-slate-600 text-xs">Advanced Lead Analytics</span>
+            </div>
+          </div>
+
+          <div className="mb-8 max-w-lg">
+            <h2 className="text-xl font-bold text-slate-900 mb-4">Platform Benefits</h2>
+            <div className="space-y-3">
+              <div className="flex items-start gap-3">
+                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
+                  <Target className="w-4 h-4 text-white" />
+                </div>
+                <div>
+                  <h3 className="font-medium text-slate-900">Why choose LeadFinderAgent</h3>
+                  <p className="text-slate-500 text-xs">Intuitive platform designed for enterprise lead generation at scale.</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
+                  <Zap className="w-4 h-4 text-white" />
+                </div>
+                <div>
+                  <h3 className="font-medium text-slate-900">How It Works</h3>
+                  <p className="text-slate-500 text-xs">Discover → Enrich → Connect → Convert</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
+                  <ShieldCheck className="w-4 h-4 text-white" />
+                </div>
+                <div>
+                  <h3 className="font-medium text-slate-900">Security</h3>
+                  <p className="text-slate-500 text-xs">Data protection &amp; account security</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
+                  <Sparkles className="w-4 h-4 text-white" />
+                </div>
+                <div>
+                  <h3 className="font-medium text-slate-900">Support</h3>
+                  <p className="text-slate-500 text-xs">Need help? Contact our team</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
+                  <BarChart3 className="w-4 h-4 text-white" />
+                </div>
+                <div>
+                  <h3 className="font-medium text-slate-900">Trust Statement</h3>
+                  <p className="text-slate-500 text-xs">Built for smarter business growth</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex gap-2 text-xs font-medium text-slate-400">
+            <span>© {new Date().getFullYear()} OptiMatrix</span>
+            <span className="w-1 h-1 rounded-full bg-slate-300" />
+            <span>LeadFinderAgent Platform</span>
           </div>
         </div>
 
-        <div className="relative z-10 flex items-center gap-4 text-xs font-medium text-slate-400">
-          <span>© {new Date().getFullYear()} OptiMatrix</span>
-          <span className="w-1 h-1 rounded-full bg-slate-300" />
-          <span>LeadFinderAgent Platform</span>
+        <div className="absolute bottom-0 left-0 right-0 p-6 bg-white/90 backdrop-blur border-t border-slate-100">
+          <div className="flex flex-col sm:flex-row justify-between items-center gap-4 text-xs font-medium text-slate-500">
+            <span>© 2026 OptiMatrix</span>
+            <div className="flex gap-4">
+              <a href="/privacy-policy" className="hover:text-[#c1121f] transition-colors">Privacy Policy</a>
+              <a href="/terms-conditions" className="hover:text-[#c1121f] transition-colors">Terms &amp; Conditions</a>
+              <a href="/cookie-policy" className="hover:text-[#c1121f] transition-colors">Cookie Policy</a>
+              <a href="/contact-support" className="hover:text-[#c1121f] transition-colors">Contact Support</a>
+            </div>
+            <span>All rights reserved. Powered by OptiMatrix (optiinfo.com).</span>
+          </div>
         </div>
       </div>
 

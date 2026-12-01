@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import api from '@/src/lib/axios';
 import { AxiosError } from 'axios';
-import { Eye, EyeOff, Mail, Lock, ArrowRight, ArrowLeft, ShieldCheck, Target, Zap, Sparkles, User, Building, Phone, CheckCircle2, MapPin } from 'lucide-react';
+import { Eye, EyeOff, Mail, Lock, ArrowRight, ArrowLeft, ShieldCheck, Target, Zap, Sparkles, User, Building, Phone, CheckCircle2, MapPin, BarChart3 } from 'lucide-react';
 import { Country, State } from 'country-state-city';
 import Select from 'react-select';
 
@@ -70,16 +70,16 @@ export default function RegisterPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  
+
   const [selectedCountry, setSelectedCountry] = useState('IN');
   const [selectedState, setSelectedState] = useState('');
 
   const countries = Country.getAllCountries().map(c => ({ value: c.isoCode, label: c.name }));
   const states = selectedCountry ? State.getStatesOfCountry(selectedCountry).map(s => ({ value: s.isoCode, label: s.name })) : [];
-  
+
   const phoneCode = selectedCountry ? Country.getCountryByCode(selectedCountry)?.phonecode : '91';
   const flag = selectedCountry ? Country.getCountryByCode(selectedCountry)?.flag : '🇮🇳';
-  
+
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -130,7 +130,7 @@ export default function RegisterPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (step !== 3) return;
-    
+
     setError('');
     setSuccess('');
 
@@ -200,28 +200,69 @@ export default function RegisterPage() {
               <Sparkles className="w-3.5 h-3.5 text-[#c1121f]" /> Enterprise Account
             </span>
             <h1 className="text-4xl font-bold leading-[1.15] text-slate-900 tracking-tight">
-              Start building your<br />lead engine<br /><span className="text-[#c1121f]">today.</span>
+              GET STARTED FOR FREE
             </h1>
             <p className="text-slate-500 leading-relaxed">
-              Join LeadFinderAgent to discover high-intent businesses, enrich contacts, and automate your outreach at scale.
+              Your Next Big Client Is Just One Search Away.
             </p>
-            <div className="space-y-3 pt-1">
-              {[
-                { icon: Target, text: 'Precision lead discovery by keyword & area' },
-                { icon: Zap, text: 'AI enrichment, scoring & website intelligence' },
-                { icon: Mail, text: 'Email & WhatsApp automation at scale' },
-              ].map(({ icon: Icon, text }) => (
-                <div key={text} className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-xl bg-white border border-slate-100 shadow-sm">
-                    <Icon className="w-4 h-4 text-[#c1121f]" />
-                  </div>
-                  <span className="text-sm text-slate-600">{text}</span>
+            <p className="text-slate-500 text-xs italic mb-8 max-w-lg">
+              Create your account and start discovering potential customers with AI-powered lead intelligence and smart automation.
+            </p>
+            <div className="space-y-3 mb-8 max-w-lg">
+              <div className="flex items-start gap-3">
+                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
+                  <Target className="w-4 h-4 text-white" />
                 </div>
-              ))}
+                <div>
+                  <h3 className="font-medium text-slate-900">Why choose LeadFinderAgent</h3>
+                  <p className="text-slate-500 text-xs">Intuitive platform designed for enterprise lead generation at scale.</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
+                  <Zap className="w-4 h-4 text-white" />
+                </div>
+                <div>
+                  <h3 className="font-medium text-slate-900">How It Works</h3>
+                  <p className="text-slate-500 text-xs">Discover → Enrich → Connect → Convert</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
+                  <ShieldCheck className="w-4 h-4 text-white" />
+                </div>
+                <div>
+                  <h3 className="font-medium text-slate-900">Security</h3>
+                  <p className="text-slate-500 text-xs">Data protection &amp; account security</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
+                  <Sparkles className="w-4 h-4 text-white" />
+                </div>
+                <div>
+                  <h3 className="font-medium text-slate-900">Support</h3>
+                  <p className="text-slate-500 text-xs">Need help? Contact our team</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <div className="flex-shrink-0 w-8 h-8 rounded-xl bg-[#c1121f] flex items-center justify-center">
+                  <BarChart3 className="w-4 h-4 text-white" />
+                </div>
+                <div>
+                  <h3 className="font-medium text-slate-900">Trust Statement</h3>
+                  <p className="text-slate-500 text-xs">Built for smarter business growth</p>
+                </div>
+              </div>
             </div>
-          </div>
 
-          <p className="text-xs text-slate-400">© {new Date().getFullYear()} OptiMatrix · LeadFinderAgent</p>
+            <p className="text-slate-500 text-center">
+              Start Your Journey Towards Smarter Lead Generation.
+            </p>
+            <p className="text-slate-500 text-center">
+              Join the smarter way to discover, connect, and convert potential customers.
+            </p>
+          </div>
         </div>
       </div>
 
@@ -229,7 +270,7 @@ export default function RegisterPage() {
       <div className="flex flex-1 items-center justify-center p-6 py-12 overflow-y-auto">
         <div className="w-full max-w-md animate-fade-up my-auto">
           <div className="bg-white rounded-2xl border border-slate-100 shadow-xl shadow-slate-200/50 p-8 sm:p-9 relative overflow-hidden">
-            
+
             {/* Progress Bar */}
             <div className="mb-8">
               <div className="flex items-center justify-between relative">
@@ -460,7 +501,7 @@ export default function RegisterPage() {
                     <ArrowLeft className="w-4 h-4" /> Back
                   </button>
                 )}
-                
+
                 {step < 3 ? (
                   <button
                     type="button"

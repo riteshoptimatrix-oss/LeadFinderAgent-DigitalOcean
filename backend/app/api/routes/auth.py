@@ -10,7 +10,18 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 from datetime import timedelta, datetime
 
-limiter = Limiter(key_func=get_remote_address)
+def _get_client_ip(request: Request) -> str:
+    """Resolve real client IP behind reverse proxies (Nginx/DigitalOcean)."""
+    forwarded_for = request.headers.get("x-forwarded-for")
+    if forwarded_for:
+        return forwarded_for.split(",")[0].strip()
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip:
+        return real_ip.strip()
+    return get_remote_address(request)
+
+
+limiter = Limiter(key_func=_get_client_ip)
 
 from app.core import security
 from app.core.config import settings
@@ -240,7 +251,7 @@ class ForgotPasswordRequest(BaseModel):
     email: EmailStr
 
 @router.post("/forgot-password")
-@limiter.limit("5/hour")
+@limiter.limit("20/hour")
 async def forgot_password(
     request: Request,
     body: ForgotPasswordRequest,
@@ -322,7 +333,7 @@ async def validate_reset_token(request: Request, token: str, db: AsyncIOMotorDat
     return {"valid": True, "message": "Token is valid"}
 
 @router.post("/reset-password")
-@limiter.limit("5/hour")
+@limiter.limit("20/hour")
 async def reset_password(
     request: Request,
     body: ResetPasswordRequest,

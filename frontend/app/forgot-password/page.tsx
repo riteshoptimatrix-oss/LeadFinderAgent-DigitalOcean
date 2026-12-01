@@ -41,10 +41,16 @@ export default function ForgotPasswordPage() {
       setEmail('');
     } catch (err) {
       if (err instanceof AxiosError && err.response) {
+        if (err.response.status === 429) {
+          setError('Too many requests. Please wait a few minutes before trying again.');
+          return;
+        }
         const data = err.response.data;
         let errMsg = 'Failed to send reset link.';
-        if (data.error && data.error.message) {
+        if (data.error && typeof data.error === 'object' && data.error.message) {
           errMsg = data.error.message;
+        } else if (typeof data.error === 'string') {
+          errMsg = data.error;
         } else if (data.detail) {
           errMsg = typeof data.detail === 'string' ? data.detail : errMsg;
         }

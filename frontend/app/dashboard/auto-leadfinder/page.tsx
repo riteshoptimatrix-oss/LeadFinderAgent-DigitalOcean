@@ -1043,7 +1043,7 @@ export default function AutoLeadFinderPage() {
                   {showRawResponseModal ? 'Hide Place API Response' : 'View Place API Response'}
                 </button>
               )} */}
-
+              {/* 
               {isKutchUser && (
                 <button
                   type="button"
@@ -1052,7 +1052,7 @@ export default function AutoLeadFinderPage() {
                 >
                   {showCatalog ? 'Hide Kutch List' : `Kutch Catalog (${kutchCatalog.length || 38})`}
                 </button>
-              )}
+              )} */}
             </div>
           </div>
 

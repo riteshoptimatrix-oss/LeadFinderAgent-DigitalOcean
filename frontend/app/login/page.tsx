@@ -6,8 +6,9 @@ import Link from 'next/link';
 import { useAuthStore } from '@/src/features/auth/store';
 import api from '@/src/lib/axios';
 import { AxiosError } from 'axios';
-import { Eye, EyeOff, Mail, Lock, ArrowRight, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, Mail, Lock, ArrowRight, AlertTriangle } from 'lucide-react';
 import AuthBrandPanel from '@/src/components/AuthBrandPanel';
+import AuthRightPanel from '@/src/components/AuthRightPanel';
 import AuthFooter from '@/src/components/AuthFooter';
 
 
@@ -15,6 +16,7 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -90,21 +92,12 @@ export default function LoginPage() {
         <AuthBrandPanel mode="login" />
 
       {/* Right Form Panel */}
-      <div className="flex flex-1 items-center justify-center p-6 lg:p-12 relative overflow-hidden bg-slate-50/30">
-
-        {/* Mobile Background Elements */}
-        <div className="absolute top-0 right-0 w-64 h-64 bg-[#c1121f]/5 blur-3xl lg:hidden rounded-full pointer-events-none" />
-
-        <div className="w-full max-w-md animate-fade-up relative z-10 bg-white rounded-2xl border border-slate-100 shadow-xl shadow-slate-200/50 p-8 sm:p-9">
-          <div className="mb-8 xl:mb-10 flex flex-col items-center lg:items-start">
-            <div className="h-16 mb-8 flex items-center justify-center lg:hidden">
-              <img src="/logo.png" alt="Optimatrix" className="h-16 w-auto object-contain" onError={(e) => { e.currentTarget.style.display = 'none'; e.currentTarget.nextElementSibling?.classList.remove('hidden'); }} />
-            </div>
-
-            <h2 className="text-3xl font-bold tracking-tight text-slate-900 text-center lg:text-left mb-2">
+      <AuthRightPanel mode="login">
+          <div className="mb-7">
+            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 mb-1.5">
               Welcome back
             </h2>
-            <p className="text-slate-500 text-center lg:text-left">
+            <p className="text-sm text-slate-500">
               Please enter your details to sign in.
             </p>
           </div>
@@ -119,11 +112,13 @@ export default function LoginPage() {
 
             <div className="space-y-4">
               <div className="space-y-1.5">
-                <label className="block text-sm font-semibold text-slate-700">Email Address</label>
+                <label htmlFor="login-email" className="block text-sm font-semibold text-slate-700">Email Address</label>
                 <div className="relative">
                   <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
                   <input
+                    id="login-email"
                     type="email"
+                    autoComplete="email"
                     required
                     className="w-full pl-11 pr-4 py-3.5 bg-white border border-slate-200 rounded-xl focus:ring-4 focus:ring-[#c1121f]/10 focus:border-[#c1121f] text-slate-900 transition-all outline-none placeholder:text-slate-400 text-sm shadow-sm"
                     placeholder="Enter your email"
@@ -134,19 +129,24 @@ export default function LoginPage() {
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-sm font-semibold text-slate-700">Password</label>
+                <label htmlFor="login-password" className="block text-sm font-semibold text-slate-700">Password</label>
                 <div className="relative">
                   <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
                   <input
+                    id="login-password"
                     type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
                     required
                     className="w-full pl-11 pr-12 py-3.5 bg-white border border-slate-200 rounded-xl focus:ring-4 focus:ring-[#c1121f]/10 focus:border-[#c1121f] text-slate-900 transition-all outline-none placeholder:text-slate-400 text-sm shadow-sm"
                     placeholder="Enter your password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
+                    onKeyUp={(e) => setCapsLockOn(e.getModifierState('CapsLock'))}
+                    onKeyDown={(e) => setCapsLockOn(e.getModifierState('CapsLock'))}
                   />
                   <button
                     type="button"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
                     onClick={() => setShowPassword(!showPassword)}
                     className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 rounded-md transition-colors focus:outline-none"
                     tabIndex={-1}
@@ -154,6 +154,12 @@ export default function LoginPage() {
                     {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                   </button>
                 </div>
+                {capsLockOn && (
+                  <p className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-600 pt-1">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    Caps Lock is on
+                  </p>
+                )}
               </div>
             </div>
 
@@ -175,9 +181,9 @@ export default function LoginPage() {
                 <span className="text-sm font-medium text-slate-600 group-hover:text-slate-900 transition-colors">Remember for 30 days</span>
               </label>
 
-              <a href="/forgot-password" className="text-sm font-semibold text-[#c1121f] hover:text-[#a00d18] transition-colors">
+              <Link href="/forgot-password" className="text-sm font-semibold text-[#c1121f] hover:text-[#a00d18] transition-colors">
                 Forgot password?
-              </a>
+              </Link>
             </div>
 
             <button
@@ -198,24 +204,16 @@ export default function LoginPage() {
               )}
             </button>
 
-            <div className="flex justify-center pt-3">
-              <div className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-slate-50 border border-slate-100 rounded-full text-xs font-medium text-slate-500">
-                <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                Enterprise-grade encryption
-              </div>
-            </div>
-
-            <div className="text-center mt-8">
+            <div className="text-center pt-2">
               <p className="text-sm font-medium text-slate-600">
                 Don&apos;t have an account?{' '}
-                <a href="/register" className="font-bold text-[#c1121f] hover:text-[#a00d18] transition-colors underline decoration-2 decoration-transparent hover:decoration-[#c1121f]/30 underline-offset-4">
+                <Link href="/register" className="font-bold text-[#c1121f] hover:text-[#a00d18] transition-colors underline decoration-2 decoration-transparent hover:decoration-[#c1121f]/30 underline-offset-4">
                   Create a free account
-                </a>
+                </Link>
               </p>
             </div>
           </form>
-        </div>
-      </div>
+      </AuthRightPanel>
       </div>
       <AuthFooter />
     </div>

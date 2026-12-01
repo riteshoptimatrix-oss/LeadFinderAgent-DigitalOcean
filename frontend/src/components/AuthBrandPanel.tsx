@@ -125,36 +125,43 @@ export default function AuthBrandPanel({ mode }: AuthBrandPanelProps) {
                 <Building2 className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-slate-900 truncate">Apex Tech Solutions</p>
+                <p className="text-xs font-semibold text-slate-900 truncate">Opti Matrix Solutions</p>
                 <p className="text-[11px] text-slate-500 truncate">Decision Maker • Outreach Ready</p>
               </div>
             </div>
             <div className="text-right shrink-0">
-              <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#c1121f]/10 text-[#c1121f] text-xs font-bold">
-                Score 94/100
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full
+  bg-gradient-to-r from-[#c1121f]/10 to-[#c1121f]/5
+  border border-[#c1121f]/15
+  text-[#c1121f] text-xs font-semibold tracking-wide
+  shadow-sm shadow-[#c1121f]/5
+  transition-all duration-200 ease-in-out
+  hover:bg-[#c1121f]/15 hover:border-[#c1121f]/30 hover:shadow-md hover:shadow-[#c1121f]/10">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#c1121f] shadow-[0_0_6px_#c1121f80]" />
+                Score - 94/100
               </span>
             </div>
           </div>
         </div>
 
-        {/* Workflow & Trust Strip */}
-        <div className="px-4 py-3 rounded-2xl bg-white/85 backdrop-blur-sm border border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-            {WORKFLOW_STEPS.map((step, i) => (
-              <span key={step} className="inline-flex items-center gap-2">
-                <span className="inline-flex items-center gap-1">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[#c1121f]" />
-                  {step}
-                </span>
-                {i < WORKFLOW_STEPS.length - 1 && <span className="text-slate-300">→</span>}
+      {/* Workflow & Trust Strip */}
+      <div className="px-4 py-3 rounded-2xl bg-white/85 backdrop-blur-sm border border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+          {WORKFLOW_STEPS.map((step, i) => (
+            <span key={step} className="inline-flex items-center gap-2">
+              <span className="inline-flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#c1121f]" />
+                {step}
               </span>
-            ))}
-          </div>
-          <div className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/60 px-2.5 py-1 rounded-full">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            Enterprise Secured
-          </div>
+              {i < WORKFLOW_STEPS.length - 1 && <span className="text-slate-300">→</span>}
+            </span>
+          ))}
         </div>
+        <div className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200/60 px-2.5 py-1 rounded-full">
+          <ShieldCheck className="w-3.5 h-3.5" />
+          Enterprise Secured
+        </div>
+      </div>
       </div>
     </div>
   );

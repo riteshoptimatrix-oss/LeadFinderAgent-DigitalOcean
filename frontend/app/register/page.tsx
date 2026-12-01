@@ -6,6 +6,7 @@ import api from '@/src/lib/axios';
 import { AxiosError } from 'axios';
 import { Eye, EyeOff, Mail, Lock, ArrowRight, ArrowLeft, ShieldCheck, User, Building, Phone, CheckCircle2, MapPin } from 'lucide-react';
 import AuthBrandPanel from '@/src/components/AuthBrandPanel';
+import AuthRightPanel from '@/src/components/AuthRightPanel';
 import AuthFooter from '@/src/components/AuthFooter';
 import { Country, State } from 'country-state-city';
 import Select from 'react-select';
@@ -189,9 +190,7 @@ export default function RegisterPage() {
         <AuthBrandPanel mode="register" />
 
       {/* Form panel */}
-      <div className="flex flex-1 items-center justify-center p-6 py-12 overflow-y-auto">
-        <div className="w-full max-w-md animate-fade-up my-auto">
-          <div className="bg-white rounded-2xl border border-slate-100 shadow-xl shadow-slate-200/50 p-8 sm:p-9 relative overflow-hidden">
+      <AuthRightPanel mode="register">
 
             {/* Progress Bar */}
             <div className="mb-8">
@@ -453,20 +452,14 @@ export default function RegisterPage() {
                 )}
               </div>
 
-              <div className="flex items-center justify-center gap-1.5 text-xs text-slate-400 pt-1">
-                <ShieldCheck className="w-3.5 h-3.5" /> Secured connection
-              </div>
-
-              <div className="text-center text-sm text-slate-600 mt-6 pb-2">
+              <div className="text-center text-sm text-slate-600 mt-4">
                 Already have an account?{' '}
                 <a href="/login" className="font-semibold text-[#c1121f] hover:text-[#a00d18] transition-colors">
                   Sign In
                 </a>
               </div>
             </form>
-          </div>
-        </div>
-      </div>
+      </AuthRightPanel>
       </div>
       <AuthFooter />
     </div>

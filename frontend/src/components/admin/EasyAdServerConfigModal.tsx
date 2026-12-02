@@ -1,41 +1,68 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { X, Send, Key, Eye, EyeOff, ShieldCheck, Loader2, Sparkles, CheckCircle2 } from 'lucide-react';
+import React, { useState, useEffect, useId } from 'react';
+import {
+  X,
+  Send,
+  Key,
+  Eye,
+  EyeOff,
+  Loader2,
+  Sparkles,
+  CheckCircle2,
+} from 'lucide-react';
 import api from '@/src/lib/axios';
 import { toast } from 'sonner';
+import { getErrorMessage } from '@/src/lib/utils';
+import {
+  AdminUserRecord,
+  MODAL_INPUT_CLASS,
+  MODAL_LABEL_CLASS,
+  PRIMARY_PILL_BUTTON_CLASS,
+  SECONDARY_PILL_BUTTON_CLASS,
+  getUserId,
+  getUserRoleMeta,
+} from './userMeta';
 
 interface EasyAdServerConfigModalProps {
-  user: any | null;
+  user: AdminUserRecord | null;
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
 }
 
-export default function EasyAdServerConfigModal({
+function EasyAdServerConfigContent({
   user,
-  isOpen,
   onClose,
-  onSuccess
-}: EasyAdServerConfigModalProps) {
-  const [access, setAccess] = useState(false);
-  const [token, setToken] = useState('');
+  onSuccess,
+}: {
+  user: AdminUserRecord;
+  onClose: () => void;
+  onSuccess: () => void;
+}) {
+  const modalId = useId();
+  const [access, setAccess] = useState(() => Boolean(user.easyadserver_access));
+  const [token, setToken] = useState(() => user.easyadserver_token || '');
   const [showToken, setShowToken] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    if (user) {
-      setAccess(Boolean(user.easyadserver_access));
-      setToken(user.easyadserver_token || '');
-    }
-  }, [user, isOpen]);
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSaving) {
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [isSaving, onClose]);
 
-  if (!isOpen || !user) return null;
-
-  const userId = user._id || user.id;
+  const userId = getUserId(user);
+  const roleMeta = getUserRoleMeta(user.role);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
+
     if (access && !token.trim()) {
       toast.error('Please enter an API Token to enable EasyAdServer for this user.');
       return;
@@ -45,80 +72,101 @@ export default function EasyAdServerConfigModal({
     try {
       const res = await api.patch(`/admin/users/${userId}/toggle-easyadserver`, {
         easyadserver_access: access,
-        easyadserver_token: token.trim()
+        easyadserver_token: token.trim(),
       });
 
-      toast.success(res.data?.message || `EasyAdServer settings updated for ${user.email}`);
+      toast.success(
+        res.data?.message || `EasyAdServer settings updated for ${user.email}`
+      );
       onSuccess();
       onClose();
-    } catch (err: any) {
-      toast.error(err?.response?.data?.detail || 'Failed to update EasyAdServer settings');
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err, 'Failed to update EasyAdServer settings'));
     } finally {
       setIsSaving(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in">
-      <div className="bg-white rounded-3xl border border-slate-200/80 shadow-2xl max-w-lg w-full p-6 space-y-5 animate-in zoom-in-95">
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
+      onClick={() => {
+        if (!isSaving) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={`${modalId}-title`}
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-3xl border border-slate-200/80 shadow-2xl max-w-lg w-full p-6 space-y-5 animate-in zoom-in-95 duration-200"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-100 pb-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shadow-xs">
-              <Send className="w-5 h-5" />
+            <div className="w-10 h-10 rounded-full bg-emerald-50 text-emerald-600 border border-emerald-200/80 flex items-center justify-center shrink-0">
+              <Send className="w-4 h-4" aria-hidden="true" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-slate-900">EasyAdServer Integration</h3>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  Dynamic Admin Control
-                </span>
-              </div>
+              <h2 id={`${modalId}-title`} className="text-base font-bold text-slate-900">
+                EasyAdServer Integration
+              </h2>
               <p className="text-xs text-slate-500">
-                Configure API credentials &amp; lead export permissions for this user.
+                Configure API credentials and lead export access for this user.
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+            disabled={isSaving}
+            aria-label="Close modal"
+            className="p-1.5 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer disabled:opacity-50"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* User Card */}
-        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between text-xs">
-          <div>
-            <span className="font-bold text-slate-800 block text-sm">{user.full_name || 'Unnamed User'}</span>
-            <span className="text-slate-500">{user.email}</span>
+        <div className="p-3.5 rounded-2xl bg-slate-50/70 border border-slate-200/70 flex items-center justify-between gap-3 text-xs">
+          <div className="min-w-0">
+            <span className="font-bold text-slate-900 block text-sm truncate">
+              {user.full_name || 'Unnamed User'}
+            </span>
+            <span className="text-slate-500 truncate block">{user.email}</span>
           </div>
-          <span className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700">
-            {user.role || 'USER'}
+          <span
+            className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border shrink-0 ${roleMeta.badgeClass}`}
+          >
+            {roleMeta.label}
           </span>
         </div>
 
         <form onSubmit={handleSave} className="space-y-4">
           {/* Enable / Disable Toggle */}
-          <div className="flex items-center justify-between p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200/80">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
-                <Sparkles className="w-4 h-4" />
+          <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-50/60 border border-slate-200/80">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-full bg-emerald-50 border border-emerald-200/70 text-emerald-600 flex items-center justify-center shrink-0">
+                <Sparkles className="w-4 h-4" aria-hidden="true" />
               </div>
-              <div>
-                <span className="text-xs font-bold text-slate-900 block">EasyAdServer Access</span>
-                <span className="text-[11px] text-slate-500">
-                  When enabled, this user will see the &quot;Send EasyAdServer&quot; button in their leads panel.
+              <div className="min-w-0">
+                <span id={`${modalId}-toggle-label`} className="text-xs font-bold text-slate-900 block">
+                  EasyAdServer Access
+                </span>
+                <span className="text-[11px] text-slate-500 block">
+                  Shows the &ldquo;Send to EasyAdServer&rdquo; action in this user&apos;s Leads workspace.
                 </span>
               </div>
             </div>
 
             <button
               type="button"
-              onClick={() => setAccess(!access)}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden ${
-                access ? 'bg-emerald-600' : 'bg-slate-300'
+              role="switch"
+              aria-checked={access}
+              aria-labelledby={`${modalId}-toggle-label`}
+              onClick={() => setAccess((prev) => !prev)}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/15 ${
+                access ? 'bg-blue-600' : 'bg-slate-200'
               }`}
             >
               <span
@@ -130,57 +178,72 @@ export default function EasyAdServerConfigModal({
           </div>
 
           {/* API Token Input */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-              <Key className="w-3.5 h-3.5 text-emerald-600" />
-              <span>EasyAdServer API Bearer Token</span>
-              {access && <span className="text-rose-500">*</span>}
+          <div>
+            <label
+              htmlFor={`${modalId}-token`}
+              className={`${MODAL_LABEL_CLASS} flex items-center gap-1.5`}
+            >
+              <Key className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+              <span>
+                EasyAdServer API Bearer Token{' '}
+                {access && <span className="text-rose-500">*</span>}
+              </span>
             </label>
             <div className="relative">
               <input
+                id={`${modalId}-token`}
                 type={showToken ? 'text' : 'password'}
+                autoFocus
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
-                placeholder="eas_9e20435003f9e6e1baa3b9c5052755ec81a225861c38ef13652d747c2dd905b6"
-                className="w-full text-xs font-mono bg-white border border-slate-200 rounded-xl p-3 pr-10 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none transition-all text-slate-900"
+                placeholder="eas_9e20435003f9e6e1..."
+                className={`${MODAL_INPUT_CLASS} font-mono text-xs pr-10`}
               />
               <button
                 type="button"
-                onClick={() => setShowToken(!showToken)}
-                className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 cursor-pointer"
-                title={showToken ? 'Hide token' : 'Show token'}
+                onClick={() => setShowToken((prev) => !prev)}
+                aria-pressed={showToken}
+                aria-label={showToken ? 'Hide token' : 'Show token'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
-                {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                {showToken ? (
+                  <EyeOff className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="w-4 h-4" aria-hidden="true" />
+                )}
               </button>
             </div>
-            <p className="text-[11px] text-slate-500">
-              Admin token assigned specifically to this user account. Leads dispatched by this user will be sent with this Bearer token securely on the backend.
+            <p className="text-[11px] text-slate-500 mt-1.5">
+              Leads exported by this user will authenticate using this Bearer token on the backend.
             </p>
           </div>
 
           {/* Footer Actions */}
-          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
             <button
               type="button"
               onClick={onClose}
               disabled={isSaving}
-              className="px-4 py-2.5 text-xs font-semibold text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+              className={SECONDARY_PILL_BUTTON_CLASS}
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSaving}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white shadow-xs transition-all cursor-pointer disabled:opacity-50 active:scale-95"
+              className={PRIMARY_PILL_BUTTON_CLASS}
             >
               {isSaving ? (
                 <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Saving Configuration...</span>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  <span>Saving...</span>
                 </>
               ) : (
                 <>
-                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Save Configuration</span>
                 </>
               )}
@@ -189,5 +252,23 @@ export default function EasyAdServerConfigModal({
         </form>
       </div>
     </div>
+  );
+}
+
+export default function EasyAdServerConfigModal({
+  user,
+  isOpen,
+  onClose,
+  onSuccess,
+}: EasyAdServerConfigModalProps) {
+  if (!isOpen || !user) return null;
+
+  return (
+    <EasyAdServerConfigContent
+      key={getUserId(user) || user.email}
+      user={user}
+      onClose={onClose}
+      onSuccess={onSuccess}
+    />
   );
 }

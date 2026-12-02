@@ -1,0 +1,304 @@
+'use client';
+
+import React, { useId } from 'react';
+import {
+  Search,
+  X,
+  RotateCcw,
+  Shield,
+  CheckCircle2,
+  Users,
+} from 'lucide-react';
+import { ROLE_META, STATUS_META } from './userMeta';
+
+export interface UsersFilterBarProps {
+  searchTerm: string;
+  onSearchChange: (value: string) => void;
+  roleFilter: string;
+  onRoleFilterChange: (value: string) => void;
+  statusFilter: string;
+  onStatusFilterChange: (value: string) => void;
+  viewMode: 'list' | 'grid';
+  onViewModeChange: (mode: 'list' | 'grid') => void;
+  totalUsers: number;
+  visibleCount: number;
+  isLoading: boolean;
+  onClearAll: () => void;
+}
+
+export default function UsersFilterBar({
+  searchTerm,
+  onSearchChange,
+  roleFilter,
+  onRoleFilterChange,
+  statusFilter,
+  onStatusFilterChange,
+  viewMode,
+  onViewModeChange,
+  totalUsers,
+  visibleCount,
+  isLoading,
+  onClearAll,
+}: UsersFilterBarProps) {
+  const baseId = useId();
+
+  const hasAnyFilter =
+    Boolean(searchTerm.trim()) || roleFilter !== 'ALL' || statusFilter !== 'ALL';
+
+  const roleChipLabel = ROLE_META[roleFilter]?.label || roleFilter;
+  const statusChipLabel =
+    STATUS_META[statusFilter.toLowerCase()]?.label || statusFilter;
+
+  return (
+    <search aria-label="Filter and search users" className="space-y-3">
+      {/* ROW 1: Prominent Global Smart Search + Status Quick Switcher + View Switcher (Matches LeadsFilterBar) */}
+      <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-3">
+        <div className="relative flex-1 min-w-0">
+          <label htmlFor={`${baseId}-search`} className="sr-only">
+            Search users by name, email, company, or phone
+          </label>
+          <Search
+            aria-hidden="true"
+            className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+          />
+          <input
+            id={`${baseId}-search`}
+            type="search"
+            value={searchTerm}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Search by name, email, company, or phone..."
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            className="w-full h-11 pl-10 pr-10 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/25 focus-visible:border-blue-500 transition-all shadow-2xs"
+          />
+          {searchTerm && (
+            <button
+              type="button"
+              onClick={() => onSearchChange('')}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        {/* Status Quick Segmented Control + Table/Grid View Toggle */}
+        <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+          <div
+            role="group"
+            aria-label="Quick status filter"
+            className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 overflow-x-auto max-w-full"
+          >
+            {[
+              { value: 'ALL', label: 'All Users' },
+              { value: 'Active', label: 'Active' },
+              { value: 'Pending', label: 'Pending' },
+              { value: 'Inactive', label: 'Inactive' },
+            ].map((opt) => {
+              const isSelected = statusFilter === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => onStatusFilterChange(opt.value)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                    isSelected
+                      ? 'bg-white text-blue-700 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0 h-10">
+            <button
+              type="button"
+              onClick={() => onViewModeChange('list')}
+              className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+                viewMode === 'list'
+                  ? 'bg-white text-blue-600 shadow-2xs'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+              title="Table View"
+              aria-label="Table View"
+              aria-pressed={viewMode === 'list'}
+            >
+              <svg
+                aria-hidden="true"
+                className="w-4 h-4"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <line x1="3" y1="6" x2="21" y2="6" />
+                <line x1="3" y1="12" x2="21" y2="12" />
+                <line x1="3" y1="18" x2="21" y2="18" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => onViewModeChange('grid')}
+              className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+                viewMode === 'grid'
+                  ? 'bg-white text-blue-600 shadow-2xs'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+              title="Grid View"
+              aria-label="Grid View"
+              aria-pressed={viewMode === 'grid'}
+            >
+              <svg
+                aria-hidden="true"
+                className="w-4 h-4"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <rect x="3" y="3" width="7" height="7" rx="1" />
+                <rect x="14" y="3" width="7" height="7" rx="1" />
+                <rect x="14" y="14" width="7" height="7" rx="1" />
+                <rect x="3" y="14" width="7" height="7" rx="1" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* ROW 2: Filter Dropdowns + Live Count + Clear All */}
+      <div className="bg-white/95 border border-slate-200 rounded-2xl px-3.5 py-2.5 shadow-2xs space-y-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Role Filter Dropdown */}
+          <div className="flex items-center gap-1.5">
+            <label htmlFor={`${baseId}-role`} className="sr-only">
+              Filter by role
+            </label>
+            <select
+              id={`${baseId}-role`}
+              value={roleFilter}
+              onChange={(e) => onRoleFilterChange(e.target.value)}
+              className={`h-10 px-3 rounded-xl border text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer transition-colors ${
+                roleFilter !== 'ALL'
+                  ? 'bg-blue-50/80 border-blue-200 text-blue-700'
+                  : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+              }`}
+            >
+              <option value="ALL">Role: All Roles</option>
+              <option value="ADMIN">Admin</option>
+              <option value="MANAGER">Manager</option>
+              <option value="USER">Member (User)</option>
+              <option value="VIEWER">Viewer</option>
+            </select>
+          </div>
+
+          {/* Status Filter Dropdown */}
+          <div className="flex items-center gap-1.5">
+            <label htmlFor={`${baseId}-status`} className="sr-only">
+              Filter by account status
+            </label>
+            <select
+              id={`${baseId}-status`}
+              value={statusFilter}
+              onChange={(e) => onStatusFilterChange(e.target.value)}
+              className={`h-10 px-3 rounded-xl border text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer transition-colors ${
+                statusFilter !== 'ALL'
+                  ? 'bg-blue-50/80 border-blue-200 text-blue-700'
+                  : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+              }`}
+            >
+              <option value="ALL">Status: All</option>
+              <option value="Active">Active</option>
+              <option value="Pending">Pending</option>
+              <option value="Inactive">Inactive</option>
+              <option value="Suspended">Suspended</option>
+            </select>
+          </div>
+
+          {/* Right Side: Total Count + Clear All Filters */}
+          <div className="flex items-center gap-2.5 ml-auto">
+            <div className="text-xs font-medium text-slate-500 px-2" aria-live="polite">
+              {isLoading ? (
+                <span>Loading users...</span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-slate-400 hidden sm:inline" aria-hidden="true" />
+                  <span>
+                    Showing <strong className="font-bold text-slate-900">{visibleCount}</strong> of{' '}
+                    <strong className="font-bold text-slate-900">{totalUsers.toLocaleString()}</strong>{' '}
+                    {totalUsers === 1 ? 'user' : 'users'}
+                  </span>
+                </span>
+              )}
+            </div>
+
+            {hasAnyFilter && (
+              <button
+                type="button"
+                onClick={onClearAll}
+                className="h-9 px-3 rounded-xl border border-rose-200 bg-rose-50/80 hover:bg-rose-100 text-rose-700 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Clear All Filters</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ROW 3: Active Filter Chips (Matches LeadsFilterBar) */}
+      {hasAnyFilter && (
+        <div className="flex flex-wrap items-center gap-2">
+          {searchTerm.trim() && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 text-slate-800 border border-slate-200 rounded-lg text-xs font-semibold">
+              Search: &ldquo;{searchTerm.trim()}&rdquo;
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                aria-label="Remove search filter"
+                className="hover:text-slate-950 p-0.5 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
+
+          {roleFilter !== 'ALL' && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-50 text-blue-700 border border-blue-200/70 rounded-lg text-xs font-semibold">
+              <Shield className="w-3 h-3" aria-hidden="true" />
+              Role: {roleChipLabel}
+              <button
+                type="button"
+                onClick={() => onRoleFilterChange('ALL')}
+                aria-label="Remove role filter"
+                className="hover:text-blue-900 p-0.5 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
+
+          {statusFilter !== 'ALL' && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200/70 rounded-lg text-xs font-semibold">
+              <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+              Status: {statusChipLabel}
+              <button
+                type="button"
+                onClick={() => onStatusFilterChange('ALL')}
+                aria-label="Remove status filter"
+                className="hover:text-emerald-900 p-0.5 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
+        </div>
+      )}
+    </search>
+  );
+}

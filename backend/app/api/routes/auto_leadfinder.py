@@ -16,6 +16,7 @@ from app.services.auto_leadfinder_service import (
     update_settings,
     get_kpi_stats,
     get_run_history,
+    is_run_stale,
     run_auto_leadfinder_pipeline,
 )
 
@@ -590,14 +591,7 @@ async def trigger_manual_run(
         })
         now_utc = datetime.now(timezone.utc)
         if active_run:
-            run_start = active_run.get("started_at") or now_utc
-            if run_start.tzinfo is None:
-                run_start = run_start.replace(tzinfo=timezone.utc)
-            last_hb = active_run.get("last_heartbeat") or run_start
-            if last_hb.tzinfo is None:
-                last_hb = last_hb.replace(tzinfo=timezone.utc)
-
-            if (now_utc - run_start) < timedelta(minutes=40) and (now_utc - last_hb) < timedelta(minutes=15):
+            if not is_run_stale(active_run, now_utc):
                 return {
                     "success": True,
                     "already_running": True,

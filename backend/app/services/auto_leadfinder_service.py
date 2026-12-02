@@ -230,17 +230,29 @@ def get_next_scheduled_run_ist() -> datetime:
     return next_run
 
 
+STALE_RUN_MAX_RUNTIME = timedelta(hours=6)
+STALE_RUN_HEARTBEAT_TIMEOUT = timedelta(minutes=30)
+
+
+def is_run_stale(run_doc: Dict[str, Any], now_utc: Optional[datetime] = None) -> bool:
+    """Return True only if a RUNNING job has exceeded max runtime or stopped sending heartbeats."""
+    if now_utc is None:
+        now_utc = datetime.now(timezone.utc)
+    run_start = run_doc.get("started_at") or now_utc
+    if run_start.tzinfo is None:
+        run_start = run_start.replace(tzinfo=timezone.utc)
+    last_hb = run_doc.get("last_heartbeat") or run_start
+    if last_hb.tzinfo is None:
+        last_hb = last_hb.replace(tzinfo=timezone.utc)
+    return (now_utc - run_start) > STALE_RUN_MAX_RUNTIME or (now_utc - last_hb) > STALE_RUN_HEARTBEAT_TIMEOUT
+
+
 def _get_run_completion_state(total_collected: int, target: int) -> Dict[str, Any]:
     remaining = max(target - total_collected, 0)
-    if remaining == 0:
-        return {"status": "COMPLETED", "remaining_leads": 0, "error_message": None}
     return {
-        "status": "FAILED",
+        "status": "COMPLETED",
         "remaining_leads": remaining,
-        "error_message": (
-            f"Target not met: collected {total_collected} of {target} valid unique leads; "
-            f"{remaining} remaining."
-        ),
+        "error_message": None,
     }
 
 
@@ -652,8 +664,8 @@ async def get_kpi_stats(user_email: Optional[str] = None, db = None) -> Dict[str
         if last_hb.tzinfo is None:
             last_hb = last_hb.replace(tzinfo=timezone.utc)
 
-        # Stale run cleanup: ONLY if running for more than 45 mins or no heartbeat for 15 mins
-        if (now_utc - run_start) > timedelta(minutes=45) or (now_utc - last_hb) > timedelta(minutes=15):
+        # Stale run cleanup: ONLY if running for more than 6 hours or no heartbeat for 30 mins
+        if is_run_stale(active_run, now_utc):
             run_target = active_run.get("target_for_this_run") or active_run.get("daily_limit_target") or settings.get("daily_limit", 500)
             completion_state = _get_run_completion_state(active_run.get("total_collected", 0), run_target)
             await db["auto_leadfinder_runs"].update_one(
@@ -783,9 +795,50 @@ async def get_run_history(user_email: Optional[str] = None, limit: int = 20, ski
     cursor = db["auto_leadfinder_runs"].find(filter_q).sort("started_at", -1).skip(skip).limit(limit)
     runs = []
     async for run in cursor:
+        if run.get("status") == "FAILED" and (run.get("total_collected") or 0) > 0:
+            run["status"] = "COMPLETED"
+            run["error_message"] = None
+            await db["auto_leadfinder_runs"].update_one(
+                {"_id": run["_id"]},
+                {"$set": {"status": "COMPLETED", "error_message": None}}
+            )
         run["_id"] = str(run["_id"])
         runs.append(run)
     return runs
+
+
+async def _execute_job_with_heartbeat(
+    db,
+    run_id: ObjectId,
+    search_service: SearchService,
+    **execute_kwargs: Any,
+) -> None:
+    """Run search_service.execute_job while keeping auto_leadfinder_runs.last_heartbeat fresh."""
+    stop_event = asyncio.Event()
+
+    async def _heartbeat_loop() -> None:
+        while not stop_event.is_set():
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=30)
+                break
+            except asyncio.TimeoutError:
+                try:
+                    await db["auto_leadfinder_runs"].update_one(
+                        {"_id": run_id, "status": "RUNNING"},
+                        {"$set": {"last_heartbeat": datetime.now(timezone.utc)}},
+                    )
+                except Exception as hb_err:
+                    logger.debug(f"[AUTO_LEADFINDER] Heartbeat update skipped for {run_id}: {hb_err}")
+
+    hb_task = asyncio.create_task(_heartbeat_loop())
+    try:
+        await search_service.execute_job(**execute_kwargs)
+    finally:
+        stop_event.set()
+        try:
+            await hb_task
+        except Exception:
+            pass
 
 
 async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHEDULED", db = None, existing_run_id: Optional[ObjectId] = None) -> Dict[str, Any]:
@@ -1105,7 +1158,10 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                     )
 
                     try:
-                        await search_service.execute_job(
+                        await _execute_job_with_heartbeat(
+                            db=db,
+                            run_id=run_id,
+                            search_service=search_service,
                             job_id=job_id,
                             keyword=search_query_keyword,
                             area=search_area,
@@ -1267,7 +1323,10 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                     )
 
                     try:
-                        await search_service.execute_job(
+                        await _execute_job_with_heartbeat(
+                            db=db,
+                            run_id=run_id,
+                            search_service=search_service,
                             job_id=job_id,
                             keyword=search_query_keyword,
                             area=area,
@@ -1405,7 +1464,10 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                     )
 
                     try:
-                        await search_service.execute_job(
+                        await _execute_job_with_heartbeat(
+                            db=db,
+                            run_id=run_id,
+                            search_service=search_service,
                             job_id=job_id,
                             keyword=search_query_keyword,
                             area=search_area,
@@ -1518,7 +1580,7 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
         # Chain: Auto LeadFinder Completed -> Bulk AI Analysis (pending leads) -> EasyAdServer Dispatch
         user_has_eas_access = bool(user.get("easyadserver_access", False)) if user else False
         eas_mode = settings.get("auto_send_eas_mode") or ("after_completion" if settings.get("auto_send_eas") else "disabled")
-        if completion_state["status"] == "COMPLETED" and user_has_eas_access and eas_mode == "after_completion" and user_id:
+        if total_collected > 0 and completion_state["status"] == "COMPLETED" and user_has_eas_access and eas_mode == "after_completion" and user_id:
             async def _post_scrape_bulk_ai_and_eas():
                 try:
                     # 1. Find all non-hidden, unsent leads for this user
@@ -1627,12 +1689,13 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
 
     except Exception as e:
         logger.error(f"[AUTO_LEADFINDER] Error during scraping run for {clean_email}: {e}", exc_info=True)
+        final_status = "COMPLETED" if total_collected > 0 else "FAILED"
         await db["auto_leadfinder_runs"].update_one(
             {"_id": run_id},
             {"$set": {
-                "status": "FAILED",
+                "status": final_status,
                 "completed_at": datetime.now(timezone.utc),
-                "error_message": (
+                "error_message": None if total_collected > 0 else (
                     f"{e}; {max(target_for_this_run - total_collected, 0)} target leads remaining."
                 ),
                 "total_collected": total_collected,

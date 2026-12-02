@@ -1439,14 +1439,24 @@ export default function AutoLeadFinderPage() {
                               <td className="px-4 py-3.5">
                                 <div className="flex flex-wrap gap-1 max-w-xs">
                                   {run.localities_processed && run.localities_processed.length > 0 ? (
-                                    run.localities_processed.slice(0, 3).map((l: any, i: number) => (
-                                      <span
-                                        key={i}
-                                        className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-medium"
-                                      >
-                                        {l.locality || l.city}
-                                      </span>
-                                    ))
+                                    <>
+                                      {run.localities_processed.slice(0, 3).map((l: any, i: number) => (
+                                        <span
+                                          key={i}
+                                          className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-medium"
+                                        >
+                                          {l.locality || l.city}
+                                        </span>
+                                      ))}
+                                      {run.localities_processed.length > 3 && (
+                                        <span
+                                          title={run.localities_processed.slice(3).map((l: any) => l.locality || l.city).join(', ')}
+                                          className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[11px] font-semibold"
+                                        >
+                                          +{run.localities_processed.length - 3} more
+                                        </span>
+                                      )}
+                                    </>
                                   ) : (
                                     <span className="text-slate-400 text-[11px]">—</span>
                                   )}
@@ -1526,6 +1536,11 @@ export default function AutoLeadFinderPage() {
                                 {l.locality || l.city}
                               </span>
                             ))}
+                            {run.localities_processed.length > 3 && (
+                              <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-semibold">
+                                +{run.localities_processed.length - 3} more
+                              </span>
+                            )}
                           </div>
                         )}
                       </div>

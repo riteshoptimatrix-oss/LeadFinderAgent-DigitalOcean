@@ -89,7 +89,7 @@ export default function OptiAITemplateModal({
       setTemplateName('');
       setEditInstruction('');
       // Silently pre-warm headless background browser while user types so generation starts immediately
-      api.post('/ai-content/session/start', { headless: true }).catch(() => {});
+      api.post('/ai-content/session/start', { headless: true }).catch(() => { });
     }
   }, [isOpen, mode]);
 

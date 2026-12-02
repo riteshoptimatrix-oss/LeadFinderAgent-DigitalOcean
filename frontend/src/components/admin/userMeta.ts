@@ -1,3 +1,10 @@
+import {
+  formatRelativeActivity,
+  formatWorkspaceDate,
+  formatWorkspaceDateTime,
+  formatWorkspaceDateTooltip,
+} from '@/src/lib/dateUtils';
+
 export interface AdminUserRecord {
   _id?: string;
   id?: string;
@@ -8,9 +15,17 @@ export interface AdminUserRecord {
   country?: string;
   state?: string;
   role?: string;
+  tenant_id?: string | null;
+  workspace_id?: string | null;
+  is_platform_admin?: boolean;
   account_status?: string;
   is_active?: boolean;
   is_superuser?: boolean;
+  presence_status?: 'Online' | 'Recently Active' | 'Offline' | string;
+  presence_label?: string;
+  activity_window?: string;
+  last_active_at?: string | null;
+  timezone?: string | null;
   auto_leadfinder_access?: boolean;
   auto_leadfinder_keyword?: string;
   auto_leadfinder_visibility?: string;
@@ -24,7 +39,7 @@ export interface AdminUserRecord {
     detection_status?: string;
     detection_method?: string;
   };
-  created_at?: string;
+  created_at?: string | null;
   last_login?: string | null;
 }
 
@@ -50,6 +65,14 @@ export const PRIMARY_PILL_BUTTON_CLASS =
   'inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm transition-all cursor-pointer active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed';
 
 export const ROLE_META: Record<string, { label: string; badgeClass: string }> = {
+  SUPER_ADMIN: {
+    label: 'Super Admin',
+    badgeClass: 'bg-purple-50 text-purple-700 border-purple-200',
+  },
+  OWNER: {
+    label: 'Owner',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+  },
   ADMIN: {
     label: 'Admin',
     badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
@@ -57,6 +80,10 @@ export const ROLE_META: Record<string, { label: string; badgeClass: string }> = 
   MANAGER: {
     label: 'Manager',
     badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  },
+  MEMBER: {
+    label: 'Member',
+    badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
   },
   USER: {
     label: 'Member',
@@ -72,20 +99,15 @@ export const STATUS_META: Record<
   string,
   { label: string; badgeClass: string; dotClass: string }
 > = {
-  active: {
-    label: 'Active',
+  enabled: {
+    label: 'Enabled',
     badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     dotClass: 'bg-emerald-500',
   },
-  pending: {
-    label: 'Pending',
+  invited: {
+    label: 'Invited / Pending',
     badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
     dotClass: 'bg-amber-500',
-  },
-  inactive: {
-    label: 'Inactive',
-    badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
-    dotClass: 'bg-slate-400',
   },
   suspended: {
     label: 'Suspended',
@@ -93,6 +115,33 @@ export const STATUS_META: Record<
     dotClass: 'bg-rose-500',
   },
 };
+
+export const PRESENCE_META: Record<
+  string,
+  { label: string; badgeClass: string; dotClass: string }
+> = {
+  online: {
+    label: 'Online',
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    dotClass: 'bg-emerald-500 animate-pulse',
+  },
+  'recently active': {
+    label: 'Recently Active',
+    badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
+    dotClass: 'bg-sky-500',
+  },
+  offline: {
+    label: 'Offline',
+    badgeClass: 'bg-slate-100 text-slate-600 border-slate-200',
+    dotClass: 'bg-slate-400',
+  },
+};
+
+export function isWorkspaceAdminRole(role?: string | null, isSuperuser?: boolean, isPlatformAdmin?: boolean): boolean {
+  if (isPlatformAdmin || isSuperuser) return true;
+  const upper = String(role || '').trim().toUpperCase();
+  return upper === 'SUPER_ADMIN' || upper === 'OWNER' || upper === 'ADMIN';
+}
 
 export function getUserId(user: AdminUserRecord | null | undefined): string {
   return String(user?._id || user?.id || '');
@@ -112,11 +161,19 @@ export function getUserRoleMeta(role?: string): { label: string; badgeClass: str
   );
 }
 
-export function getUserStatusValue(user: AdminUserRecord | null | undefined): string {
-  if (user?.account_status && String(user.account_status).trim()) {
-    return String(user.account_status).trim();
+/** Normalize canonical & legacy administrative status values to Enabled | Invited | Suspended. */
+export function getUserStatusValue(user: AdminUserRecord | null | undefined): 'Enabled' | 'Invited' | 'Suspended' {
+  const raw = String(user?.account_status || '').trim().toLowerCase();
+  if (raw === 'suspended' || raw === 'inactive' || raw === 'deactivated' || raw === 'disabled' || raw === 'blocked') {
+    return 'Suspended';
   }
-  return user?.is_active === false ? 'Inactive' : 'Active';
+  if (raw === 'invited' || raw === 'pending' || raw === 'invited / pending' || raw === 'invited/pending') {
+    return 'Invited';
+  }
+  if (raw === 'enabled' || raw === 'active') {
+    return user?.is_active === false ? 'Suspended' : 'Enabled';
+  }
+  return user?.is_active === false ? 'Suspended' : 'Enabled';
 }
 
 export function getUserStatusMeta(status?: string): {
@@ -124,17 +181,61 @@ export function getUserStatusMeta(status?: string): {
   badgeClass: string;
   dotClass: string;
 } {
-  const normalized = String(status || 'Active').trim().toLowerCase();
-  if (normalized === 'deactivated' || normalized === 'disabled') {
-    return STATUS_META.inactive;
+  const normalized = String(status || 'Enabled').trim().toLowerCase();
+  if (normalized === 'suspended' || normalized === 'inactive' || normalized === 'deactivated' || normalized === 'disabled') {
+    return STATUS_META.suspended;
   }
-  return (
-    STATUS_META[normalized] || {
-      label: status ? String(status) : 'Active',
-      badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
-      dotClass: 'bg-slate-400',
+  if (normalized === 'invited' || normalized === 'pending' || normalized === 'invited / pending' || normalized === 'invited/pending') {
+    return STATUS_META.invited;
+  }
+  return STATUS_META.enabled;
+}
+
+export function getUserPresenceMeta(user: AdminUserRecord | null | undefined): {
+  key: 'online' | 'recently active' | 'offline';
+  label: string;
+  badgeClass: string;
+  dotClass: string;
+  relativeLabel: string;
+} {
+  const accountStatus = getUserStatusValue(user);
+  const activityTimestamp = user?.last_active_at || user?.last_login;
+  const relativeLabel = activityTimestamp ? formatRelativeActivity(activityTimestamp) : 'Never';
+
+  if (accountStatus !== 'Enabled') {
+    return {
+      key: 'offline',
+      ...PRESENCE_META.offline,
+      relativeLabel,
+    };
+  }
+
+  const backendPresence = String(user?.presence_status || '').trim().toLowerCase();
+  if (backendPresence === 'online') {
+    return { key: 'online', ...PRESENCE_META.online, relativeLabel };
+  }
+  if (backendPresence === 'recently active') {
+    return { key: 'recently active', ...PRESENCE_META['recently active'], relativeLabel };
+  }
+  if (backendPresence === 'offline') {
+    return { key: 'offline', ...PRESENCE_META.offline, relativeLabel };
+  }
+
+  // Fallback client calculation when viewing an older user payload
+  if (activityTimestamp) {
+    const parsed = new Date(activityTimestamp);
+    if (!Number.isNaN(parsed.getTime())) {
+      const diffMs = Date.now() - parsed.getTime();
+      if (diffMs <= 15 * 60 * 1000 && diffMs >= -5 * 60 * 1000) {
+        return { key: 'online', ...PRESENCE_META.online, relativeLabel };
+      }
+      if (diffMs <= 7 * 24 * 60 * 60 * 1000 && diffMs >= -5 * 60 * 1000) {
+        return { key: 'recently active', ...PRESENCE_META['recently active'], relativeLabel };
+      }
     }
-  );
+  }
+
+  return { key: 'offline', ...PRESENCE_META.offline, relativeLabel };
 }
 
 export function getUserInitials(user: AdminUserRecord | null | undefined): string {
@@ -147,11 +248,28 @@ export function getUserInitials(user: AdminUserRecord | null | undefined): strin
   return (user?.email?.[0] || 'U').toUpperCase();
 }
 
-export function formatUserDate(value?: string | null, fallback = '—'): string {
-  if (!value) return fallback;
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return fallback;
-  return parsed.toLocaleDateString();
+export function formatUserDate(
+  value?: string | null,
+  fallback = '—',
+  timeZone?: string | null
+): string {
+  return formatWorkspaceDate(value, timeZone, fallback);
+}
+
+export function formatUserDateTime(
+  value?: string | null,
+  fallback = 'Never',
+  timeZone?: string | null,
+  includeZone = true
+): string {
+  return formatWorkspaceDateTime(value, timeZone, fallback, includeZone);
+}
+
+export function formatUserDateTooltip(
+  value?: string | null,
+  timeZone?: string | null
+): string | undefined {
+  return formatWorkspaceDateTooltip(value, timeZone);
 }
 
 export function getPaginationPages(

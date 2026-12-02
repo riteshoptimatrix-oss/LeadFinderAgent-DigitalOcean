@@ -51,15 +51,15 @@ export default function DeactivateUserDialog({
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-amber-50 border border-amber-200/80 flex items-center justify-center text-amber-600 shrink-0">
+            <div className="w-10 h-10 rounded-full bg-rose-50 border border-rose-200/80 flex items-center justify-center text-rose-600 shrink-0">
               <UserX className="w-4 h-4" aria-hidden="true" />
             </div>
             <div>
               <h2 id={titleId} className="text-base font-bold text-slate-900">
-                Deactivate User Account?
+                Suspend User Account?
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                You can reactivate this account anytime from the admin panel.
+                Suspending blocks login immediately and ends active sessions.
               </p>
             </div>
           </div>
@@ -74,11 +74,11 @@ export default function DeactivateUserDialog({
           </button>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/70 text-xs text-amber-900 leading-relaxed">
-          Deactivating{' '}
+        <div className="p-3.5 rounded-2xl bg-rose-50/70 border border-rose-200/70 text-xs text-rose-900 leading-relaxed">
+          Suspending{' '}
           <strong className="font-bold">{user.full_name || user.email}</strong> (
-          <span className="font-mono">{user.email}</span>) sets their status to{' '}
-          <strong>Inactive</strong> and prevents sign-in until reactivated.
+          <span className="font-mono">{user.email}</span>) sets their administrative account status
+          to <strong>Suspended</strong> and prevents sign-in until re-enabled.
         </div>
 
         <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
@@ -95,17 +95,17 @@ export default function DeactivateUserDialog({
             type="button"
             disabled={isLoading}
             onClick={() => onConfirm(user)}
-            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white shadow-sm transition-all cursor-pointer disabled:opacity-50 active:scale-[0.98]"
+            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white shadow-sm transition-all cursor-pointer disabled:opacity-50 active:scale-[0.98]"
           >
             {isLoading ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                <span>Deactivating...</span>
+                <span>Suspending...</span>
               </>
             ) : (
               <>
                 <UserX className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Deactivate User</span>
+                <span>Suspend User</span>
               </>
             )}
           </button>

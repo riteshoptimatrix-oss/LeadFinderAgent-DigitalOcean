@@ -7,6 +7,8 @@ import type { AdminUserRecord } from './userMeta';
 interface EditUserModalProps {
   user: AdminUserRecord | null;
   isOpen: boolean;
+  isPlatformScope?: boolean;
+  callerRole?: string;
   onClose: () => void;
   onSuccess: () => void;
 }
@@ -14,6 +16,8 @@ interface EditUserModalProps {
 export default function EditUserModal({
   user,
   isOpen,
+  isPlatformScope = false,
+  callerRole = 'ADMIN',
   onClose,
   onSuccess,
 }: EditUserModalProps) {
@@ -21,6 +25,8 @@ export default function EditUserModal({
     <UserFormModal
       mode="edit"
       user={user}
+      isPlatformScope={isPlatformScope}
+      callerRole={callerRole}
       isOpen={isOpen}
       onClose={onClose}
       onSuccess={onSuccess}

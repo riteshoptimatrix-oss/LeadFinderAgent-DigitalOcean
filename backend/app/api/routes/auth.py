@@ -8,7 +8,8 @@ from fastapi.security import OAuth2PasswordRequestForm
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from slowapi import Limiter
 from slowapi.util import get_remote_address
-from datetime import timedelta, datetime
+from datetime import timedelta, datetime, timezone
+from bson import ObjectId
 
 def _get_client_ip(request: Request) -> str:
     """Resolve real client IP behind reverse proxies (Nginx/DigitalOcean)."""
@@ -29,6 +30,13 @@ from app.api import dependencies
 from app.db.database import get_db
 from app.services.audit import log_audit_action
 from app.services.auth_email_service import send_password_reset_email
+from app.core.rbac import (
+    get_role_str,
+    is_login_permitted,
+    is_platform_admin as check_is_platform_admin,
+    normalize_account_status,
+    resolve_user_tenant_id,
+)
 from app.models.token import Token
 from app.models.user import UserInDB, UserCreate, UserResponse
 from app.models.session import SessionCreate, SessionResponse
@@ -47,83 +55,117 @@ async def login_access_token(
     if admin_dict:
         if not security.verify_password(form_data.password, admin_dict["password_hash"]):
             raise HTTPException(status_code=400, detail="Incorrect email or password")
-        if not admin_dict.get("is_active"):
-            raise HTTPException(status_code=400, detail="Inactive admin account")
-            
+        if not admin_dict.get("is_active", True):
+            raise HTTPException(status_code=403, detail="Inactive admin account")
+
         admin_dict["_id"] = str(admin_dict["_id"])
+        admin_dict["auth_collection"] = "admins"
         user_id = admin_dict["_id"]
-        role = "admin"
+        role = get_role_str(admin_dict) or "ADMIN"
+        if role == "USER":
+            role = "ADMIN"
+        auth_collection = "admins"
+        tenant_id = None
+        is_plat = True
         user_email = admin_dict["email"]
     else:
         # 2. Search Users collection
         user_dict = await db["users"].find_one({"email": form_data.username})
         if not user_dict:
             raise HTTPException(status_code=400, detail="Incorrect email or password")
-        
+
         user_dict["_id"] = str(user_dict["_id"])
         if "id" in user_dict:
             user_dict["id"] = str(user_dict["id"])
+        user_dict["auth_collection"] = "users"
         user = UserInDB(**user_dict)
-        
+
         if not security.verify_password(form_data.password, user.hashed_password):
             raise HTTPException(status_code=400, detail="Incorrect email or password")
-        
-        if not user.is_active:
-            raise HTTPException(status_code=400, detail="Inactive user")
-            
+
+        permitted, denial_reason = is_login_permitted(user_dict)
+        if not permitted:
+            raise HTTPException(status_code=403, detail=denial_reason)
+
         user_id = user.id
-        role = "user"
+        role = get_role_str(user)
+        auth_collection = "users"
+        is_plat = check_is_platform_admin(user_dict)
+        tenant_id = None if is_plat else resolve_user_tenant_id(user_dict)
         user_email = user.email
 
+    now_utc = datetime.now(timezone.utc)
     access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     refresh_token_expires = timedelta(minutes=settings.REFRESH_TOKEN_EXPIRE_MINUTES)
-    
-    # Create tokens with role in payload
-    access_payload = {"sub": str(user_id), "role": role}
-    refresh_payload = {"sub": str(user_id), "role": role}
-    
-    access_token = security.create_access_token(user_id, expires_delta=access_token_expires, additional_claims={"role": role})
-    refresh_token = security.create_refresh_token(user_id, expires_delta=refresh_token_expires, additional_claims={"role": role})
-    
+
+    token_claims = {
+        "role": role,
+        "auth_collection": auth_collection,
+        "tenant_id": tenant_id,
+        "is_platform_admin": is_plat,
+    }
+
+    access_token = security.create_access_token(user_id, expires_delta=access_token_expires, additional_claims=token_claims)
+    refresh_token = security.create_refresh_token(user_id, expires_delta=refresh_token_expires, additional_claims=token_claims)
+
     # Store session
     device_info = request.headers.get("user-agent", "Unknown")
     ip_address = request.client.host if request.client else "Unknown"
-    
+
     session = SessionCreate(
         user_id=user_id,
+        tenant_id=tenant_id,
         refresh_token=refresh_token,
         device_info=device_info,
         ip_address=ip_address,
-        expires_at=datetime.utcnow() + refresh_token_expires
+        created_at=now_utc,
+        last_seen_at=now_utc,
+        expires_at=now_utc + refresh_token_expires,
     )
-    
+
     await db["sessions"].insert_one(session.model_dump())
-    
+
     await log_audit_action(
-        action="USER_LOGIN" if role == "user" else "ADMIN_LOGIN",
+        action="ADMIN_LOGIN" if is_plat else "USER_LOGIN",
         user_id=str(user_id),
         user_email=user_email,
+        tenant_id=tenant_id,
+        actor_id=str(user_id),
+        actor_email=user_email,
+        target_user_id=str(user_id),
+        target_email=user_email,
+        resource="auth",
+        resource_id=str(user_id),
         ip_address=ip_address,
-        user_agent=device_info
+        user_agent=device_info,
+        db=db,
     )
-    
-    # Update last login and refresh detected email provider metadata
-    collection = "admins" if role == "admin" else "users"
-    from bson.objectid import ObjectId
+
+    # Update last_login, last_active_at, tenant_id backfill (if user), and email provider metadata
+    collection = "admins" if auth_collection == "admins" else "users"
     from app.services.email_provider_registry import build_user_provider_snapshot_async
+    update_payload = {
+        "last_login": now_utc,
+        "last_active_at": now_utc,
+        "email_provider": await build_user_provider_snapshot_async(user_email),
+    }
+    if collection == "users" and tenant_id:
+        update_payload["tenant_id"] = tenant_id
+        update_payload["workspace_id"] = tenant_id
+        update_payload["account_status"] = "Enabled"
+
     await db[collection].update_one(
-        {"_id": ObjectId(user_id)}, 
-        {"$set": {
-            "last_login": datetime.utcnow(),
-            "email_provider": await build_user_provider_snapshot_async(user_email)
-        }}
+        {"_id": ObjectId(user_id)},
+        {"$set": update_payload},
     )
-    
+
     return {
         "access_token": access_token,
         "refresh_token": refresh_token,
         "token_type": "bearer",
-        "role": role
+        "role": role,
+        "tenant_id": tenant_id,
+        "is_platform_admin": is_plat,
     }
 
 
@@ -142,7 +184,11 @@ async def register_user(
         
     from app.services.email_provider_registry import build_user_provider_snapshot_async
     hashed_password = security.get_password_hash(user_in.password)
+    new_user_oid = ObjectId()
+    tenant_id = str(new_user_oid)
+    now_utc = datetime.now(timezone.utc)
     user_db = {
+        "_id": new_user_oid,
         "email": user_in.email,
         "hashed_password": hashed_password,
         "full_name": user_in.full_name,
@@ -150,25 +196,37 @@ async def register_user(
         "country": user_in.country,
         "state": user_in.state,
         "company_name": user_in.company_name,
+        "timezone": "UTC",
         "email_provider": await build_user_provider_snapshot_async(user_in.email),
         "is_active": True,
         "is_superuser": False,
+        "is_platform_admin": False,
+        "tenant_id": tenant_id,
+        "workspace_id": tenant_id,
         "role": "USER",
-        "account_status": "Active",
-        "created_at": datetime.utcnow(),
-        "updated_at": datetime.utcnow()
+        "account_status": "Enabled",
+        "created_at": now_utc,
+        "updated_at": now_utc,
+        "last_login": None,
+        "last_active_at": None,
     }
-    
+
     result = await db["users"].insert_one(user_db)
     created_user = await db["users"].find_one({"_id": result.inserted_id})
-    
+
     await log_audit_action(
         action="USER_REGISTER",
         user_id=str(result.inserted_id),
         user_email=user_in.email,
-        ip_address=request.client.host if request.client else None
+        tenant_id=tenant_id,
+        target_user_id=str(result.inserted_id),
+        target_email=user_in.email,
+        resource="users",
+        resource_id=str(result.inserted_id),
+        ip_address=request.client.host if request.client else None,
+        db=db,
     )
-    
+
     return UserResponse(**created_user)
 
 class RefreshTokenRequest(BaseModel):
@@ -184,31 +242,76 @@ async def refresh_token(
     session_dict = await db["sessions"].find_one({"refresh_token": body.refresh_token, "is_active": True})
     if not session_dict:
         raise HTTPException(status_code=403, detail="Invalid or expired refresh token")
-    
-    if session_dict["expires_at"] < datetime.utcnow():
+
+    now_utc = datetime.now(timezone.utc)
+    from app.core.datetime_utils import parse_safe_utc_datetime
+    expires_dt = parse_safe_utc_datetime(session_dict.get("expires_at"))
+    if expires_dt and expires_dt < now_utc:
         await db["sessions"].update_one({"_id": session_dict["_id"]}, {"$set": {"is_active": False}})
         raise HTTPException(status_code=403, detail="Refresh token expired")
-        
+
     user_id = session_dict["user_id"]
-    from bson.objectid import ObjectId
-    # Check if admin or user to include correct role in claims
-    user = await db["admins"].find_one({"_id": ObjectId(user_id)})
-    role = "admin" if user else "user"
-    if not user:
+    admin_user = await db["admins"].find_one({"_id": ObjectId(user_id)})
+    if admin_user:
+        user = admin_user
+        auth_collection = "admins"
+        is_plat = True
+        role = get_role_str(admin_user) or "ADMIN"
+        tenant_id = None
+    else:
         user = await db["users"].find_one({"_id": ObjectId(user_id)})
-    
-    if not user or not user.get("is_active", True):
+        auth_collection = "users"
+        is_plat = check_is_platform_admin(user) if user else False
+        role = get_role_str(user) if user else "USER"
+        tenant_id = None if is_plat or not user else resolve_user_tenant_id(user)
+
+    if not user:
         raise HTTPException(status_code=401, detail="User not found or inactive")
 
+    permitted, denial_reason = is_login_permitted(user)
+    if not permitted:
+        raise HTTPException(status_code=403, detail=denial_reason)
+
     access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    access_token = security.create_access_token(user_id, expires_delta=access_token_expires, additional_claims={"role": role})
-    
+    claims = {
+        "role": role,
+        "auth_collection": auth_collection,
+        "tenant_id": tenant_id,
+        "is_platform_admin": is_plat,
+    }
+    access_token = security.create_access_token(user_id, expires_delta=access_token_expires, additional_claims=claims)
+
+    await db["sessions"].update_one({"_id": session_dict["_id"]}, {"$set": {"last_seen_at": now_utc}})
+    await db[auth_collection].update_one({"_id": ObjectId(user_id)}, {"$set": {"last_active_at": now_utc}})
+
     return {
         "access_token": access_token,
         "refresh_token": body.refresh_token,
         "token_type": "bearer",
         "role": role,
+        "tenant_id": tenant_id,
+        "is_platform_admin": is_plat,
     }
+
+
+@router.post("/heartbeat")
+async def session_heartbeat(
+    current_user: UserInDB = Depends(dependencies.get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Update authenticated user's real-time activity timestamp."""
+    now_utc = datetime.now(timezone.utc)
+    col = getattr(current_user, "auth_collection", None) or ("admins" if check_is_platform_admin(current_user) else "users")
+    if ObjectId.is_valid(current_user.id):
+        await db[col].update_one(
+            {"_id": ObjectId(current_user.id)},
+            {"$set": {"last_active_at": now_utc}},
+        )
+    await db["sessions"].update_many(
+        {"user_id": current_user.id, "is_active": True},
+        {"$set": {"last_seen_at": now_utc}},
+    )
+    return {"status": "online", "last_active_at": now_utc.isoformat().replace("+00:00", "Z")}
 
 @router.post("/logout")
 async def logout(
@@ -216,6 +319,20 @@ async def logout(
     current_user: UserInDB = Depends(dependencies.get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db)
 ):
+    await db["sessions"].update_many(
+        {"user_id": current_user.id, "is_active": True},
+        {"$set": {"is_active": False}},
+    )
+    await log_audit_action(
+        action="USER_LOGOUT",
+        user_id=str(current_user.id),
+        user_email=current_user.email,
+        tenant_id=getattr(current_user, "tenant_id", None),
+        resource="auth",
+        resource_id=str(current_user.id),
+        ip_address=request.client.host if request.client else None,
+        db=db,
+    )
     return {"message": "Successfully logged out"}
 
 @router.post("/logout-all")

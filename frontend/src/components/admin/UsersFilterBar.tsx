@@ -7,9 +7,10 @@ import {
   RotateCcw,
   Shield,
   CheckCircle2,
+  Activity,
   Users,
 } from 'lucide-react';
-import { ROLE_META, STATUS_META } from './userMeta';
+import { PRESENCE_META, ROLE_META, STATUS_META } from './userMeta';
 
 export interface UsersFilterBarProps {
   searchTerm: string;
@@ -18,6 +19,9 @@ export interface UsersFilterBarProps {
   onRoleFilterChange: (value: string) => void;
   statusFilter: string;
   onStatusFilterChange: (value: string) => void;
+  presenceFilter?: string;
+  onPresenceFilterChange?: (value: string) => void;
+  showPlatformRoles?: boolean;
   viewMode: 'list' | 'grid';
   onViewModeChange: (mode: 'list' | 'grid') => void;
   totalUsers: number;
@@ -33,6 +37,9 @@ export default function UsersFilterBar({
   onRoleFilterChange,
   statusFilter,
   onStatusFilterChange,
+  presenceFilter = 'ALL',
+  onPresenceFilterChange,
+  showPlatformRoles = false,
   viewMode,
   onViewModeChange,
   totalUsers,
@@ -43,15 +50,20 @@ export default function UsersFilterBar({
   const baseId = useId();
 
   const hasAnyFilter =
-    Boolean(searchTerm.trim()) || roleFilter !== 'ALL' || statusFilter !== 'ALL';
+    Boolean(searchTerm.trim()) ||
+    roleFilter !== 'ALL' ||
+    statusFilter !== 'ALL' ||
+    presenceFilter !== 'ALL';
 
   const roleChipLabel = ROLE_META[roleFilter]?.label || roleFilter;
   const statusChipLabel =
     STATUS_META[statusFilter.toLowerCase()]?.label || statusFilter;
+  const presenceChipLabel =
+    PRESENCE_META[presenceFilter.toLowerCase()]?.label || presenceFilter;
 
   return (
     <search aria-label="Filter and search users" className="space-y-3">
-      {/* ROW 1: Prominent Global Smart Search + Status Quick Switcher + View Switcher (Matches LeadsFilterBar) */}
+      {/* ROW 1: Search + Administrative Status Segmented Control + Table/Grid Toggle */}
       <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-3">
         <div className="relative flex-1 min-w-0">
           <label htmlFor={`${baseId}-search`} className="sr-only">
@@ -84,18 +96,17 @@ export default function UsersFilterBar({
           )}
         </div>
 
-        {/* Status Quick Segmented Control + Table/Grid View Toggle */}
         <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
           <div
             role="group"
-            aria-label="Quick status filter"
+            aria-label="Quick account status filter"
             className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 overflow-x-auto max-w-full"
           >
             {[
               { value: 'ALL', label: 'All Users' },
-              { value: 'Active', label: 'Active' },
-              { value: 'Pending', label: 'Pending' },
-              { value: 'Inactive', label: 'Inactive' },
+              { value: 'Enabled', label: 'Enabled' },
+              { value: 'Invited', label: 'Invited' },
+              { value: 'Suspended', label: 'Suspended' },
             ].map((opt) => {
               const isSelected = statusFilter === opt.value;
               return (
@@ -171,7 +182,7 @@ export default function UsersFilterBar({
         </div>
       </div>
 
-      {/* ROW 2: Filter Dropdowns + Live Count + Clear All */}
+      {/* ROW 2: Role, Account Status, Live Activity Dropdowns + Live Count */}
       <div className="bg-white/95 border border-slate-200 rounded-2xl px-3.5 py-2.5 shadow-2xs space-y-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
           {/* Role Filter Dropdown */}
@@ -190,14 +201,16 @@ export default function UsersFilterBar({
               }`}
             >
               <option value="ALL">Role: All Roles</option>
+              {showPlatformRoles && <option value="SUPER_ADMIN">Super Admin</option>}
+              <option value="OWNER">Owner</option>
               <option value="ADMIN">Admin</option>
               <option value="MANAGER">Manager</option>
-              <option value="USER">Member (User)</option>
+              <option value="MEMBER">Member</option>
               <option value="VIEWER">Viewer</option>
             </select>
           </div>
 
-          {/* Status Filter Dropdown */}
+          {/* Account Status Dropdown */}
           <div className="flex items-center gap-1.5">
             <label htmlFor={`${baseId}-status`} className="sr-only">
               Filter by account status
@@ -212,13 +225,36 @@ export default function UsersFilterBar({
                   : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
               }`}
             >
-              <option value="ALL">Status: All</option>
-              <option value="Active">Active</option>
-              <option value="Pending">Pending</option>
-              <option value="Inactive">Inactive</option>
+              <option value="ALL">Account: All</option>
+              <option value="Enabled">Enabled</option>
+              <option value="Invited">Invited / Pending</option>
               <option value="Suspended">Suspended</option>
             </select>
           </div>
+
+          {/* Real-Time Presence / Activity Dropdown */}
+          {onPresenceFilterChange && (
+            <div className="flex items-center gap-1.5">
+              <label htmlFor={`${baseId}-presence`} className="sr-only">
+                Filter by real-time activity
+              </label>
+              <select
+                id={`${baseId}-presence`}
+                value={presenceFilter}
+                onChange={(e) => onPresenceFilterChange(e.target.value)}
+                className={`h-10 px-3 rounded-xl border text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer transition-colors ${
+                  presenceFilter !== 'ALL'
+                    ? 'bg-blue-50/80 border-blue-200 text-blue-700'
+                    : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                }`}
+              >
+                <option value="ALL">Activity: All Presence</option>
+                <option value="Online">Online (Last 15m)</option>
+                <option value="Recently Active">Recently Active (7d)</option>
+                <option value="Offline">Offline / Inactive</option>
+              </select>
+            </div>
+          )}
 
           {/* Right Side: Total Count + Clear All Filters */}
           <div className="flex items-center gap-2.5 ml-auto">
@@ -251,7 +287,7 @@ export default function UsersFilterBar({
         </div>
       </div>
 
-      {/* ROW 3: Active Filter Chips (Matches LeadsFilterBar) */}
+      {/* ROW 3: Active Filter Chips */}
       {hasAnyFilter && (
         <div className="flex flex-wrap items-center gap-2">
           {searchTerm.trim() && (
@@ -286,12 +322,27 @@ export default function UsersFilterBar({
           {statusFilter !== 'ALL' && (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200/70 rounded-lg text-xs font-semibold">
               <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-              Status: {statusChipLabel}
+              Account: {statusChipLabel}
               <button
                 type="button"
                 onClick={() => onStatusFilterChange('ALL')}
                 aria-label="Remove status filter"
                 className="hover:text-emerald-900 p-0.5 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
+
+          {presenceFilter !== 'ALL' && onPresenceFilterChange && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-sky-50 text-sky-700 border border-sky-200/70 rounded-lg text-xs font-semibold">
+              <Activity className="w-3 h-3" aria-hidden="true" />
+              Activity: {presenceChipLabel}
+              <button
+                type="button"
+                onClick={() => onPresenceFilterChange('ALL')}
+                aria-label="Remove activity filter"
+                className="hover:text-sky-900 p-0.5 cursor-pointer"
               >
                 <X className="w-3 h-3" />
               </button>

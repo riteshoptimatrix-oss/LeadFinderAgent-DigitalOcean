@@ -5,6 +5,8 @@ from motor.motor_asyncio import AsyncIOMotorDatabase
 from bson import ObjectId
 from app.db.database import get_db
 from app.api.dependencies import get_current_user
+from app.core.datetime_utils import normalize_workspace_timezone, sanitize_mongo_doc
+from app.core.rbac import WORKSPACE_ADMIN_ROLES, get_role_str, is_platform_admin, resolve_user_tenant_id
 from app.models.user import UserInDB, UserUpdate, ChangePassword, UserResponse, UserRole
 from app.services.audit import log_audit_action
 from app.core.security import get_password_hash, verify_password
@@ -32,9 +34,15 @@ async def update_user_me(
     if not update_data:
         return UserResponse(**current_user.model_dump(by_alias=True))
 
-    # Prevent non-admin users from changing their role
-    if current_user.role != UserRole.ADMIN and "role" in update_data:
+    # Prevent non-admin users from changing their role, and prevent non-platform users from gaining platform admin
+    caller_role = get_role_str(current_user)
+    if caller_role not in WORKSPACE_ADMIN_ROLES and "role" in update_data:
         del update_data["role"]
+    elif "role" in update_data and str(update_data["role"]).upper() == "SUPER_ADMIN" and not is_platform_admin(current_user):
+        raise HTTPException(status_code=403, detail="Cannot self-assign SUPER_ADMIN role.")
+
+    if "timezone" in update_data and update_data["timezone"]:
+        update_data["timezone"] = normalize_workspace_timezone(update_data["timezone"])
 
     # Prevent changing the demo account email
     if getattr(current_user, "is_demo", False) and "email" in update_data:
@@ -70,7 +78,9 @@ async def update_user_me(
             "track_opens": es.get("track_opens", True)
         })
 
-    collection_name = "admins" if current_user.role == UserRole.ADMIN else "users"
+    collection_name = getattr(current_user, "auth_collection", None) or (
+        "admins" if is_platform_admin(current_user) else "users"
+    )
     await db[collection_name].update_one(
         {"_id": ObjectId(current_user.id)},
         {"$set": update_data}
@@ -135,7 +145,10 @@ async def export_user_data(
         action="Workspace Data Exported",
         user_id=current_user.id,
         user_email=current_user.email,
-        ip_address=ip_address
+        tenant_id=resolve_user_tenant_id(current_user),
+        resource="leads",
+        ip_address=ip_address,
+        db=db,
     )
     
     return Response(content=json.dumps(leads, default=str), media_type="application/json")
@@ -147,8 +160,12 @@ async def get_deletion_preview(
 ):
     """Return dependency counts and eligibility before account deletion."""
     user_id = current_user.id
-    role_val = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
-    is_admin = bool(getattr(current_user, "is_superuser", False) or role_val.upper() == "ADMIN")
+    role_val = get_role_str(current_user)
+    is_admin = bool(
+        is_platform_admin(current_user)
+        or getattr(current_user, "is_superuser", False)
+        or role_val in WORKSPACE_ADMIN_ROLES
+    )
     is_demo = bool(getattr(current_user, "is_demo", False))
 
     leads_count = await db["leads"].count_documents({"user_id": user_id})
@@ -176,11 +193,15 @@ async def delete_user_account(
     if getattr(current_user, "is_demo", False):
         raise HTTPException(status_code=403, detail="Account deletion is disabled for the demo account.")
 
-    role_val = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
-    if getattr(current_user, "is_superuser", False) or role_val.upper() == "ADMIN":
+    role_val = get_role_str(current_user)
+    if (
+        is_platform_admin(current_user)
+        or getattr(current_user, "is_superuser", False)
+        or role_val in WORKSPACE_ADMIN_ROLES
+    ):
         raise HTTPException(
             status_code=403,
-            detail="Administrator accounts cannot be self-deleted. Transfer admin ownership first.",
+            detail="Administrator and Owner accounts cannot be self-deleted. Transfer ownership first.",
         )
 
     user_id = current_user.id
@@ -188,7 +209,11 @@ async def delete_user_account(
     await log_audit_action(
         db=db,
         user_id=user_id,
+        user_email=current_user.email,
+        tenant_id=resolve_user_tenant_id(current_user),
         action="Account Deleted",
+        resource="users",
+        resource_id=user_id,
         ip_address=ip_address,
         details={"email": current_user.email},
     )
@@ -210,6 +235,4 @@ async def get_security_logs(
 ):
     logs_cursor = db["audit_logs"].find({"user_id": current_user.id}).sort("created_at", -1).limit(20)
     logs = await logs_cursor.to_list(length=None)
-    for log in logs:
-        log["_id"] = str(log["_id"])
-    return logs
+    return sanitize_mongo_doc(logs)

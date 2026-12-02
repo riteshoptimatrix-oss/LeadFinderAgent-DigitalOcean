@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field, ConfigDict
 from typing import Optional, List, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
 
 class TechnologyStack(BaseModel):
     user_id: Optional[str] = None
@@ -144,23 +144,28 @@ class GlobalAuditResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 class AuditLogCreate(BaseModel):
-    user_id: Optional[str] = None
-    """System audit log for tracking user actions"""
+    """System audit log for tracking user and admin actions within a tenant."""
     user_id: str
     user_email: str
     action: str
+    tenant_id: Optional[str] = None
+    actor_id: Optional[str] = None
+    actor_email: Optional[str] = None
+    target_user_id: Optional[str] = None
+    target_email: Optional[str] = None
+    category: Optional[str] = None
     resource: Optional[str] = None
     resource_id: Optional[str] = None
     ip_address: Optional[str] = None
     user_agent: Optional[str] = None
     details: Optional[Dict[str, Any]] = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class ActivityLogCreate(BaseModel):
-    user_id: Optional[str] = None
     """User activity log"""
     user_id: str
+    tenant_id: Optional[str] = None
     type: str
     description: str
     metadata: Optional[Dict[str, Any]] = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

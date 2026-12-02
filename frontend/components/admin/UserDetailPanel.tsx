@@ -36,8 +36,11 @@ import {
   PRIMARY_PILL_BUTTON_CLASS,
   SECONDARY_PILL_BUTTON_CLASS,
   formatUserDate,
+  formatUserDateTime,
+  formatUserDateTooltip,
   getPaginationPages,
   getUserInitials,
+  getUserPresenceMeta,
   getUserRoleMeta,
   getUserStatusMeta,
   getUserStatusValue,
@@ -45,6 +48,7 @@ import {
 
 interface UserDetailPanelProps {
   userId: string;
+  workspaceTimezone?: string | null;
   onClose: () => void;
 }
 
@@ -150,7 +154,11 @@ function getTimelineIconMeta(type?: string, moduleName?: string) {
   return { icon: ShieldCheck, bg: 'bg-slate-100 text-slate-600 border-slate-200' };
 }
 
-export default function UserDetailPanel({ userId, onClose }: UserDetailPanelProps) {
+export default function UserDetailPanel({
+  userId,
+  workspaceTimezone: propTimezone,
+  onClose,
+}: UserDetailPanelProps) {
   const panelId = useId();
   const [activeTab, setActiveTab] = useState<ActivityTabId>('profile');
   const [page, setPage] = useState(1);
@@ -318,6 +326,8 @@ export default function UserDetailPanel({ userId, onClose }: UserDetailPanelProp
 
   const roleMeta = getUserRoleMeta(user?.role);
   const statusMeta = getUserStatusMeta(getUserStatusValue(user));
+  const presenceMeta = getUserPresenceMeta(user);
+  const effectiveTimezone = propTimezone || profileData?.workspace_timezone || user?.timezone || 'UTC';
   const initial = getUserInitials(user);
 
   return (
@@ -351,12 +361,21 @@ export default function UserDetailPanel({ userId, onClose }: UserDetailPanelProp
                   </span>
                 )}
                 {user && (
-                  <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${statusMeta.badgeClass}`}
-                  >
-                    <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
-                    {statusMeta.label}
-                  </span>
+                  <>
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${statusMeta.badgeClass}`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
+                      {statusMeta.label}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${presenceMeta.badgeClass}`}
+                      title={`Last active: ${presenceMeta.relativeLabel}`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${presenceMeta.dotClass}`} />
+                      {presenceMeta.label}
+                    </span>
+                  </>
                 )}
               </div>
               <p className="text-xs text-slate-500 mt-0.5 truncate">
@@ -629,16 +648,19 @@ export default function UserDetailPanel({ userId, onClose }: UserDetailPanelProp
                         </div>
                         <div className="min-w-0">
                           <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                            Registration &amp; Login
+                            Registration &amp; Login ({effectiveTimezone})
                           </p>
-                          <p className="font-bold text-slate-900 text-sm mt-0.5 truncate">
-                            Joined {formatUserDate(user?.created_at, 'N/A')}
+                          <p
+                            className="font-bold text-slate-900 text-sm mt-0.5 truncate"
+                            title={formatUserDateTooltip(user?.created_at, effectiveTimezone)}
+                          >
+                            Joined {formatUserDate(user?.created_at, '—', effectiveTimezone)}
                           </p>
-                          <p className="text-xs text-slate-500 mt-0.5 truncate">
-                            Last login:{' '}
-                            {user?.last_login
-                              ? new Date(user.last_login).toLocaleString()
-                              : 'Never'}
+                          <p
+                            className="text-xs text-slate-500 mt-0.5 truncate"
+                            title={formatUserDateTooltip(user?.last_login, effectiveTimezone)}
+                          >
+                            Last login: {formatUserDateTime(user?.last_login, 'Never', effectiveTimezone)}
                           </p>
                         </div>
                       </div>
@@ -790,11 +812,12 @@ export default function UserDetailPanel({ userId, onClose }: UserDetailPanelProp
                                       {evtStatus.label}
                                     </span>
                                   </div>
-                                  <span className="text-[11px] font-medium text-slate-400 flex items-center gap-1 shrink-0">
+                                  <span
+                                    className="text-[11px] font-medium text-slate-400 flex items-center gap-1 shrink-0"
+                                    title={formatUserDateTooltip(event.created_at, effectiveTimezone)}
+                                  >
                                     <Clock className="w-3 h-3" aria-hidden="true" />
-                                    {event.created_at
-                                      ? new Date(event.created_at).toLocaleString()
-                                      : 'Recent'}
+                                    {formatUserDateTime(event.created_at, 'Recent', effectiveTimezone)}
                                   </span>
                                 </div>
 
@@ -839,10 +862,11 @@ export default function UserDetailPanel({ userId, onClose }: UserDetailPanelProp
                               const st = getActivityStatusMeta(job.status);
                               return (
                                 <tr key={job._id} className="hover:bg-slate-50/80 transition-colors">
-                                  <td className="py-3 px-4 text-slate-500 whitespace-nowrap font-medium">
-                                    {job.created_at
-                                      ? new Date(job.created_at).toLocaleString()
-                                      : 'N/A'}
+                                  <td
+                                    className="py-3 px-4 text-slate-500 whitespace-nowrap font-medium"
+                                    title={formatUserDateTooltip(job.created_at, effectiveTimezone)}
+                                  >
+                                    {formatUserDateTime(job.created_at, '—', effectiveTimezone)}
                                   </td>
                                   <td className="py-3 px-4">
                                     <p className="font-semibold text-slate-900">
@@ -972,8 +996,11 @@ export default function UserDetailPanel({ userId, onClose }: UserDetailPanelProp
                                       {st.label}
                                     </span>
                                   </td>
-                                  <td className="py-3 px-4 text-right text-slate-500 whitespace-nowrap font-medium">
-                                    {formatUserDate(lead.created_at, 'N/A')}
+                                  <td
+                                    className="py-3 px-4 text-right text-slate-500 whitespace-nowrap font-medium"
+                                    title={formatUserDateTooltip(lead.created_at, effectiveTimezone)}
+                                  >
+                                    {formatUserDate(lead.created_at, '—', effectiveTimezone)}
                                   </td>
                                 </tr>
                               );
@@ -1005,8 +1032,11 @@ export default function UserDetailPanel({ userId, onClose }: UserDetailPanelProp
                               const st = getActivityStatusMeta(job.status);
                               return (
                                 <tr key={job._id} className="hover:bg-slate-50/80 transition-colors">
-                                  <td className="py-3 px-4 text-slate-500 whitespace-nowrap font-medium">
-                                    {formatUserDate(job.created_at, 'N/A')}
+                                  <td
+                                    className="py-3 px-4 text-slate-500 whitespace-nowrap font-medium"
+                                    title={formatUserDateTooltip(job.created_at, effectiveTimezone)}
+                                  >
+                                    {formatUserDate(job.created_at, '—', effectiveTimezone)}
                                   </td>
                                   <td className="py-3 px-4">
                                     <p className="font-semibold text-slate-900">
@@ -1091,8 +1121,11 @@ export default function UserDetailPanel({ userId, onClose }: UserDetailPanelProp
                               const st = getActivityStatusMeta(c.status);
                               return (
                                 <tr key={c._id} className="hover:bg-slate-50/80 transition-colors">
-                                  <td className="py-3 px-4 text-slate-500 whitespace-nowrap font-medium">
-                                    {formatUserDate(c.created_at, 'N/A')}
+                                  <td
+                                    className="py-3 px-4 text-slate-500 whitespace-nowrap font-medium"
+                                    title={formatUserDateTooltip(c.created_at, effectiveTimezone)}
+                                  >
+                                    {formatUserDate(c.created_at, '—', effectiveTimezone)}
                                   </td>
                                   <td className="py-3 px-4 font-semibold text-slate-900">
                                     {c.campaign_name || 'Email Outreach'}
@@ -1142,8 +1175,11 @@ export default function UserDetailPanel({ userId, onClose }: UserDetailPanelProp
                               const st = getActivityStatusMeta(wa.status);
                               return (
                                 <tr key={wa._id} className="hover:bg-slate-50/80 transition-colors">
-                                  <td className="py-3 px-4 text-slate-500 whitespace-nowrap font-medium">
-                                    {formatUserDate(wa.created_at, 'N/A')}
+                                  <td
+                                    className="py-3 px-4 text-slate-500 whitespace-nowrap font-medium"
+                                    title={formatUserDateTooltip(wa.created_at, effectiveTimezone)}
+                                  >
+                                    {formatUserDate(wa.created_at, '—', effectiveTimezone)}
                                   </td>
                                   <td className="py-3 px-4 font-semibold text-slate-900">
                                     {wa.campaign_name || 'WhatsApp Broadcast'}

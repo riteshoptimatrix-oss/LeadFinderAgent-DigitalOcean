@@ -1,27 +1,39 @@
+from datetime import datetime, timedelta, timezone
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import jwt, JWTError
 from pydantic import ValidationError
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from bson import ObjectId
+
 from app.core.config import settings
+from app.core.datetime_utils import parse_safe_utc_datetime
+from app.core.rbac import (
+    WORKSPACE_ADMIN_ROLES,
+    get_role_str,
+    is_login_permitted,
+    is_platform_admin,
+    normalize_account_status,
+    resolve_user_tenant_id,
+)
 from app.db.database import get_db
-from app.models.user import UserInDB
 from app.models.token import TokenPayload
+from app.models.user import UserInDB
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl=f"{settings.API_V1_STR}/auth/login")
 
+
 async def get_current_user(
     db: AsyncIOMotorDatabase = Depends(get_db),
-    token: str = Depends(oauth2_scheme)
+    token: str = Depends(oauth2_scheme),
 ) -> UserInDB:
     try:
         payload = jwt.decode(
-            token, 
-            settings.SECRET_KEY, 
+            token,
+            settings.SECRET_KEY,
             algorithms=[settings.ALGORITHM],
             audience=settings.JWT_AUDIENCE,
-            issuer=settings.JWT_ISSUER
+            issuer=settings.JWT_ISSUER,
         )
         token_data = TokenPayload(**payload)
     except (JWTError, ValidationError):
@@ -30,77 +42,161 @@ async def get_current_user(
             detail="Could not validate credentials",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    
-    if not ObjectId.is_valid(token_data.sub):
+
+    if not token_data.sub or not ObjectId.is_valid(token_data.sub):
         raise HTTPException(status_code=401, detail="Invalid token subject")
-        
+
     role = getattr(token_data, "role", "user") or "user"
-    # Normalize to lowercase for collection lookup, uppercase for UserRole enum
     role_lower = role.lower()
-    collection_name = "admins" if role_lower == "admin" else "users"
-    
-    user = await db[collection_name].find_one({"_id": ObjectId(token_data.sub)})
+    token_col = (getattr(token_data, "auth_collection", None) or "").lower()
+
+    user = None
+    resolved_collection = "users"
+    lookup_id = ObjectId(token_data.sub)
+
+    if token_col == "admins":
+        user = await db["admins"].find_one({"_id": lookup_id})
+        resolved_collection = "admins"
+    elif token_col == "users":
+        user = await db["users"].find_one({"_id": lookup_id})
+        resolved_collection = "users"
+    else:
+        # Backward compatibility for pre-existing JWT tokens lacking auth_collection
+        if role_lower in ("admin", "super_admin", "superadmin"):
+            user = await db["admins"].find_one({"_id": lookup_id})
+            if user:
+                resolved_collection = "admins"
+        if user is None:
+            user = await db["users"].find_one({"_id": lookup_id})
+            resolved_collection = "users"
+        if user is None and role_lower not in ("admin", "super_admin", "superadmin"):
+            user = await db["admins"].find_one({"_id": lookup_id})
+            if user:
+                resolved_collection = "admins"
+
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User or Admin not found",
             headers={"WWW-Authenticate": "Bearer"},
         )
-        
-    if not user.get("is_active"):
-        raise HTTPException(status_code=403, detail="Inactive account")
-        
-    # Default legacy users to user role, though JWT will enforce it
-    if "role" not in user:
-        user["role"] = role
-        
+
+    permitted, denial_reason = is_login_permitted(user)
+    if not permitted:
+        raise HTTPException(status_code=403, detail=denial_reason or "Inactive account")
+
+    user = dict(user)
     user["_id"] = str(user["_id"])
-    
-    # Normalize role to uppercase to match UserRole enum (ADMIN, USER, etc.)
+    user["auth_collection"] = resolved_collection
+
+    if "role" not in user or not user.get("role"):
+        user["role"] = role
+
     raw_role = user.get("role", role_lower) or role_lower
     user["role"] = raw_role.upper() if isinstance(raw_role, str) else raw_role
-    
-    from app.core.context import set_current_user_id, set_current_user_role
+
+    # Normalize account_status cleanly
+    user["account_status"] = normalize_account_status(
+        user.get("account_status"),
+        user.get("is_active"),
+    )
+    user["is_active"] = user["account_status"] == "Enabled"
+
+    # Platform admin privilege is strictly restricted to platform operators, NEVER workspace admins
+    is_plat = is_platform_admin(user)
+    user["is_platform_admin"] = is_plat
+    if is_plat:
+        user["is_superuser"] = True
+    else:
+        user["is_superuser"] = False
+
+    resolved_tenant = resolve_user_tenant_id(user)
+    user["tenant_id"] = resolved_tenant
+    user["workspace_id"] = resolved_tenant
+
+    # Lightweight throttled activity heartbeat for real-time Online presence tracking
+    now_utc = datetime.now(timezone.utc)
+    last_active_dt = parse_safe_utc_datetime(user.get("last_active_at"))
+    if last_active_dt is None or (now_utc - last_active_dt) >= timedelta(seconds=60):
+        user["last_active_at"] = now_utc
+        try:
+            await db[resolved_collection].update_one(
+                {"_id": lookup_id},
+                {"$set": {"last_active_at": now_utc}},
+            )
+        except Exception:
+            pass
+
+    from app.core.context import (
+        set_current_is_platform_admin,
+        set_current_tenant_id,
+        set_current_user_id,
+        set_current_user_role,
+    )
+
     set_current_user_id(user["_id"])
-    role_str = str(user["role"])
-    set_current_user_role(role_str)
-    
-    if role_lower == "admin":
+    set_current_user_role(str(user["role"]))
+    set_current_tenant_id(resolved_tenant)
+    set_current_is_platform_admin(is_plat)
+
+    if resolved_collection == "admins":
         if "hashed_password" not in user and "password_hash" in user:
             user["hashed_password"] = user["password_hash"]
-        return UserInDB(**user)
-    
+
+    if "hashed_password" not in user:
+        user["hashed_password"] = ""
+
     return UserInDB(**user)
+
 
 async def get_tenant_db(
     db: AsyncIOMotorDatabase = Depends(get_db),
-    current_user: UserInDB = Depends(get_current_user)
+    current_user: UserInDB = Depends(get_current_user),
 ):
-    """Returns a wrapped database instance that automatically isolates data by user_id."""
+    """Returns a wrapped database instance that isolates data by user/tenant."""
     from app.db.tenant import TenantDatabase
-    return TenantDatabase(db, current_user.id)
+    return TenantDatabase(db, current_user.id, tenant_id=resolve_user_tenant_id(current_user))
+
 
 class RequireRole:
     def __init__(self, allowed_roles: list[str]):
         self.allowed_roles = allowed_roles
 
     def __call__(self, current_user: UserInDB = Depends(get_current_user)):
-        # Compare case-insensitively (stored as ADMIN/USER enum, allowed_roles may be ['admin'])
-        user_role = current_user.role.value.lower() if hasattr(current_user.role, 'value') else str(current_user.role).lower()
-        allowed = [r.lower() for r in self.allowed_roles]
+        user_role = get_role_str(current_user).lower()
+        allowed = {r.lower() for r in self.allowed_roles}
+        if is_platform_admin(current_user) and (
+            "admin" in allowed or "super_admin" in allowed or "owner" in allowed
+        ):
+            return current_user
         if user_role not in allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Operation not permitted"
+                detail="Operation not permitted",
             )
         return current_user
+
+
+require_workspace_admin = RequireRole(list(WORKSPACE_ADMIN_ROLES))
+
+
+async def require_platform_admin(
+    current_user: UserInDB = Depends(get_current_user),
+) -> UserInDB:
+    """Restrict access strictly to authorized Platform Super-Admins."""
+    if not is_platform_admin(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Platform administrator privileges required",
+        )
+    return current_user
 
 
 async def get_current_superuser(
     current_user: UserInDB = Depends(get_current_user),
 ) -> UserInDB:
-    """Dependency that requires the current user to be a superuser/admin."""
-    if not current_user.is_superuser and current_user.role != "ADMIN":
+    """Dependency requiring Platform Super-Admin or ADMIN role."""
+    if not is_platform_admin(current_user) and not current_user.is_superuser and get_role_str(current_user) != "ADMIN":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Superuser privileges required",
@@ -112,8 +208,8 @@ async def require_email_automation_access(
     current_user: UserInDB = Depends(get_current_user),
 ) -> UserInDB:
     """Dependency ensuring the user has access to Email Automation."""
-    user_role = current_user.role.value.upper() if hasattr(current_user.role, 'value') else str(current_user.role).upper()
-    if current_user.is_superuser or user_role == "ADMIN":
+    user_role = get_role_str(current_user)
+    if is_platform_admin(current_user) or current_user.is_superuser or user_role in ("ADMIN", "OWNER", "SUPER_ADMIN"):
         return current_user
 
     if not getattr(current_user, "email_automation_access", False):
@@ -144,8 +240,8 @@ async def require_whatsapp_automation_access(
     current_user: UserInDB = Depends(get_current_user),
 ) -> UserInDB:
     """Dependency ensuring the user has access to WhatsApp Automation."""
-    user_role = current_user.role.value.upper() if hasattr(current_user.role, 'value') else str(current_user.role).upper()
-    if current_user.is_superuser or user_role == "ADMIN":
+    user_role = get_role_str(current_user)
+    if is_platform_admin(current_user) or current_user.is_superuser or user_role in ("ADMIN", "OWNER", "SUPER_ADMIN"):
         return current_user
 
     if not getattr(current_user, "whatsapp_automation_access", False):
@@ -154,4 +250,3 @@ async def require_whatsapp_automation_access(
             detail="Access to WhatsApp Automation has been disabled by your administrator.",
         )
     return current_user
-

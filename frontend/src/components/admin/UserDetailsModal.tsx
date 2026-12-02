@@ -33,7 +33,10 @@ import {
   PRIMARY_PILL_BUTTON_CLASS,
   SECONDARY_PILL_BUTTON_CLASS,
   formatUserDate,
+  formatUserDateTime,
+  formatUserDateTooltip,
   getUserInitials,
+  getUserPresenceMeta,
   getUserRoleKey,
   getUserRoleMeta,
   getUserStatusMeta,
@@ -43,6 +46,7 @@ import {
 interface UserDetailsModalProps {
   userId: string | null;
   isOpen: boolean;
+  workspaceTimezone?: string | null;
   onClose: () => void;
   onImpersonate: (user: AdminUserRecord) => void;
   onEdit?: (user: AdminUserRecord) => void;
@@ -52,6 +56,7 @@ interface UserDetailsModalProps {
 export default function UserDetailsModal({
   userId,
   isOpen,
+  workspaceTimezone: propTimezone,
   onClose,
   onImpersonate,
   onEdit,
@@ -91,9 +96,11 @@ export default function UserDetailsModal({
   const roleMeta = getUserRoleMeta(user?.role);
   const statusVal = getUserStatusValue(user);
   const statusMeta = getUserStatusMeta(statusVal);
+  const presenceMeta = getUserPresenceMeta(user);
+  const effectiveTimezone = propTimezone || data?.workspace_timezone || user?.timezone || 'UTC';
   const isSuspendedOrInactive =
     statusVal.toLowerCase() === 'suspended' ||
-    statusVal.toLowerCase() === 'inactive' ||
+    statusVal.toLowerCase() === 'invited' ||
     user?.is_active === false;
 
   const handleCopy = (value: string, key: string) => {
@@ -134,12 +141,21 @@ export default function UserDetailsModal({
                   </span>
                 )}
                 {user && (
-                  <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${statusMeta.badgeClass}`}
-                  >
-                    <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
-                    {statusMeta.label}
-                  </span>
+                  <>
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${statusMeta.badgeClass}`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
+                      {statusMeta.label}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${presenceMeta.badgeClass}`}
+                      title={`Last active: ${presenceMeta.relativeLabel}`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${presenceMeta.dotClass}`} />
+                      {presenceMeta.label}
+                    </span>
+                  </>
                 )}
               </div>
               <p className="text-xs text-slate-500 mt-0.5 truncate">{user?.email || 'Loading account...'}</p>
@@ -309,20 +325,24 @@ export default function UserDetailsModal({
                     <div className="flex items-start gap-2">
                       <Calendar className="w-3.5 h-3.5 text-slate-400 mt-0.5 shrink-0" aria-hidden="true" />
                       <div>
-                        <span className="text-[11px] text-slate-400 block">Registered</span>
-                        <span className="font-semibold text-slate-800">
-                          {formatUserDate(user.created_at, 'N/A')}
+                        <span className="text-[11px] text-slate-400 block">Registered ({effectiveTimezone})</span>
+                        <span
+                          className="font-semibold text-slate-800"
+                          title={formatUserDateTooltip(user.created_at, effectiveTimezone)}
+                        >
+                          {formatUserDate(user.created_at, '—', effectiveTimezone)}
                         </span>
                       </div>
                     </div>
                     <div className="flex items-start gap-2">
                       <Clock className="w-3.5 h-3.5 text-slate-400 mt-0.5 shrink-0" aria-hidden="true" />
                       <div>
-                        <span className="text-[11px] text-slate-400 block">Last Login</span>
-                        <span className="font-semibold text-slate-800">
-                          {user.last_login
-                            ? new Date(user.last_login).toLocaleString()
-                            : 'Never logged in'}
+                        <span className="text-[11px] text-slate-400 block">Last Login ({effectiveTimezone})</span>
+                        <span
+                          className="font-semibold text-slate-800"
+                          title={formatUserDateTooltip(user.last_login, effectiveTimezone)}
+                        >
+                          {formatUserDateTime(user.last_login, 'Never logged in', effectiveTimezone)}
                         </span>
                       </div>
                     </div>

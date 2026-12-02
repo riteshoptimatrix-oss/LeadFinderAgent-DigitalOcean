@@ -4,8 +4,10 @@ from datetime import datetime
 import os
 import importlib.util
 from app.db.database import get_db
-from app.api.dependencies import get_current_user
+from app.api.dependencies import get_current_user, require_workspace_admin
 from app.core.config import settings
+from app.core.datetime_utils import sanitize_mongo_doc
+from app.core.rbac import is_platform_admin, resolve_user_tenant_id
 from app.models.user import UserInDB
 
 router = APIRouter()
@@ -48,21 +50,14 @@ async def get_jobs(
 async def get_system_audit_logs(
     skip: int = 0,
     limit: int = 50,
-    current_user: UserInDB = Depends(get_current_user),
+    current_user: UserInDB = Depends(require_workspace_admin),
     db: AsyncIOMotorDatabase = Depends(get_db)
 ):
-    """
-    Get system audit logs.
-    """
-    # For now return empty list or fetch from an audit collection
-    cursor = db["system_audit_logs"].find().sort("created_at", -1).skip(skip).limit(limit)
+    """Get audit logs scoped strictly to caller's tenant unless Platform Super-Admin."""
+    query = {} if is_platform_admin(current_user) else {"tenant_id": resolve_user_tenant_id(current_user)}
+    cursor = db["system_audit_logs"].find(query).sort("created_at", -1).skip(skip).limit(limit)
     logs = await cursor.to_list(length=None)
-    
-    # ensure _id is string
-    for log in logs:
-        log["_id"] = str(log["_id"])
-        
-    return {"data": logs, "total": len(logs)}
+    return sanitize_mongo_doc({"data": logs, "total": len(logs)})
 
 
 def _iso_or_none(val) -> str | None:

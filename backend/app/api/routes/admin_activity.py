@@ -1,134 +1,384 @@
 import logging
-from typing import Any, List, Optional, Dict
+import re
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, Query
-from motor.motor_asyncio import AsyncIOMotorDatabase
-from bson.objectid import ObjectId
+from typing import Any, Dict, List, Optional
 
-from app.db.database import get_db, db_instance
+from bson.objectid import ObjectId
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from motor.motor_asyncio import AsyncIOMotorDatabase
+
+from app.api.dependencies import require_workspace_admin
+from app.core.datetime_utils import parse_safe_utc_datetime, sanitize_mongo_doc
+from app.core.rbac import (
+    CANONICAL_STATUS_ENABLED,
+    CANONICAL_STATUS_INVITED,
+    CANONICAL_STATUS_SUSPENDED,
+    assert_can_manage_target_user,
+    build_tenant_membership_query,
+    build_user_id_query,
+    compute_presence_status,
+    get_tenant_scope_user_ids,
+    get_workspace_timezone_for_tenant,
+    is_platform_admin,
+    normalize_account_status,
+    resolve_user_tenant_id,
+    serialize_admin_user_record,
+)
+from app.db.database import db_instance, get_db
 from app.models.user import UserInDB
-from app.api.dependencies import RequireRole
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-require_admin = RequireRole(["admin", "ADMIN"])
+require_admin = require_workspace_admin
 
-def get_raw_db() -> AsyncIOMotorDatabase:
-    """Ensure admin queries bypass tenant isolation and access full database."""
+
+def _resolve_raw_db(db: Optional[AsyncIOMotorDatabase] = None) -> Any:
+    if db is not None:
+        return getattr(db, "_db", db)
     if db_instance.db is not None:
         return db_instance.db
-    db = get_db()
-    if hasattr(db, "_db"):
-        return db._db
-    return db
+    fallback = get_db()
+    return getattr(fallback, "_db", fallback)
 
-def sanitize_doc(doc: Any) -> Any:
-    """Recursively convert ObjectIds to strings and datetimes to ISO strings for safe JSON serialization."""
-    if isinstance(doc, dict):
-        cleaned = {}
-        for k, v in doc.items():
-            if isinstance(v, ObjectId):
-                cleaned[k] = str(v)
-            elif isinstance(v, datetime):
-                cleaned[k] = v.isoformat()
-            elif isinstance(v, (dict, list)):
-                cleaned[k] = sanitize_doc(v)
-            else:
-                cleaned[k] = v
-        return cleaned
-    elif isinstance(doc, list):
-        return [sanitize_doc(item) for item in doc]
-    elif isinstance(doc, ObjectId):
-        return str(doc)
-    elif isinstance(doc, datetime):
-        return doc.isoformat()
-    return doc
 
 def build_user_filter(user_id: str) -> Dict[str, Any]:
     """Match user_id whether stored as string or ObjectId in Mongo documents."""
-    conditions = [{"user_id": user_id}]
+    conditions: List[Dict[str, Any]] = [{"user_id": user_id}]
     if ObjectId.is_valid(user_id):
         conditions.append({"user_id": ObjectId(user_id)})
         conditions.append({"created_by": user_id})
         conditions.append({"created_by": ObjectId(user_id)})
     return {"$or": conditions}
 
+
+def _build_collection_tenant_filter(
+    tenant_id: str,
+    tenant_user_ids: List[Any],
+    extra: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Build strict tenant isolation filter across domain collections."""
+    scope_clauses: List[Dict[str, Any]] = [{"tenant_id": tenant_id}]
+    if tenant_user_ids:
+        scope_clauses.append({"user_id": {"$in": tenant_user_ids}})
+        scope_clauses.append({"created_by": {"$in": tenant_user_ids}})
+    scope_filter: Dict[str, Any] = {"$or": scope_clauses}
+    if extra:
+        return {"$and": [scope_filter, extra]}
+    return scope_filter
+
+
 @router.get("/dashboard-stats")
 async def get_dashboard_stats(
-    current_admin: UserInDB = Depends(require_admin)
+    tenant_id: Optional[str] = None,
+    current_admin: UserInDB = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> Any:
-    raw_db = get_raw_db()
-    today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-    
-    total_users = await raw_db["users"].count_documents({})
-    today_new_users = await raw_db["users"].count_documents({"created_at": {"$gte": today}})
-    
-    total_searches = await raw_db["search_jobs"].count_documents({})
-    today_searches = await raw_db["search_jobs"].count_documents({"created_at": {"$gte": today}})
-    
-    total_leads = await raw_db["leads"].count_documents({})
-    total_ai_analyses = await raw_db["ai_analysis_jobs"].count_documents({})
-    total_emails = (await raw_db["email_ai_campaigns"].count_documents({})) + (await raw_db["email_campaigns"].count_documents({}))
-    total_whatsapp = (await raw_db["wa_ai_campaigns"].count_documents({})) + (await raw_db["wa_campaigns"].count_documents({}))
-    
-    active_users_today = len(await raw_db["audit_logs"].distinct("user_id", {"created_at": {"$gte": today}}))
-    logged_in_users = len(await raw_db["sessions"].distinct("user_id", {"is_active": True}))
-    
-    return sanitize_doc({
-        "total_users": total_users,
+    """
+    Return activity KPIs strictly scoped to the caller's tenant workspace.
+    Raw system-wide platform totals are returned ONLY to authorized Platform Super-Admins.
+    """
+    raw_db = _resolve_raw_db(db)
+    is_plat = is_platform_admin(current_admin)
+    caller_tid = resolve_user_tenant_id(current_admin)
+
+    if tenant_id and not is_plat and tenant_id != caller_tid:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: cannot view metrics from another tenant.",
+        )
+
+    now_utc = datetime.now(timezone.utc)
+    today = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    scoped_tid = tenant_id.strip() if (is_plat and tenant_id and tenant_id.strip()) else (None if is_plat else caller_tid)
+    is_platform_scope = is_plat and not scoped_tid
+
+    # Collect scoped users cleanly to calculate granular Account vs. Presence counts
+    user_query: Dict[str, Any] = {} if is_platform_scope else {
+        "$and": [
+            build_tenant_membership_query(scoped_tid or "__unscoped__"),
+            {"is_platform_admin": {"$ne": True}},
+        ]
+    }
+    scoped_users: List[Dict[str, Any]] = []
+    async for u in raw_db["users"].find(user_query):
+        scoped_users.append(u)
+
+    scoped_user_str_ids = [str(u.get("_id")) for u in scoped_users if u.get("_id") is not None]
+    session_query: Dict[str, Any] = {"is_active": True}
+    if not is_platform_scope:
+        session_query["user_id"] = {"$in": scoped_user_str_ids or ["__none__"]}
+
+    latest_session_map: Dict[str, Any] = {}
+    logged_in_user_set = set()
+    async for sess in raw_db["sessions"].find(session_query, {"user_id": 1, "last_seen_at": 1, "created_at": 1}):
+        uid = str(sess.get("user_id") or "")
+        if uid:
+            logged_in_user_set.add(uid)
+            ts = sess.get("last_seen_at") or sess.get("created_at")
+            if ts and (uid not in latest_session_map or str(ts) > str(latest_session_map[uid])):
+                latest_session_map[uid] = ts
+
+    enabled_users = 0
+    suspended_users = 0
+    invited_users = 0
+    online_users = 0
+    recently_active_users = 0
+    offline_users = 0
+    today_new_users = 0
+
+    for u in scoped_users:
+        uid = str(u.get("_id") or "")
+        st = normalize_account_status(u.get("account_status"), u.get("is_active"))
+        if st == CANONICAL_STATUS_ENABLED:
+            enabled_users += 1
+        elif st == CANONICAL_STATUS_SUSPENDED:
+            suspended_users += 1
+        elif st == CANONICAL_STATUS_INVITED:
+            invited_users += 1
+
+        pres = compute_presence_status(u, now=now_utc, latest_session_at=latest_session_map.get(uid))
+        if pres["presence_status"] == "Online":
+            online_users += 1
+        elif pres["presence_status"] == "Recently Active":
+            recently_active_users += 1
+        else:
+            offline_users += 1
+
+        created_dt = parse_safe_utc_datetime(u.get("created_at"))
+        if created_dt and created_dt >= today:
+            today_new_users += 1
+
+    if is_platform_scope:
+        total_searches = await raw_db["search_jobs"].count_documents({})
+        today_searches = await raw_db["search_jobs"].count_documents({"created_at": {"$gte": today}})
+        total_leads = await raw_db["leads"].count_documents({})
+        total_ai_analyses = await raw_db["ai_analysis_jobs"].count_documents({})
+        total_emails = (await raw_db["email_ai_campaigns"].count_documents({})) + (
+            await raw_db["email_campaigns"].count_documents({})
+        )
+        total_whatsapp = (await raw_db["wa_ai_campaigns"].count_documents({})) + (
+            await raw_db["wa_campaigns"].count_documents({})
+        )
+        active_users_today = len(
+            await raw_db["audit_logs"].distinct("user_id", {"created_at": {"$gte": today}})
+        )
+    else:
+        tenant_ids_mixed = await get_tenant_scope_user_ids(raw_db, scoped_tid or "__unscoped__")
+        base_filter = _build_collection_tenant_filter(scoped_tid or "__unscoped__", tenant_ids_mixed)
+        today_filter = _build_collection_tenant_filter(
+            scoped_tid or "__unscoped__", tenant_ids_mixed, {"created_at": {"$gte": today}}
+        )
+        total_searches = await raw_db["search_jobs"].count_documents(base_filter)
+        today_searches = await raw_db["search_jobs"].count_documents(today_filter)
+        total_leads = await raw_db["leads"].count_documents(base_filter)
+        total_ai_analyses = await raw_db["ai_analysis_jobs"].count_documents(base_filter)
+        total_emails = (await raw_db["email_ai_campaigns"].count_documents(base_filter)) + (
+            await raw_db["email_campaigns"].count_documents(base_filter)
+        )
+        total_whatsapp = (await raw_db["wa_ai_campaigns"].count_documents(base_filter)) + (
+            await raw_db["wa_campaigns"].count_documents(base_filter)
+        )
+        audit_docs = await raw_db["audit_logs"].find(today_filter, {"user_id": 1}).to_list(length=5000)
+        active_users_today = len({str(d.get("user_id")) for d in audit_docs if d.get("user_id")})
+
+    workspace_timezone = await get_workspace_timezone_for_tenant(raw_db, scoped_tid, current_admin)
+
+    return sanitize_mongo_doc({
+        "scope": "platform" if is_platform_scope else "workspace",
+        "is_platform_scope": is_platform_scope,
+        "tenant_id": scoped_tid,
+        "workspace_timezone": workspace_timezone,
+        "total_users": len(scoped_users),
+        "enabled_users": enabled_users,
+        "suspended_users": suspended_users,
+        "invited_users": invited_users,
+        "online_users": online_users,
+        "recently_active_users": recently_active_users,
+        "offline_users": offline_users,
         "active_users_today": active_users_today,
-        "logged_in_users": logged_in_users,
+        "logged_in_users": len(logged_in_user_set),
         "total_searches": total_searches,
         "total_leads": total_leads,
         "total_ai_analyses": total_ai_analyses,
         "total_emails": total_emails,
         "total_whatsapp": total_whatsapp,
         "today_searches": today_searches,
-        "today_new_users": today_new_users
+        "today_new_users": today_new_users,
     })
 
-# User CRUD and Impersonation endpoints are managed in admin_users.py
+
+@router.get("/audit-logs")
+async def get_scoped_audit_logs(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+    search: Optional[str] = None,
+    user_id: Optional[str] = None,
+    event_type: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    tenant_id: Optional[str] = None,
+    current_admin: UserInDB = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> Any:
+    """
+    Searchable, tenant-scoped audit trail covering logins, role changes, suspensions,
+    invitations, exports, and workspace configuration updates.
+    """
+    raw_db = _resolve_raw_db(db)
+    is_plat = is_platform_admin(current_admin)
+    caller_tid = resolve_user_tenant_id(current_admin)
+
+    if tenant_id and not is_plat and tenant_id != caller_tid:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: cannot query audit logs for another tenant.",
+        )
+
+    scoped_tid = tenant_id.strip() if (is_plat and tenant_id and tenant_id.strip()) else (None if is_plat else caller_tid)
+    is_platform_scope = is_plat and not scoped_tid
+
+    # If filtering by a specific user_id, verify tenant authorization first
+    if user_id and user_id.strip() and not is_platform_scope:
+        target_user = await raw_db["users"].find_one(build_user_id_query(user_id.strip()))
+        if target_user:
+            await assert_can_manage_target_user(current_admin, target_user)
+        else:
+            tenant_member_ids = [str(i) for i in await get_tenant_scope_user_ids(raw_db, scoped_tid or "__unscoped__")]
+            if user_id.strip() not in tenant_member_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Access denied: user belongs to another tenant workspace.",
+                )
+
+    clauses: List[Dict[str, Any]] = []
+    if not is_platform_scope:
+        tenant_ids_mixed = await get_tenant_scope_user_ids(raw_db, scoped_tid or "__unscoped__")
+        tenant_str_ids = [str(i) for i in tenant_ids_mixed]
+        tenant_clauses: List[Dict[str, Any]] = [{"tenant_id": scoped_tid}]
+        if tenant_str_ids:
+            tenant_clauses.append({"user_id": {"$in": tenant_str_ids}})
+            tenant_clauses.append({"target_user_id": {"$in": tenant_str_ids}})
+            tenant_clauses.append({"actor_id": {"$in": tenant_str_ids}})
+        clauses.append({"$or": tenant_clauses})
+
+    if user_id and user_id.strip():
+        uid_clean = user_id.strip()
+        clauses.append({
+            "$or": [
+                {"user_id": uid_clean},
+                {"target_user_id": uid_clean},
+                {"actor_id": uid_clean},
+            ]
+        })
+
+    if event_type and event_type.strip() and event_type.upper() != "ALL":
+        ev_esc = re.escape(event_type.strip())
+        clauses.append({
+            "$or": [
+                {"action": {"$regex": ev_esc, "$options": "i"}},
+                {"category": {"$regex": f"^{ev_esc}$", "$options": "i"}},
+            ]
+        })
+
+    if search and search.strip():
+        s = re.escape(search.strip())
+        clauses.append({
+            "$or": [
+                {"action": {"$regex": s, "$options": "i"}},
+                {"user_email": {"$regex": s, "$options": "i"}},
+                {"actor_email": {"$regex": s, "$options": "i"}},
+                {"target_email": {"$regex": s, "$options": "i"}},
+                {"resource": {"$regex": s, "$options": "i"}},
+                {"ip_address": {"$regex": s, "$options": "i"}},
+            ]
+        })
+
+    from_dt = parse_safe_utc_datetime(date_from)
+    to_dt = parse_safe_utc_datetime(date_to)
+    if from_dt or to_dt:
+        date_filter: Dict[str, Any] = {}
+        if from_dt:
+            date_filter["$gte"] = from_dt
+        if to_dt:
+            # If user passed a date-only string like YYYY-MM-DD, include entire UTC day cleanly
+            if date_to and len(date_to.strip()) <= 10:
+                to_dt = to_dt.replace(hour=23, minute=59, second=59, microsecond=999999)
+            date_filter["$lte"] = to_dt
+        clauses.append({"created_at": date_filter})
+
+    mongo_query: Dict[str, Any] = {"$and": clauses} if len(clauses) > 1 else (clauses[0] if clauses else {})
+
+    cursor = raw_db["audit_logs"].find(mongo_query).sort("created_at", -1).skip(skip).limit(limit)
+    items = []
+    async for doc in cursor:
+        doc["_id"] = str(doc.get("_id"))
+        items.append(doc)
+
+    total = await raw_db["audit_logs"].count_documents(mongo_query)
+    workspace_timezone = await get_workspace_timezone_for_tenant(raw_db, scoped_tid, current_admin)
+
+    return sanitize_mongo_doc({
+        "items": items,
+        "total": total,
+        "skip": skip,
+        "limit": limit,
+        "scope": "platform" if is_platform_scope else "workspace",
+        "tenant_id": scoped_tid,
+        "workspace_timezone": workspace_timezone,
+    })
 
 
 @router.get("/users/{user_id}/profile")
 async def get_user_profile(
     user_id: str,
-    current_admin: UserInDB = Depends(require_admin)
+    current_admin: UserInDB = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> Any:
-    raw_db = get_raw_db()
-    
-    user_query = {"_id": ObjectId(user_id)} if ObjectId.is_valid(user_id) else {"_id": user_id}
-    user = await raw_db["users"].find_one(user_query)
+    """View individual user profile & activity totals (strictly tenant-isolated against IDOR)."""
+    raw_db = _resolve_raw_db(db)
+
+    user = await raw_db["users"].find_one(build_user_id_query(user_id))
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-        
-    user["_id"] = str(user["_id"])
-    if "hashed_password" in user:
-        del user["hashed_password"]
-    if "password_hash" in user:
-        del user["password_hash"]
-        
-    user_filter = build_user_filter(user_id)
-    
-    total_searches = await raw_db["search_jobs"].count_documents(user_filter)
-    total_leads = await raw_db["leads"].count_documents(user_filter)
-    total_ai_analyses = await raw_db["ai_analysis_jobs"].count_documents(user_filter)
-    total_emails = (await raw_db["email_ai_campaigns"].count_documents(user_filter)) + (await raw_db["email_campaigns"].count_documents(user_filter))
-    total_whatsapp = (await raw_db["wa_ai_campaigns"].count_documents(user_filter)) + (await raw_db["wa_campaigns"].count_documents(user_filter))
-    
+
+    await assert_can_manage_target_user(current_admin, user)
+
+    uid_str = str(user["_id"])
+    latest_sessions = await raw_db["sessions"].find(
+        {"user_id": uid_str, "is_active": True},
+        {"last_seen_at": 1, "created_at": 1},
+    ).to_list(length=20)
+    latest_ts = None
+    for s in latest_sessions:
+        ts = s.get("last_seen_at") or s.get("created_at")
+        if ts and (latest_ts is None or str(ts) > str(latest_ts)):
+            latest_ts = ts
+
+    serialized_profile = serialize_admin_user_record(user, latest_session_at=latest_ts)
+    user_filter = build_user_filter(uid_str)
+
     stats = {
-        "total_searches": total_searches,
-        "total_leads": total_leads,
-        "total_ai_analyses": total_ai_analyses,
-        "total_emails": total_emails,
-        "total_whatsapp": total_whatsapp,
+        "total_searches": await raw_db["search_jobs"].count_documents(user_filter),
+        "total_leads": await raw_db["leads"].count_documents(user_filter),
+        "total_ai_analyses": await raw_db["ai_analysis_jobs"].count_documents(user_filter),
+        "total_emails": (await raw_db["email_ai_campaigns"].count_documents(user_filter))
+        + (await raw_db["email_campaigns"].count_documents(user_filter)),
+        "total_whatsapp": (await raw_db["wa_ai_campaigns"].count_documents(user_filter))
+        + (await raw_db["wa_campaigns"].count_documents(user_filter)),
     }
-    
-    return sanitize_doc({
-        "profile": user,
-        "stats": stats
+
+    workspace_timezone = await get_workspace_timezone_for_tenant(
+        raw_db, serialized_profile.get("tenant_id"), current_admin
+    )
+
+    return sanitize_mongo_doc({
+        "profile": serialized_profile,
+        "stats": stats,
+        "workspace_timezone": workspace_timezone,
     })
+
 
 @router.get("/users/{user_id}/activity/{module}")
 async def get_user_module_activity(
@@ -137,33 +387,36 @@ async def get_user_module_activity(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     search: Optional[str] = None,
-    current_admin: UserInDB = Depends(require_admin)
+    current_admin: UserInDB = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_db),
 ) -> Any:
-    raw_db = get_raw_db()
-    user_filter = build_user_filter(user_id)
-    
-    # -------------------------------------------------------------
-    # 1. TIMELINE MODULE
-    # -------------------------------------------------------------
+    """View module activity for a user after verifying tenant ownership (anti-IDOR)."""
+    raw_db = _resolve_raw_db(db)
+
+    target_user = await raw_db["users"].find_one(build_user_id_query(user_id))
+    if not target_user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    await assert_can_manage_target_user(current_admin, target_user)
+
+    uid_str = str(target_user["_id"])
+    user_filter = build_user_filter(uid_str)
+
     if module == "timeline":
         timeline_events: List[Dict[str, Any]] = []
-        
-        # User Registration
-        user_query = {"_id": ObjectId(user_id)} if ObjectId.is_valid(user_id) else {"_id": user_id}
-        user_doc = await raw_db["users"].find_one(user_query)
-        if user_doc and user_doc.get("created_at"):
+
+        if target_user.get("created_at"):
             timeline_events.append({
-                "_id": f"reg_{user_id}",
+                "_id": f"reg_{uid_str}",
                 "title": "Account Registered",
                 "module": "auth",
                 "activity_type": "USER_REGISTER",
-                "description": f"User account created for {user_doc.get('email', 'user')}",
+                "description": f"User account created for {target_user.get('email', 'user')}",
                 "status": "COMPLETED",
-                "created_at": user_doc["created_at"],
-                "metadata": {"email": user_doc.get("email"), "company": user_doc.get("company_name")}
+                "created_at": target_user["created_at"],
+                "metadata": {"email": target_user.get("email"), "company": target_user.get("company_name")},
             })
-            
-        # Audit Logs (Logins, Security, Profile updates)
+
         audit_cursor = raw_db["audit_logs"].find(user_filter).sort("created_at", -1).limit(50)
         async for audit in audit_cursor:
             timeline_events.append({
@@ -174,10 +427,9 @@ async def get_user_module_activity(
                 "description": f"IP: {audit.get('ip_address', '127.0.0.1')} - {audit.get('user_agent', 'Session')[:60] if audit.get('user_agent') else 'Authentication event'}",
                 "status": "COMPLETED",
                 "created_at": audit.get("created_at") or datetime.now(timezone.utc),
-                "metadata": audit.get("details") or {}
+                "metadata": audit.get("details") or {},
             })
-            
-        # Activity Logs (Generic app events)
+
         activity_cursor = raw_db["activity_logs"].find(user_filter).sort("created_at", -1).limit(50)
         async for act in activity_cursor:
             timeline_events.append({
@@ -188,10 +440,9 @@ async def get_user_module_activity(
                 "description": act.get("description") or "Operation executed",
                 "status": "COMPLETED",
                 "created_at": act.get("created_at") or datetime.now(timezone.utc),
-                "metadata": act.get("metadata") or {}
+                "metadata": act.get("metadata") or {},
             })
-            
-        # Search Jobs Events
+
         search_cursor = raw_db["search_jobs"].find(user_filter).sort("created_at", -1).limit(30)
         async for s in search_cursor:
             loc = ", ".join(filter(None, [s.get("city"), s.get("state"), s.get("country")]))
@@ -206,11 +457,10 @@ async def get_user_module_activity(
                 "metadata": {
                     "provider": s.get("provider", "google_maps"),
                     "completed_leads": s.get("completed_leads", 0),
-                    "total_found": s.get("total_found", 0)
-                }
+                    "total_found": s.get("total_found", 0),
+                },
             })
-            
-        # AI Analysis Jobs Events
+
         ai_cursor = raw_db["ai_analysis_jobs"].find(user_filter).sort("created_at", -1).limit(30)
         async for aj in ai_cursor:
             score = aj.get("overall_ai_score") or aj.get("ui_score") or aj.get("seo_score")
@@ -226,11 +476,10 @@ async def get_user_module_activity(
                 "metadata": {
                     "website_url": aj.get("website_url"),
                     "score": score,
-                    "pages": aj.get("total_pages", 0)
-                }
+                    "pages": aj.get("total_pages", 0),
+                },
             })
-            
-        # Email Campaigns Events
+
         email_cursor = raw_db["email_ai_campaigns"].find(user_filter).sort("created_at", -1).limit(20)
         async for ec in email_cursor:
             timeline_events.append({
@@ -241,10 +490,9 @@ async def get_user_module_activity(
                 "description": f"Subject: '{ec.get('subject', 'Outreach')}' - {ec.get('sent_count', 0)} messages dispatched",
                 "status": ec.get("status", "COMPLETED"),
                 "created_at": ec.get("created_at") or datetime.now(timezone.utc),
-                "metadata": ec
+                "metadata": ec,
             })
-            
-        # WhatsApp Campaigns Events
+
         wa_cursor = raw_db["wa_ai_campaigns"].find(user_filter).sort("created_at", -1).limit(20)
         async for wc in wa_cursor:
             timeline_events.append({
@@ -255,37 +503,40 @@ async def get_user_module_activity(
                 "description": f"Template: '{wc.get('template_name', 'Message')}' - {wc.get('sent_count', 0)} messages delivered",
                 "status": wc.get("status", "COMPLETED"),
                 "created_at": wc.get("created_at") or datetime.now(timezone.utc),
-                "metadata": wc
+                "metadata": wc,
             })
-            
-        # Sort newest first
-        timeline_events.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+
+        timeline_events.sort(
+            key=lambda x: str(parse_safe_utc_datetime(x.get("created_at")) or ""),
+            reverse=True,
+        )
         total_events = len(timeline_events)
-        paginated_events = timeline_events[skip:skip + limit]
-        
-        return sanitize_doc({
+        paginated_events = timeline_events[skip : skip + limit]
+        return sanitize_mongo_doc({
             "items": paginated_events,
             "total": total_events,
             "skip": skip,
-            "limit": limit
+            "limit": limit,
         })
 
-    # -------------------------------------------------------------
-    # 2. SEARCHES MODULE
-    # -------------------------------------------------------------
     elif module == "searches":
         query = dict(user_filter)
         if search:
-            query["$and"] = [
-                user_filter,
-                {"$or": [
-                    {"keyword": {"$regex": search, "$options": "i"}},
-                    {"city": {"$regex": search, "$options": "i"}},
-                    {"state": {"$regex": search, "$options": "i"}},
-                    {"country": {"$regex": search, "$options": "i"}}
-                ]}
-            ]
-            
+            s_esc = re.escape(search)
+            query = {
+                "$and": [
+                    user_filter,
+                    {
+                        "$or": [
+                            {"keyword": {"$regex": s_esc, "$options": "i"}},
+                            {"city": {"$regex": s_esc, "$options": "i"}},
+                            {"state": {"$regex": s_esc, "$options": "i"}},
+                            {"country": {"$regex": s_esc, "$options": "i"}},
+                        ]
+                    },
+                ]
+            }
+
         cursor = raw_db["search_jobs"].find(query).sort("created_at", -1).skip(skip).limit(limit)
         items = []
         async for doc in cursor:
@@ -293,32 +544,29 @@ async def get_user_module_activity(
             doc["location"] = ", ".join(loc_parts) or "All Locations"
             doc["details"] = f"{doc.get('keyword', 'Search')} in {doc['location']} ({doc.get('completed_leads', 0)} leads gathered)"
             items.append(doc)
-            
-        total = await raw_db["search_jobs"].count_documents(query)
-        return sanitize_doc({
-            "items": items,
-            "total": total,
-            "skip": skip,
-            "limit": limit
-        })
 
-    # -------------------------------------------------------------
-    # 3. LEADS MODULE
-    # -------------------------------------------------------------
+        total = await raw_db["search_jobs"].count_documents(query)
+        return sanitize_mongo_doc({"items": items, "total": total, "skip": skip, "limit": limit})
+
     elif module == "leads":
         query = dict(user_filter)
         if search:
-            query["$and"] = [
-                user_filter,
-                {"$or": [
-                    {"name": {"$regex": search, "$options": "i"}},
-                    {"company_name": {"$regex": search, "$options": "i"}},
-                    {"phone": {"$regex": search, "$options": "i"}},
-                    {"email": {"$regex": search, "$options": "i"}},
-                    {"city": {"$regex": search, "$options": "i"}}
-                ]}
-            ]
-            
+            s_esc = re.escape(search)
+            query = {
+                "$and": [
+                    user_filter,
+                    {
+                        "$or": [
+                            {"name": {"$regex": s_esc, "$options": "i"}},
+                            {"company_name": {"$regex": s_esc, "$options": "i"}},
+                            {"phone": {"$regex": s_esc, "$options": "i"}},
+                            {"email": {"$regex": s_esc, "$options": "i"}},
+                            {"city": {"$regex": s_esc, "$options": "i"}},
+                        ]
+                    },
+                ]
+            }
+
         cursor = raw_db["leads"].find(query).sort("created_at", -1).skip(skip).limit(limit)
         items = []
         async for doc in cursor:
@@ -327,63 +575,50 @@ async def get_user_module_activity(
             doc["location"] = loc or doc.get("address") or "N/A"
             doc["details"] = f"{doc.get('name') or doc.get('company_name', 'Lead')} • {doc.get('phone') or doc.get('email') or 'No direct phone'}"
             items.append(doc)
-            
-        total = await raw_db["leads"].count_documents(query)
-        return sanitize_doc({
-            "items": items,
-            "total": total,
-            "skip": skip,
-            "limit": limit
-        })
 
-    # -------------------------------------------------------------
-    # 4. AI ANALYSIS MODULE
-    # -------------------------------------------------------------
+        total = await raw_db["leads"].count_documents(query)
+        return sanitize_mongo_doc({"items": items, "total": total, "skip": skip, "limit": limit})
+
     elif module == "ai":
         query = dict(user_filter)
         if search:
-            query["$and"] = [
-                user_filter,
-                {"$or": [
-                    {"website_url": {"$regex": search, "$options": "i"}},
-                    {"domain": {"$regex": search, "$options": "i"}}
-                ]}
-            ]
-            
+            s_esc = re.escape(search)
+            query = {
+                "$and": [
+                    user_filter,
+                    {
+                        "$or": [
+                            {"website_url": {"$regex": s_esc, "$options": "i"}},
+                            {"domain": {"$regex": s_esc, "$options": "i"}},
+                        ]
+                    },
+                ]
+            }
+
         cursor = raw_db["ai_analysis_jobs"].find(query).sort("created_at", -1).skip(skip).limit(limit)
         items = []
         async for doc in cursor:
-            # Lookup lead name if lead_id present
             lead_name = None
             if doc.get("lead_id"):
                 try:
                     lead_query = {"_id": ObjectId(doc["lead_id"])} if ObjectId.is_valid(doc["lead_id"]) else {"_id": doc["lead_id"]}
-                    l = await raw_db["leads"].find_one(lead_query, {"name": 1, "company_name": 1})
-                    if l:
-                        lead_name = l.get("name") or l.get("company_name")
+                    lead_doc = await raw_db["leads"].find_one(lead_query, {"name": 1, "company_name": 1})
+                    if lead_doc:
+                        lead_name = lead_doc.get("name") or lead_doc.get("company_name")
                 except Exception:
                     pass
-                    
+
             doc["lead_name"] = lead_name or doc.get("website_url") or "Analyzed Website"
             score = doc.get("overall_ai_score") or doc.get("ui_score") or doc.get("seo_score")
             doc["score"] = score
-            doc["details"] = f"{doc['lead_name']} (Score: {score}/100)" if score is not None else doc['lead_name']
+            doc["details"] = f"{doc['lead_name']} (Score: {score}/100)" if score is not None else doc["lead_name"]
             doc["status"] = doc.get("status", "COMPLETED")
             items.append(doc)
-            
-        total = await raw_db["ai_analysis_jobs"].count_documents(query)
-        return sanitize_doc({
-            "items": items,
-            "total": total,
-            "skip": skip,
-            "limit": limit
-        })
 
-    # -------------------------------------------------------------
-    # 5. EMAILS MODULE
-    # -------------------------------------------------------------
+        total = await raw_db["ai_analysis_jobs"].count_documents(query)
+        return sanitize_mongo_doc({"items": items, "total": total, "skip": skip, "limit": limit})
+
     elif module in ["emails", "email"]:
-        # Query email_ai_campaigns and email_campaigns
         cursor1 = raw_db["email_ai_campaigns"].find(user_filter).sort("created_at", -1).skip(skip).limit(limit)
         items = []
         async for doc in cursor1:
@@ -391,7 +626,7 @@ async def get_user_module_activity(
             doc["details"] = f"{doc['campaign_name']} - Subject: '{doc.get('subject', 'N/A')}' ({doc.get('sent_count', 0)} sent)"
             doc["status"] = doc.get("status", "COMPLETED")
             items.append(doc)
-            
+
         if len(items) < limit:
             cursor2 = raw_db["email_campaigns"].find(user_filter).sort("created_at", -1).skip(skip).limit(limit - len(items))
             async for doc in cursor2:
@@ -399,21 +634,12 @@ async def get_user_module_activity(
                 doc["details"] = f"{doc['campaign_name']} - Subject: '{doc.get('subject', 'N/A')}'"
                 doc["status"] = doc.get("status", "COMPLETED")
                 items.append(doc)
-                
-        total1 = await raw_db["email_ai_campaigns"].count_documents(user_filter)
-        total2 = await raw_db["email_campaigns"].count_documents(user_filter)
-        total = total1 + total2
-        
-        return sanitize_doc({
-            "items": items,
-            "total": total,
-            "skip": skip,
-            "limit": limit
-        })
 
-    # -------------------------------------------------------------
-    # 6. WHATSAPP MODULE
-    # -------------------------------------------------------------
+        total = (await raw_db["email_ai_campaigns"].count_documents(user_filter)) + (
+            await raw_db["email_campaigns"].count_documents(user_filter)
+        )
+        return sanitize_mongo_doc({"items": items, "total": total, "skip": skip, "limit": limit})
+
     elif module in ["whatsapp", "wa"]:
         cursor1 = raw_db["wa_ai_campaigns"].find(user_filter).sort("created_at", -1).skip(skip).limit(limit)
         items = []
@@ -422,7 +648,7 @@ async def get_user_module_activity(
             doc["details"] = f"{doc['campaign_name']} - Template: '{doc.get('template_name', 'General')}' ({doc.get('sent_count', 0)} sent)"
             doc["status"] = doc.get("status", "COMPLETED")
             items.append(doc)
-            
+
         if len(items) < limit:
             cursor2 = raw_db["wa_campaigns"].find(user_filter).sort("created_at", -1).skip(skip).limit(limit - len(items))
             async for doc in cursor2:
@@ -430,17 +656,10 @@ async def get_user_module_activity(
                 doc["details"] = f"{doc['campaign_name']} ({doc.get('sent_count', 0)} sent)"
                 doc["status"] = doc.get("status", "COMPLETED")
                 items.append(doc)
-                
-        total1 = await raw_db["wa_ai_campaigns"].count_documents(user_filter)
-        total2 = await raw_db["wa_campaigns"].count_documents(user_filter)
-        total = total1 + total2
-        
-        return sanitize_doc({
-            "items": items,
-            "total": total,
-            "skip": skip,
-            "limit": limit
-        })
 
-    else:
-        raise HTTPException(status_code=400, detail=f"Invalid activity module: {module}")
+        total = (await raw_db["wa_ai_campaigns"].count_documents(user_filter)) + (
+            await raw_db["wa_campaigns"].count_documents(user_filter)
+        )
+        return sanitize_mongo_doc({"items": items, "total": total, "skip": skip, "limit": limit})
+
+    raise HTTPException(status_code=400, detail=f"Invalid activity module: {module}")

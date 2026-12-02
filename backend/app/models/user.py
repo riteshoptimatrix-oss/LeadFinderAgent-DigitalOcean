@@ -1,14 +1,19 @@
 from typing import Optional, Any
-from pydantic import BaseModel, EmailStr, Field, field_validator, ConfigDict
+from pydantic import BaseModel, EmailStr, Field, field_validator, field_serializer, ConfigDict
 import re
 
 from enum import Enum
 
-from datetime import datetime
+from datetime import datetime, timezone
+from app.core.datetime_utils import format_utc_iso, parse_safe_utc_datetime
+
 
 class UserRole(str, Enum):
+    SUPER_ADMIN = "SUPER_ADMIN"
+    OWNER = "OWNER"
     ADMIN = "ADMIN"
     MANAGER = "MANAGER"
+    MEMBER = "MEMBER"
     VIEWER = "VIEWER"
     USER = "USER"
 
@@ -53,13 +58,38 @@ class UserBase(BaseModel):
     role: UserRole = UserRole.USER
     avatar: Optional[str] = None
     language: Optional[str] = "English (US)"
-    timezone: Optional[str] = "UTC-08:00 (Pacific Time)"
+    timezone: Optional[str] = "UTC"
+    tenant_id: Optional[str] = None
+    workspace_id: Optional[str] = None
+    is_platform_admin: bool = False
     is_active: bool = True
     is_superuser: bool = False
-    account_status: str = "Active"
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    account_status: str = "Enabled"
+    created_at: Optional[datetime] = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: Optional[datetime] = Field(default_factory=lambda: datetime.now(timezone.utc))
     last_login: Optional[datetime] = None
+    last_active_at: Optional[datetime] = None
+    invited_at: Optional[datetime] = None
+    invited_by: Optional[str] = None
+    auth_collection: Optional[str] = None
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def normalize_user_role(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            v_upper = v.strip().upper()
+            if v_upper in UserRole.__members__:
+                return UserRole[v_upper]
+        return v
+
+    @field_validator("created_at", "updated_at", "last_login", "last_active_at", "invited_at", mode="before")
+    @classmethod
+    def safe_parse_dates(cls, v: Any) -> Optional[datetime]:
+        return parse_safe_utc_datetime(v)
+
+    @field_serializer("created_at", "updated_at", "last_login", "last_active_at", "invited_at")
+    def serialize_utc_dates(self, v: Optional[datetime]) -> Optional[str]:
+        return format_utc_iso(v)
     
     # Password Reset
     password_reset_token_hash: Optional[str] = None
@@ -171,8 +201,11 @@ class AdminCreateUserRequest(BaseModel):
     country: Optional[str] = None
     state: Optional[str] = None
     role: UserRole = UserRole.USER
-    account_status: str = "Active"
+    account_status: str = "Enabled"
     is_active: bool = True
+    tenant_id: Optional[str] = None
+    workspace_id: Optional[str] = None
+    timezone: Optional[str] = None
     auto_leadfinder_access: Optional[bool] = False
     auto_leadfinder_keyword: Optional[str] = None
     auto_leadfinder_visibility: Optional[str] = "visible"
@@ -201,6 +234,9 @@ class AdminUpdateUserRequest(BaseModel):
     role: Optional[UserRole] = None
     account_status: Optional[str] = None
     is_active: Optional[bool] = None
+    tenant_id: Optional[str] = None
+    workspace_id: Optional[str] = None
+    timezone: Optional[str] = None
     password: Optional[str] = None
     auto_leadfinder_access: Optional[bool] = None
     auto_leadfinder_keyword: Optional[str] = None
@@ -218,4 +254,27 @@ class AdminUpdateUserRequest(BaseModel):
             if v_upper in UserRole.__members__:
                 return UserRole[v_upper]
         return v
+
+
+class AdminRoleUpdateRequest(BaseModel):
+    role: UserRole
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def normalize_role(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            v_upper = v.strip().upper()
+            if v_upper in UserRole.__members__:
+                return UserRole[v_upper]
+        return v
+
+
+class AdminStatusUpdateRequest(BaseModel):
+    account_status: str
+
+
+class WorkspaceSettingsUpdateRequest(BaseModel):
+    timezone: str
+    workspace_name: Optional[str] = None
+    tenant_id: Optional[str] = None
 

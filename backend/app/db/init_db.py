@@ -26,6 +26,11 @@ async def init_admin_user():
     try:
         user = await db["admins"].find_one({"email": admin_email})
         if user:
+            if not user.get("is_platform_admin"):
+                await db["admins"].update_one(
+                    {"_id": user["_id"]},
+                    {"$set": {"is_platform_admin": True, "updated_at": datetime.now(timezone.utc)}},
+                )
             logger.info(f"Admin user {admin_email} already exists in admins collection.")
             return
 
@@ -34,10 +39,12 @@ async def init_admin_user():
             "email": admin_email,
             "password_hash": hashed_password,
             "role": "admin",
+            "is_platform_admin": True,
             "is_active": True,
-            "created_at": datetime.utcnow(),
-            "updated_at": datetime.utcnow(),
-            "last_login": None
+            "created_at": datetime.now(timezone.utc),
+            "updated_at": datetime.now(timezone.utc),
+            "last_login": None,
+            "last_active_at": None,
         }
         
         await db["admins"].insert_one(admin_user)
@@ -68,35 +75,48 @@ async def init_demo_user():
         "email_automation_access": True,
         "whatsapp_automation_access": True,
         "is_active": True,
-        "account_status": "Active",
+        "account_status": "Enabled",
+        "is_platform_admin": False,
         "is_demo": True,
     }
 
     try:
         existing = await db["users"].find_one({"email": demo_email})
         if existing:
+            patch = {**demo_feature_flags, "updated_at": datetime.now(timezone.utc)}
+            if not existing.get("tenant_id"):
+                tid = str(existing["_id"])
+                patch["tenant_id"] = tid
+                patch["workspace_id"] = tid
             await db["users"].update_one(
                 {"_id": existing["_id"]},
-                {"$set": {**demo_feature_flags, "updated_at": datetime.utcnow()}},
+                {"$set": patch},
             )
             logger.info(f"Demo user {demo_email} already exists; ensured all demo feature flags are enabled.")
             return
 
+        from bson import ObjectId
         from app.services.email_provider_registry import build_user_provider_snapshot_async
         email_provider = await build_user_provider_snapshot_async(demo_email)
+        demo_oid = ObjectId()
+        demo_tid = str(demo_oid)
 
         demo_user = {
+            "_id": demo_oid,
             "email": demo_email,
             "hashed_password": security.get_password_hash(demo_password),
             "full_name": demo_name,
             "company_name": "LeadFinder Agent Demo",
             "role": "USER",
+            "tenant_id": demo_tid,
+            "workspace_id": demo_tid,
             "is_superuser": False,
             "email_provider": email_provider,
             **demo_feature_flags,
-            "created_at": datetime.utcnow(),
-            "updated_at": datetime.utcnow(),
+            "created_at": datetime.now(timezone.utc),
+            "updated_at": datetime.now(timezone.utc),
             "last_login": None,
+            "last_active_at": None,
         }
 
         await db["users"].insert_one(demo_user)
@@ -226,6 +246,9 @@ async def init_indexes():
     try:
         # Users
         await _create_index_safe(db["users"], "email", unique=True)
+        await _create_index_safe(db["users"], "tenant_id")
+        await _create_index_safe(db["users"], "workspace_id")
+        await _create_index_safe(db["users"], "last_active_at")
         
         # Leads
         await _create_index_safe(db["leads"], [("name", "text"), ("email", "text"), ("phone", "text")])
@@ -255,9 +278,11 @@ async def init_indexes():
         await db["searches"].create_index("user_id")
         
         # Audit Logs
-        await db["audit_logs"].create_index("user_id")
-        await db["audit_logs"].create_index("action")
-        await db["audit_logs"].create_index([("created_at", -1)])
+        await _create_index_safe(db["audit_logs"], "user_id")
+        await _create_index_safe(db["audit_logs"], "tenant_id")
+        await _create_index_safe(db["audit_logs"], [("tenant_id", 1), ("created_at", -1)])
+        await _create_index_safe(db["audit_logs"], "action")
+        await _create_index_safe(db["audit_logs"], [("created_at", -1)])
         
         # Activity Logs
         await db["activity_logs"].create_index("user_id")

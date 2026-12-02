@@ -26,6 +26,7 @@ import {
   MODAL_LABEL_CLASS,
   PRIMARY_PILL_BUTTON_CLASS,
   SECONDARY_PILL_BUTTON_CLASS,
+  getUserStatusValue,
 } from './userMeta';
 
 interface UserFormState {
@@ -38,6 +39,7 @@ interface UserFormState {
   state: string;
   role: string;
   account_status: string;
+  tenant_id: string;
   auto_leadfinder_access: boolean;
   auto_leadfinder_keyword: string;
   auto_leadfinder_visibility: string;
@@ -56,7 +58,8 @@ const INITIAL_FORM_STATE: UserFormState = {
   country: '',
   state: '',
   role: 'USER',
-  account_status: 'Active',
+  account_status: 'Enabled',
+  tenant_id: '',
   auto_leadfinder_access: false,
   auto_leadfinder_keyword: 'Travel Agency',
   auto_leadfinder_visibility: 'visible',
@@ -82,8 +85,8 @@ function buildInitialFormState(
       country: user.country || '',
       state: user.state || '',
       role: (user.role || 'USER').toUpperCase(),
-      account_status:
-        user.account_status || (user.is_active === false ? 'Suspended' : 'Active'),
+      account_status: getUserStatusValue(user),
+      tenant_id: user.tenant_id || user.workspace_id || '',
       auto_leadfinder_access: Boolean(user.auto_leadfinder_access),
       auto_leadfinder_keyword: isKutch
         ? 'Travel Agency'
@@ -174,6 +177,8 @@ function AccessToggleRow({
 export interface UserFormModalProps {
   mode: 'create' | 'edit';
   user?: AdminUserRecord | null;
+  isPlatformScope?: boolean;
+  callerRole?: string;
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
@@ -182,6 +187,8 @@ export interface UserFormModalProps {
 function UserFormModalContent({
   mode,
   user,
+  isPlatformScope = false,
+  callerRole = 'ADMIN',
   onClose,
   onSuccess,
 }: Omit<UserFormModalProps, 'isOpen'>) {
@@ -232,11 +239,19 @@ function UserFormModalContent({
     setIsLoading(true);
 
     try {
+      const normalizedStatus = formData.account_status === 'Active' ? 'Enabled' : formData.account_status;
       if (mode === 'create') {
-        await api.post('/admin/users', {
+        const createPayload: Record<string, unknown> = {
           ...formData,
-          is_active: formData.account_status === 'Active',
-        });
+          account_status: normalizedStatus,
+          is_active: normalizedStatus === 'Enabled',
+        };
+        if (!isPlatformScope || !formData.tenant_id.trim()) {
+          delete createPayload.tenant_id;
+        } else {
+          createPayload.tenant_id = formData.tenant_id.trim();
+        }
+        await api.post('/admin/users', createPayload);
         toast.success('User account created successfully!');
       } else {
         const targetId = user?._id || user?.id;
@@ -248,8 +263,8 @@ function UserFormModalContent({
           country: formData.country || null,
           state: formData.state || null,
           role: formData.role,
-          account_status: formData.account_status,
-          is_active: formData.account_status === 'Active',
+          account_status: normalizedStatus,
+          is_active: normalizedStatus === 'Enabled',
           auto_leadfinder_access: formData.auto_leadfinder_access,
           auto_leadfinder_keyword: isKutchUser
             ? 'Travel Agency'
@@ -262,6 +277,9 @@ function UserFormModalContent({
           email_automation_access: formData.email_automation_access,
           whatsapp_automation_access: formData.whatsapp_automation_access,
         };
+        if (isPlatformScope && formData.tenant_id.trim()) {
+          payload.tenant_id = formData.tenant_id.trim();
+        }
 
         if (formData.password.trim()) {
           payload.password = formData.password.trim();
@@ -471,10 +489,15 @@ function UserFormModalContent({
                 onChange={(e) => setFormData({ ...formData, role: e.target.value })}
                 className={`${MODAL_INPUT_CLASS} cursor-pointer`}
               >
-                <option value="USER">Member (Standard)</option>
+                {(isPlatformScope || callerRole.toUpperCase() === 'OWNER' || formData.role === 'OWNER') && (
+                  <option value="OWNER">Owner (Workspace Owner)</option>
+                )}
+                <option value="ADMIN">Admin (Workspace Admin)</option>
                 <option value="MANAGER">Manager</option>
+                <option value="MEMBER">Member</option>
+                {formData.role === 'USER' && <option value="USER">Member (Standard)</option>}
                 <option value="VIEWER">Viewer (Read-only)</option>
-                <option value="ADMIN">Admin</option>
+                {isPlatformScope && <option value="SUPER_ADMIN">Super Admin (Platform)</option>}
               </select>
             </div>
 
@@ -509,7 +532,7 @@ function UserFormModalContent({
               />
             </div>
 
-            <div className="sm:col-span-2">
+            <div className={isPlatformScope ? 'sm:col-span-1' : 'sm:col-span-2'}>
               <label htmlFor={`${formId}-status`} className={MODAL_LABEL_CLASS}>
                 Account Status
               </label>
@@ -520,12 +543,32 @@ function UserFormModalContent({
                 onChange={(e) => setFormData({ ...formData, account_status: e.target.value })}
                 className={`${MODAL_INPUT_CLASS} cursor-pointer`}
               >
-                <option value="Active">Active (Full workspace access)</option>
-                <option value="Pending">Pending (Awaiting activation)</option>
-                <option value="Inactive">Inactive (Deactivated)</option>
+                <option value="Enabled">Enabled (Permitted to log in)</option>
+                <option value="Invited">Invited / Pending (Awaiting activation)</option>
                 <option value="Suspended">Suspended (Blocked from login)</option>
               </select>
             </div>
+
+            {isPlatformScope && (
+              <div className="sm:col-span-1">
+                <label htmlFor={`${formId}-tenant`} className={MODAL_LABEL_CLASS}>
+                  Tenant ID{' '}
+                  <span className="text-slate-400 font-normal lowercase">(optional)</span>
+                </label>
+                <input
+                  id={`${formId}-tenant`}
+                  name="tenant_id"
+                  type="text"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={formData.tenant_id}
+                  onChange={(e) => setFormData({ ...formData, tenant_id: e.target.value })}
+                  placeholder="Blank creates isolated tenant"
+                  className={`${MODAL_INPUT_CLASS} font-mono text-xs`}
+                />
+              </div>
+            )}
           </div>
 
           {/* Module Access Permissions */}
@@ -758,6 +801,8 @@ function UserFormModalContent({
 export default function UserFormModal({
   mode,
   user,
+  isPlatformScope = false,
+  callerRole = 'ADMIN',
   isOpen,
   onClose,
   onSuccess,
@@ -772,6 +817,8 @@ export default function UserFormModal({
       key={instanceKey}
       mode={mode}
       user={user}
+      isPlatformScope={isPlatformScope}
+      callerRole={callerRole}
       onClose={onClose}
       onSuccess={onSuccess}
     />

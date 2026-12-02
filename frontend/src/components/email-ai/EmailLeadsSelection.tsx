@@ -856,6 +856,15 @@ export default function EmailLeadsSelection({ targetUserId }: { targetUserId?: s
     window.dispatchEvent(new CustomEvent('email-ai-workflow-sync'));
   }, [selectedIds, page, debouncedSearch, filters, sort, isMounted]);
 
+  // Clear local selection when Reset Setup is clicked in GuidedCampaignStepper
+  useEffect(() => {
+    const handleReset = () => {
+      setSelectedIds(new Set());
+    };
+    window.addEventListener('email-ai-workflow-reset', handleReset);
+    return () => window.removeEventListener('email-ai-workflow-reset', handleReset);
+  }, []);
+
   // Debounce search
   useEffect(() => {
     const timer = setTimeout(() => {

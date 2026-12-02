@@ -802,17 +802,29 @@ async def optiai_edit_template(
 
     current_subject = (payload.subject if payload.subject is not None else existing.get("subject")) or ""
     raw_html = payload.body_html if payload.body_html is not None else existing.get("body_html", "")
-    current_body = (payload.body_text or "").strip() or _html_to_plain_text(raw_html)
-    if not current_body:
-        raise HTTPException(status_code=400, detail="Existing template body is empty. Add some content before editing with OptiAI.")
+    current_body = (
+        (payload.body_text or "").strip()
+        or _html_to_plain_text(raw_html)
+        or (existing.get("body_text") or "").strip()
+    )
 
     try:
-        edited = await gemini_service.modify_email_template(
-            existing_subject=current_subject,
-            existing_body=current_body,
-            edit_instruction=payload.instruction.strip(),
-            open_visible=payload.open_browser,
-        )
+        if current_body:
+            edited = await gemini_service.modify_email_template(
+                existing_subject=current_subject,
+                existing_body=current_body,
+                edit_instruction=payload.instruction.strip(),
+                open_visible=payload.open_browser,
+            )
+        else:
+            # Template was blank (e.g. created via 'Create New Template'); generate directly from instruction
+            identity = await _resolve_user_sender_identity(db, current_user)
+            edited = await gemini_service.generate_email_template(
+                full_name=identity["full_name"],
+                company_name=identity["company_name"],
+                email_topic=payload.instruction.strip(),
+                open_visible=payload.open_browser,
+            )
     except TimeoutError as te:
         raise HTTPException(status_code=504, detail="OptiAI timed out waiting for Gemini. Please try again.") from te
     except Exception as ex:

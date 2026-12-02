@@ -10,6 +10,9 @@ import {
   Building2,
   User,
   Wand2,
+  ShieldCheck,
+  CheckCircle2,
+  Ban,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/src/lib/utils';
@@ -85,6 +88,8 @@ export default function OptiAITemplateModal({
       setEmailTopic('');
       setTemplateName('');
       setEditInstruction('');
+      // Silently pre-warm headless background browser while user types so generation starts immediately
+      api.post('/ai-content/session/start', { headless: true }).catch(() => {});
     }
   }, [isOpen, mode]);
 
@@ -293,6 +298,69 @@ export default function OptiAITemplateModal({
               </div>
             </>
           )}
+
+          {/* Professional Strict OptiAI Guide */}
+          <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" />
+                <span className="text-xs font-bold text-slate-900">
+                  {mode === 'create' ? 'Strict Email Writing Guide' : 'Strict Template Editing Guide'}
+                </span>
+              </div>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/80">
+                50–120 Words · Corporate Standard
+              </span>
+            </div>
+
+            {mode === 'create' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px]">
+                <div className="space-y-1.5">
+                  <div className="font-bold text-emerald-700 flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Required Input Rules
+                  </div>
+                  <ul className="space-y-1 text-slate-600 leading-relaxed">
+                    <li>• State <strong>Target Audience</strong> + <strong>Offer</strong> + <strong>1 clear CTA</strong>.</li>
+                    <li>• Sender Name &amp; Company are pulled from your DB profile.</li>
+                    <li>• Output follows Subject + Greeting + 1–2 short paragraphs.</li>
+                  </ul>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="font-bold text-rose-700 flex items-center gap-1">
+                    <Ban className="w-3.5 h-3.5 shrink-0" /> Strictly Avoid
+                  </div>
+                  <ul className="space-y-1 text-slate-600 leading-relaxed">
+                    <li>• No misleading subjects (e.g. &ldquo;Re:&rdquo;, &ldquo;Urgent&rdquo;) or ALL CAPS.</li>
+                    <li>• No unverified stats, guarantees, or spammy links.</li>
+                    <li>• Review placeholders &amp; include opt-out before sending.</li>
+                  </ul>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[11px]">
+                <div className="space-y-1.5">
+                  <div className="font-bold text-emerald-700 flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Editing Rules
+                  </div>
+                  <ul className="space-y-1 text-slate-600 leading-relaxed">
+                    <li>• Specify exact change: <strong>Tone</strong>, <strong>Length</strong>, <strong>Subject</strong>, or <strong>CTA</strong>.</li>
+                    <li>• Merge tags (e.g. <code>{'{{business_name}}'}</code>) remain preserved.</li>
+                    <li>• Automatically increments and saves template version.</li>
+                  </ul>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="font-bold text-rose-700 flex items-center gap-1">
+                    <Ban className="w-3.5 h-3.5 shrink-0" /> Strictly Avoid
+                  </div>
+                  <ul className="space-y-1 text-slate-600 leading-relaxed">
+                    <li>• Avoid vague prompts like &ldquo;fix it&rdquo; without direction.</li>
+                    <li>• Do not request fake urgency, clickbait, or false claims.</li>
+                    <li>• Always preview variables before launching campaigns.</li>
+                  </ul>
+                </div>
+              </div>
+            )}
+          </div>
 
           {/* Footer Buttons */}
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">

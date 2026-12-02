@@ -321,12 +321,29 @@ def test_parse_generated_email_template_and_optiai_routes():
         'We help growing U.S. agencies automate verified lead outreach without hurting inbox placement.\n\n'
         'Best regards,\n'
         'Ritesh Gajjar\n'
-        'OptiMatrix'
+        'OptiMatrix\n\n'
+        'How would you like to continue?\n'
+        'Open in draft editor\n'
+        'Open in Gmail'
     )
     parsed = parse_generated_email_template(raw)
     assert parsed["subject"] == "Quick question on your Q2 outreach"
     assert "Here is your email:" not in parsed["body_text"]
-    assert "<p>Hi [Recipient Name],</p>" in parsed["body_html"]
+    assert "Open in draft editor" not in parsed["body_text"]
+    assert "Open in Gmail" not in parsed["body_text"]
+    assert "{{owner_name}}" in parsed["body_text"]
+    assert "<p style=" in parsed["body_html"]
+    assert "Hi {{owner_name}}," in parsed["body_html"]
+
+    from app.services.email_ai.smtp_worker import EmailAIQueueWorker
+    worker = EmailAIQueueWorker(db=None)
+    rendered = worker._replace_variables(
+        "Hi {{owner_name}}, welcome to {{business_name}}!",
+        {"business_name": "Strive HB"},
+    )
+    assert rendered == "Hi Strive HB, welcome to Strive HB!"
+    rendered_fallback = worker._replace_variables("Hi [Recipient Name],", {})
+    assert rendered_fallback == "Hi there,"
 
     uid = ObjectId()
     fake_db = _FakeDB()
@@ -381,3 +398,15 @@ def test_parse_generated_email_template_and_optiai_routes():
         lib_resp = client.get("/api/v1/email-ai/templates")
         assert lib_resp.status_code == 200
         assert any(t["_id"] == tpl_id and t["version"] == 2 for t in lib_resp.json())
+
+        # Verify optiai-edit works even on a blank template (falls back to generate instead of 400)
+        blank_tpl = client.post(
+            "/api/v1/email-ai/templates",
+            json={"name": "Blank Template", "subject": "", "body_html": "", "body_text": ""},
+        ).json()
+        blank_edit_resp = client.post(
+            f"/api/v1/email-ai/templates/{blank_tpl['_id']}/optiai-edit",
+            json={"instruction": "Write a short cold email about SEO audits", "subject": "", "body_html": ""},
+        )
+        assert blank_edit_resp.status_code == 200
+        assert blank_edit_resp.json()["subject"] == "Partnering with {{business_name}}"

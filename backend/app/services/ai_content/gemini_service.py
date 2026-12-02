@@ -142,18 +142,59 @@ def parse_generated_email_template(raw_text: str, fallback_topic: str = "") -> D
     while body_lines and not body_lines[0].strip():
         body_lines.pop(0)
 
+    # Strip Gemini Web email draft UI footer ("How would you like to continue?", "Open in draft editor", "Open in Gmail", etc.)
+    gemini_ui_footer_markers = {
+        "how would you like to continue?",
+        "open in draft editor",
+        "open in gmail",
+        "draft in gmail",
+        "export to docs",
+        "open in docs",
+        "share & export",
+        "copy code",
+        "show drafts",
+        "modify response",
+    }
+    for idx, line in enumerate(body_lines):
+        if line.strip().lower() == "how would you like to continue?":
+            body_lines = body_lines[:idx]
+            break
+    while body_lines and (
+        not body_lines[-1].strip()
+        or body_lines[-1].strip().lower() in gemini_ui_footer_markers
+    ):
+        body_lines.pop()
+
     body_text = "\n".join(body_lines).strip()
+    # Automatically convert common bracket placeholders into live merge variables for dynamic campaign personalization
+    recipient_replacements = (
+        (r"\[Recipient(?:'s)?\s+Name\]", "{{owner_name}}"),
+        (r"\[First\s+Name\]", "{{owner_name}}"),
+        (r"\[Client\s+Name\]", "{{owner_name}}"),
+        (r"\[Lead\s+Name\]", "{{owner_name}}"),
+        (r"\[Contact\s+Name\]", "{{owner_name}}"),
+        (r"\[Company(?:'s)?\s+Name\]", "{{business_name}}"),
+        (r"\[Business(?:'s)?\s+Name\]", "{{business_name}}"),
+        (r"\[Recipient\s+Company\]", "{{business_name}}"),
+    )
+    for pat, var_tag in recipient_replacements:
+        body_text = re.sub(pat, var_tag, body_text, flags=re.IGNORECASE)
+
     if not subject:
         topic_clean = (fallback_topic or "Business Inquiry").strip()
         subject = (topic_clean[:65] + "...") if len(topic_clean) > 65 else topic_clean
+    else:
+        for pat, var_tag in recipient_replacements:
+            subject = re.sub(pat, var_tag, subject, flags=re.IGNORECASE)
 
-    # Convert plain text paragraphs to clean <p> HTML blocks for the rich editor
+    # Convert plain text paragraphs to clean email-safe <p> HTML blocks with comfortable spacing
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n", body_text) if p.strip()]
     html_parts = []
-    for para in paragraphs:
+    for idx, para in enumerate(paragraphs):
         escaped = html_lib.escape(para).replace("\n", "<br />")
-        html_parts.append(f"<p>{escaped}</p>")
-    body_html = "\n".join(html_parts) if html_parts else f"<p>{html_lib.escape(body_text)}</p>"
+        margin_css = "0" if idx == len(paragraphs) - 1 else "0 0 12px 0"
+        html_parts.append(f'<p style="margin: {margin_css}; line-height: 1.6;">{escaped}</p>')
+    body_html = "\n".join(html_parts) if html_parts else f'<p style="margin: 0; line-height: 1.6;">{html_lib.escape(body_text)}</p>'
 
     return {
         "subject": subject,
@@ -322,11 +363,19 @@ class GeminiBrowserService:
                 self._page = await self._context.new_page()
 
             # Set default timeout
-            self._page.set_default_timeout(45000)
+            self._page.set_default_timeout(30000)
 
             logger.info("Navigating to https://gemini.google.com/app...")
-            await self._page.goto("https://gemini.google.com/app", wait_until="networkidle", timeout=45000)
-            await asyncio.sleep(2)
+            await self._page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=30000)
+            # Wait directly for the editable prompt textbox instead of slow networkidle + sleep(2)
+            try:
+                await self._page.wait_for_selector(
+                    'div[role="textbox"][contenteditable="true"], rich-textarea div.ql-editor, div[role="textbox"], div.ql-editor, textarea',
+                    state="visible",
+                    timeout=15000,
+                )
+            except Exception:
+                await asyncio.sleep(0.5)
 
     async def _check_login_status(self) -> bool:
         """Determines if the Gemini session has an active Google account login."""
@@ -479,23 +528,32 @@ class GeminiBrowserService:
                 # Ensure we are on the app page
                 if "gemini.google.com/app" not in page.url:
                     logger.info("Navigating back to https://gemini.google.com/app...")
-                    await page.goto("https://gemini.google.com/app", wait_until="networkidle", timeout=45000)
-                    await asyncio.sleep(2)
+                    await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=30000)
 
-                # Count existing model responses before submitting
-                existing_responses = await page.query_selector_all('message-content, .model-response-text, div.markdown')
-                initial_count = len(existing_responses)
-
-                # Locate prompt editor
+                # Locate prompt editor first (using combined selector for zero fallback delay)
                 editor = await self._locate_prompt_input(page)
                 if not editor:
                     raise RuntimeError("Could not locate Gemini prompt input field. The Gemini UI may have changed.")
 
-                # Clear and input prompt
+                # Count existing model responses and capture previous text to detect strictly new output
+                existing_responses = await page.query_selector_all('message-content, .model-response-text, div.markdown')
+                initial_count = len(existing_responses)
+                previous_last_text = ""
+                if existing_responses:
+                    try:
+                        previous_last_text = self._clean_gemini_output((await existing_responses[-1].inner_text()).strip())
+                    except Exception:
+                        previous_last_text = ""
+
+                # Clear and input prompt quickly (fallback to keyboard.insert_text if element rejects .fill)
                 await editor.click()
-                await asyncio.sleep(0.3)
-                await editor.fill(prompt)
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(0.08)
+                try:
+                    await editor.fill(prompt)
+                except Exception:
+                    await page.keyboard.press("Control+A")
+                    await page.keyboard.insert_text(prompt)
+                await asyncio.sleep(0.15)
 
                 # Submit prompt
                 submitted = await self._submit_prompt(page)
@@ -505,7 +563,7 @@ class GeminiBrowserService:
                 logger.info("Prompt submitted successfully. Awaiting Gemini response...")
 
                 # Wait for response generation and extract
-                extracted_text = await self._await_and_extract_response(page, initial_count)
+                extracted_text = await self._await_and_extract_response(page, initial_count, previous_last_text)
                 if not extracted_text:
                     raise RuntimeError("Gemini generated an empty response.")
 
@@ -522,21 +580,20 @@ class GeminiBrowserService:
                 raise e
 
     async def _locate_prompt_input(self, page: Page):
-        """Reliably finds the prompt editor on Gemini."""
-        selectors = [
-            'div[role="textbox"]',
-            'rich-textarea div.ql-editor',
-            'rich-textarea',
-            'div.ql-editor',
+        """Reliably finds the actual editable prompt input on Gemini (never the outer rich-textarea wrapper)."""
+        combined_selector = (
+            'div[role="textbox"][contenteditable="true"], '
+            'rich-textarea div.ql-editor, '
+            'div[role="textbox"], '
+            'div.ql-editor, '
             'textarea'
-        ]
-        for sel in selectors:
-            try:
-                el = await page.wait_for_selector(sel, state="visible", timeout=7000)
-                if el:
-                    return el
-            except Exception:
-                continue
+        )
+        try:
+            el = await page.wait_for_selector(combined_selector, state="visible", timeout=15000)
+            if el:
+                return el
+        except Exception:
+            pass
         return None
 
     async def _submit_prompt(self, page: Page) -> bool:
@@ -565,41 +622,42 @@ class GeminiBrowserService:
             logger.warning(f"Fallback enter key submission failed: {e}")
             return False
 
-    async def _await_and_extract_response(self, page: Page, initial_count: int, timeout_sec: int = 60) -> str:
+    async def _await_and_extract_response(
+        self,
+        page: Page,
+        initial_count: int,
+        previous_last_text: str = "",
+        timeout_sec: int = 60,
+    ) -> str:
         """
-        Polls for response generation, waiting until the new response is stable and complete.
+        Polls rapidly (250ms) for response generation until streaming stops and text stabilizes.
         """
         start_time = asyncio.get_event_loop().time()
         last_text = ""
         stable_iterations = 0
-        min_stable_required = 3  # 3 consecutive seconds of stability
+        min_stable_required = 2  # 2 * 0.25s = 0.5s stability after stop button disappears
 
         while (asyncio.get_event_loop().time() - start_time) < timeout_sec:
-            # Check if stop button is active (indicates streaming in progress)
             stop_btn = await page.query_selector('button[aria-label*="Stop"], button.stop-button')
-            
-            # Query all model response containers
             responses = await page.query_selector_all('message-content, .model-response-text, div.markdown')
-            
-            if len(responses) > initial_count or responses:
+
+            if responses and (len(responses) > initial_count or initial_count == 0):
                 latest = responses[-1]
                 raw_text = (await latest.inner_text()).strip()
                 cleaned_text = self._clean_gemini_output(raw_text)
 
-                if cleaned_text:
+                if cleaned_text and (len(responses) > initial_count or cleaned_text != previous_last_text):
                     if cleaned_text == last_text:
                         stable_iterations += 1
-                        # If text has not changed and stop button is gone, generation is complete!
                         if stable_iterations >= min_stable_required and not stop_btn:
-                            logger.info(f"Response finalized in {asyncio.get_event_loop().time() - start_time:.1f}s")
+                            logger.info(f"Response finalized in {asyncio.get_event_loop().time() - start_time:.2f}s")
                             return cleaned_text
                     else:
                         stable_iterations = 0
                         last_text = cleaned_text
 
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(0.25)
 
-        # If timeout reached but we have stable text, return it
         if last_text:
             logger.warning("Reached maximum wait time, returning last captured response.")
             return last_text

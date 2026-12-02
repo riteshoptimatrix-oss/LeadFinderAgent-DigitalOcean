@@ -22,6 +22,11 @@ import {
   ResponsiveContainer,
   BarChart,
   Bar,
+  AreaChart,
+  Area,
+  PieChart,
+  Pie,
+  Cell,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -113,6 +118,16 @@ export default function EmailAnalyticsDashboard({ targetUserId }: { targetUserId
   const hasTrendActivity = trends.some(
     (d) => (d.accepted || 0) + (d.delivered || 0) + (d.bounced || 0) + (d.rejected || 0) + (d.failed || 0) > 0
   );
+  const hasEngagementActivity = trends.some(
+    (d) => (d.accepted || 0) + (d.opened || 0) + (d.replied || 0) > 0
+  );
+  const outcomeSlices = [
+    { name: 'Accepted by SMTP', value: acceptedByProvider, color: '#2563eb' },
+    { name: 'Hard Bounced', value: hardBounced, color: '#e11d48' },
+    { name: 'Soft Bounced', value: softBounced, color: '#fb7185' },
+    { name: 'Rejected', value: rejectedCount, color: '#f59e0b' },
+    { name: 'Failed', value: failedCount, color: '#64748b' },
+  ].filter((s) => s.value > 0);
 
   return (
     <div className="space-y-5">
@@ -327,6 +342,163 @@ export default function EmailAnalyticsDashboard({ targetUserId }: { targetUserId
           </div>
         )}
       </div>
+
+      {/* 2 Real-Data Graphs in One Section: Engagement Trend + Dispatch Outcome Breakdown */}
+      <section aria-label="Engagement and outcome analytics" className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* Graph 1: Dated Engagement Trend (Accepted vs Opened vs Replied) */}
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col">
+          <div className="mb-4">
+            <h3 className="text-sm font-bold text-slate-900">Engagement Trend ({days} Days)</h3>
+            <p className="text-xs text-slate-500">
+              Daily SMTP accepted emails compared with tracked opens and IMAP replies.
+            </p>
+          </div>
+
+          {hasEngagementActivity ? (
+            <div className="h-60 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={trends} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="engAccepted" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#2563eb" stopOpacity={0.22} />
+                      <stop offset="95%" stopColor="#2563eb" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="engOpened" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.25} />
+                      <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="engReplied" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#6366f1" stopOpacity={0.25} />
+                      <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                  <XAxis
+                    dataKey="date"
+                    tick={{ fontSize: 11, fill: '#64748b' }}
+                    tickFormatter={(val: string) => val.slice(5)}
+                  />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} />
+                  <Tooltip
+                    contentStyle={{
+                      borderRadius: '12px',
+                      border: '1px solid #e2e8f0',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '12px' }} />
+                  <Area
+                    type="monotone"
+                    dataKey="accepted"
+                    name="Accepted"
+                    stroke="#2563eb"
+                    strokeWidth={2}
+                    fillOpacity={1}
+                    fill="url(#engAccepted)"
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="opened"
+                    name="Opened"
+                    stroke="#10b981"
+                    strokeWidth={2}
+                    fillOpacity={1}
+                    fill="url(#engOpened)"
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="replied"
+                    name="Replied"
+                    stroke="#6366f1"
+                    strokeWidth={2}
+                    fillOpacity={1}
+                    fill="url(#engReplied)"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <div className="h-60 rounded-xl bg-slate-50/70 border border-slate-200/70 flex flex-col items-center justify-center text-center px-4">
+              <Eye className="w-6 h-6 text-slate-400 mb-2" />
+              <p className="text-xs font-bold text-slate-700">No engagement trend data yet</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Dated opens and replies will populate here once campaigns dispatch.
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Graph 2: Dispatch Outcome Breakdown (Donut + Exact Denominator) */}
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col">
+          <div className="flex items-start justify-between gap-2 mb-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Dispatch Outcome Breakdown</h3>
+              <p className="text-xs text-slate-500">
+                Exact proportion across {totalAttempted.toLocaleString()} eligible attempts ({days}D).
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-50 text-slate-600 border border-slate-200/80 shrink-0">
+              {acceptedByProvider} / {totalAttempted} Accepted
+            </span>
+          </div>
+
+          {outcomeSlices.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center flex-1">
+              <div className="sm:col-span-7 h-56 relative">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={outcomeSlices}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={56}
+                      outerRadius={82}
+                      paddingAngle={2}
+                    >
+                      {outcomeSlices.map((slice) => (
+                        <Cell key={slice.name} fill={slice.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      contentStyle={{
+                        borderRadius: '12px',
+                        border: '1px solid #e2e8f0',
+                        fontSize: '12px',
+                      }}
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                  <span className="text-lg font-black text-slate-900">{acceptanceRate.toFixed(1)}%</span>
+                  <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Accepted</span>
+                </div>
+              </div>
+
+              <div className="sm:col-span-5 space-y-2">
+                {outcomeSlices.map((slice) => (
+                  <div key={slice.name} className="flex items-center justify-between text-xs p-2 rounded-xl bg-slate-50/70 border border-slate-200/60">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: slice.color }} />
+                      <span className="font-medium text-slate-700 truncate">{slice.name}</span>
+                    </div>
+                    <span className="font-bold text-slate-900 ml-2">{slice.value.toLocaleString()}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="h-60 rounded-xl bg-slate-50/70 border border-slate-200/70 flex flex-col items-center justify-center text-center px-4">
+              <Activity className="w-6 h-6 text-slate-400 mb-2" />
+              <p className="text-xs font-bold text-slate-700">No dispatch outcomes recorded</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Outcome ratios (accepted, bounced, rejected, failed) appear after your first send.
+              </p>
+            </div>
+          )}
+        </div>
+      </section>
 
       {/* E-Mail Engagement Tracker (Live) */}
       <div className="bg-white p-5 rounded-2xl border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">

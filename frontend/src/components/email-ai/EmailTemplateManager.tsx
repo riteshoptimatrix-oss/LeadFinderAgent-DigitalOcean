@@ -84,6 +84,12 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
   const [selectedSmtpId, setSelectedSmtpId] = useState<string>('');
   const [customRelayName, setCustomRelayName] = useState<string>('');
   const [isSendingTest, setIsSendingTest] = useState(false);
+  const isDirtyRef = useRef(false);
+
+  const updateUserForm = useCallback((updater: any) => {
+    isDirtyRef.current = true;
+    setFormData(updater);
+  }, []);
 
   // Available SMTP accounts for test dispatch
   const { data: smtpProfiles = [] } = useQuery({
@@ -213,9 +219,24 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
   });
 
   // Mutations
+  const upsertTemplateInCache = useCallback((tpl: Template) => {
+    const qKey = ['email-ai-templates', targetUserId || 'self'];
+    queryClient.setQueryData<Template[]>(qKey, (prev = []) => {
+      const idx = prev.findIndex((item) => item._id === tpl._id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = tpl;
+        return next;
+      }
+      return [tpl, ...prev];
+    });
+  }, [queryClient, targetUserId]);
+
   const createMutation = useMutation({
     mutationFn: async (data: any) => await api.post('/email-ai/templates', data),
     onSuccess: (res) => {
+      isDirtyRef.current = false;
+      upsertTemplateInCache(res.data);
       queryClient.invalidateQueries({ queryKey: ['email-ai-templates'] });
       setActiveTemplateId(res.data._id);
       toast.success('Template created successfully');
@@ -224,7 +245,11 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
 
   const updateMutation = useMutation({
     mutationFn: async ({ id, data }: { id: string, data: any }) => await api.put(`/email-ai/templates/${id}`, data),
-    onSuccess: () => {
+    onSuccess: (res) => {
+      isDirtyRef.current = false;
+      if (res?.data?._id) {
+        upsertTemplateInCache(res.data);
+      }
       queryClient.invalidateQueries({ queryKey: ['email-ai-templates'] });
     }
   });
@@ -255,20 +280,19 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
     }
   });
 
-  // Auto-save logic
+  // Auto-save logic (only triggers after actual user edits, never during initial/AI template hydration)
   useEffect(() => {
-    if (!activeTemplateId) return;
+    if (!activeTemplateId || !activeTemplate || !isDirtyRef.current) return;
 
-    // Check if form actually changed from activeTemplate
     if (
-      activeTemplate &&
-      (formData.name !== activeTemplate.name ||
-        formData.subject !== activeTemplate.subject ||
-        formData.body_html !== activeTemplate.body_html ||
-        formData.category !== activeTemplate.category ||
-        formData.language !== activeTemplate.language)
+      formData.name !== activeTemplate.name ||
+      formData.subject !== activeTemplate.subject ||
+      formData.body_html !== activeTemplate.body_html ||
+      formData.category !== activeTemplate.category ||
+      formData.language !== activeTemplate.language
     ) {
       const timer = setTimeout(() => {
+        if (!isDirtyRef.current) return;
         updateMutation.mutate({ id: activeTemplateId, data: formData });
       }, 1500);
       return () => clearTimeout(timer);
@@ -305,9 +329,10 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
     }
   };
 
-  // Sync active template to form
+  // Sync active template to form (never reset to blank while waiting for a newly created template to hydrate)
   useEffect(() => {
     if (activeTemplate) {
+      isDirtyRef.current = false;
       setFormData({
         name: activeTemplate.name,
         subject: activeTemplate.subject,
@@ -318,7 +343,8 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
       if (editorRef.current && !htmlMode) {
         editorRef.current.innerHTML = activeTemplate.body_html || '';
       }
-    } else {
+    } else if (!activeTemplateId) {
+      isDirtyRef.current = false;
       setFormData({
         name: 'New Template',
         subject: '',
@@ -330,23 +356,23 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
         editorRef.current.innerHTML = '';
       }
     }
-  }, [activeTemplateId, htmlMode]);
+  }, [activeTemplateId, activeTemplate?._id, activeTemplate?.version, activeTemplate?.updated_at, htmlMode]);
 
   // Editor Actions
   const execCommand = (cmd: string, val: string | undefined = undefined) => {
     document.execCommand(cmd, false, val);
     if (editorRef.current) {
-      setFormData(prev => ({ ...prev, body_html: editorRef.current!.innerHTML }));
+      updateUserForm((prev: any) => ({ ...prev, body_html: editorRef.current!.innerHTML }));
     }
   };
 
   const insertVariable = (key: string, target: 'subject' | 'body') => {
     const variable = `{{${key}}}`;
     if (target === 'subject') {
-      setFormData(prev => ({ ...prev, subject: prev.subject + variable }));
+      updateUserForm((prev: any) => ({ ...prev, subject: prev.subject + variable }));
     } else {
       if (htmlMode) {
-        setFormData(prev => ({ ...prev, body_html: prev.body_html + variable }));
+        updateUserForm((prev: any) => ({ ...prev, body_html: prev.body_html + variable }));
       } else {
         execCommand('insertText', variable);
       }
@@ -357,7 +383,7 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
     let newHtml = '';
     if (htmlMode) {
       newHtml = (formData.body_html || '') + '\n' + html;
-      setFormData(prev => ({ ...prev, body_html: newHtml }));
+      updateUserForm((prev: any) => ({ ...prev, body_html: newHtml }));
     } else {
       if (editorRef.current) {
         editorRef.current.focus();
@@ -373,10 +399,10 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
           editorRef.current.innerHTML = (editorRef.current.innerHTML || '') + '\n' + html;
         }
         newHtml = editorRef.current.innerHTML;
-        setFormData(prev => ({ ...prev, body_html: newHtml }));
+        updateUserForm((prev: any) => ({ ...prev, body_html: newHtml }));
       } else {
         newHtml = (formData.body_html || '') + '\n' + html;
-        setFormData(prev => ({ ...prev, body_html: newHtml }));
+        updateUserForm((prev: any) => ({ ...prev, body_html: newHtml }));
       }
     }
 
@@ -391,7 +417,7 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
 
   const handleEditorInput = () => {
     if (editorRef.current) {
-      setFormData(prev => ({ ...prev, body_html: editorRef.current!.innerHTML }));
+      updateUserForm((prev: any) => ({ ...prev, body_html: editorRef.current!.innerHTML }));
     }
   };
 
@@ -401,8 +427,10 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
     let rendered = html;
     if (sampleLead) {
       Object.keys(sampleLead).forEach(key => {
+        const val = sampleLead[key] || (key === 'owner_name' ? (sampleLead.business_name || 'there') : '');
+        if (!val) return;
         const regex = new RegExp(`{{${key}}}`, 'g');
-        rendered = rendered.replace(regex, `<span style="background-color: #e0f2fe; color: #0369a1; padding: 0 4px; border-radius: 4px; font-weight: 500;">${sampleLead[key]}</span>`);
+        rendered = rendered.replace(regex, `<span style="background-color: #e0f2fe; color: #0369a1; padding: 0 4px; border-radius: 4px; font-weight: 500;">${val}</span>`);
       });
     }
     // Highlight unresolved variables
@@ -648,15 +676,15 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
               )}
 
               <div className="flex-none p-5 border-b border-slate-100 bg-slate-50/50">
-                <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center justify-between gap-4 mb-4">
                   <input
                     type="text"
                     value={formData.name}
-                    onChange={e => setFormData({ ...formData, name: e.target.value })}
-                    className="text-lg font-bold text-slate-900 bg-transparent border-b border-transparent hover:border-slate-300 focus:border-blue-500 focus:outline-none transition-colors px-1 py-0.5 -ml-1"
+                    onChange={e => updateUserForm({ ...formData, name: e.target.value })}
+                    className="flex-1 min-w-0 text-lg font-bold text-slate-900 bg-transparent border-b border-transparent hover:border-slate-300 focus:border-blue-500 focus:outline-none transition-colors px-1 py-0.5 -ml-1"
                     placeholder="Template Name"
                   />
-                  <div className="flex items-center gap-2 text-xs text-slate-500">
+                  <div className="flex items-center gap-2 text-xs text-slate-500 shrink-0">
                     <span className="flex items-center gap-1"><History className="w-3.5 h-3.5" /> v{activeTemplate.version}</span>
                     <span className="w-1 h-1 rounded-full bg-slate-300" />
                     <span>{activeTemplate.language}</span>
@@ -670,7 +698,7 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
                       <input
                         type="text"
                         value={formData.subject}
-                        onChange={e => setFormData({ ...formData, subject: e.target.value })}
+                        onChange={e => updateUserForm({ ...formData, subject: e.target.value })}
                         placeholder="e.g. Quick question regarding {{business_name}}"
                         className="w-full px-4 py-2 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 pr-24 shadow-sm"
                       />
@@ -797,7 +825,7 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
                 {htmlMode ? (
                   <textarea
                     value={formData.body_html}
-                    onChange={e => setFormData({ ...formData, body_html: e.target.value })}
+                    onChange={e => updateUserForm({ ...formData, body_html: e.target.value })}
                     className="w-full h-full min-h-[300px] resize-none focus:outline-none font-mono text-sm text-slate-600 bg-slate-50 p-4 rounded-xl border border-slate-200"
                     placeholder="<p>Write your HTML here...</p>"
                   />
@@ -806,7 +834,7 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
                     ref={editorRef}
                     contentEditable
                     onInput={handleEditorInput}
-                    className="w-full min-h-[300px] focus:outline-none prose prose-sm max-w-none text-slate-800 prose-p:leading-relaxed prose-a:text-blue-600"
+                    className="w-full min-h-[300px] focus:outline-none prose prose-sm max-w-none text-slate-800 leading-relaxed [&_p]:mb-3 [&_p:last-child]:mb-0 prose-a:text-blue-600"
                     data-placeholder="Start typing your email content here..."
                   />
                 )}
@@ -905,7 +933,7 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
                   {/* Email Body */}
                   <div className="flex-1 p-4 overflow-auto">
                     <div
-                      className="prose prose-xs max-w-none text-slate-800"
+                      className="prose prose-xs max-w-none text-slate-800 leading-relaxed [&_p]:mb-3 [&_p:last-child]:mb-0"
                       dangerouslySetInnerHTML={{ __html: renderPreview(formData.body_html) }}
                     />
                   </div>
@@ -1053,8 +1081,10 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
             : null
         }
         onSuccess={(saved) => {
-          queryClient.invalidateQueries({ queryKey: ['email-ai-templates'] });
+          isDirtyRef.current = false;
           if (saved?._id) {
+            upsertTemplateInCache(saved);
+            queryClient.invalidateQueries({ queryKey: ['email-ai-templates'] });
             setActiveTemplateId(saved._id);
             localStorage.setItem('email_selected_template', saved._id);
             window.dispatchEvent(new CustomEvent('email-ai-workflow-sync'));

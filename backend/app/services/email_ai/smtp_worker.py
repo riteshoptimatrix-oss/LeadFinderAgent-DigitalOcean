@@ -921,16 +921,18 @@ class EmailAIQueueWorker:
         if not text:
             return ""
         now = datetime.now()
+        eff_business = lead.get("business_name") or lead.get("company_name") or lead.get("name") or ""
+        eff_owner = lead.get("owner_name") or lead.get("contact_name") or eff_business or "there"
         mapping = {
-            "{{business_name}}": lead.get("business_name", ""),
-            "{{owner_name}}": lead.get("owner_name", ""),
-            "{{email}}": lead.get("email", ""),
-            "{{phone}}": lead.get("phone", ""),
+            "{{business_name}}": eff_business or "your team",
+            "{{owner_name}}": eff_owner,
+            "{{email}}": lead.get("email") or lead.get("primary_email") or "",
+            "{{phone}}": lead.get("phone") or lead.get("whatsapp_number") or "",
             "{{website}}": lead.get("website", ""),
             "{{city}}": lead.get("city", ""),
             "{{state}}": lead.get("state", ""),
             "{{country}}": lead.get("country", ""),
-            "{{industry}}": lead.get("industry", ""),
+            "{{industry}}": lead.get("industry") or lead.get("category") or "",
             "{{address}}": lead.get("address", ""),
             "{{ai_score}}": str(lead.get("ai_score", "")),
             "{{current_date}}": now.strftime("%B %d, %Y"),
@@ -938,6 +940,9 @@ class EmailAIQueueWorker:
         }
         for k, v in mapping.items():
             text = text.replace(k, str(v) if v else "")
+        # Also replace any legacy static bracket placeholders if present
+        text = re.sub(r"\[(?:Recipient(?:'s)?|First|Client|Lead|Contact)\s+Name\]", str(eff_owner), text, flags=re.IGNORECASE)
+        text = re.sub(r"\[(?:Company|Business)(?:'s)?\s+Name\]", str(eff_business or "your team"), text, flags=re.IGNORECASE)
         return text
 
     async def _update_job_status(self, job_id: ObjectId, status: str, error: str = None):

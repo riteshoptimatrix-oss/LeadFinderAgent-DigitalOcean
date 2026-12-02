@@ -10,6 +10,7 @@ import {
   AlertCircle,
   ArrowRight,
   HelpCircle,
+  RotateCcw,
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 
@@ -25,6 +26,7 @@ interface GuidedCampaignStepperProps {
   hasActiveSender: boolean;
   onSelectStep: (step: WorkflowTabId) => void;
   onConfigureSender: () => void;
+  onResetWorkflow?: () => void;
 }
 
 const STATUS_BADGE_STYLES: Record<StepStatus, string> = {
@@ -42,10 +44,12 @@ export default function GuidedCampaignStepper({
   hasActiveSender,
   onSelectStep,
   onConfigureSender,
+  onResetWorkflow,
 }: GuidedCampaignStepperProps) {
   const isStep1Done = selectedLeadsCount > 0;
   const isStep2Done = isStep1Done && Boolean(selectedTemplateId);
   const isStep3Done = isStep2Done && hasActiveCampaign;
+  const hasAnyProgress = isStep1Done || Boolean(selectedTemplateId) || hasActiveCampaign;
 
   const currentStepNumber =
     activeStep === 'leads' ? 1 :
@@ -160,16 +164,29 @@ export default function GuidedCampaignStepper({
           </p>
         </div>
 
-        {!hasActiveSender && (
-          <button
-            type="button"
-            onClick={onConfigureSender}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 transition-colors cursor-pointer self-start sm:self-auto"
-          >
-            <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
-            <span>Sender Setup Required</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {!hasActiveSender && (
+            <button
+              type="button"
+              onClick={onConfigureSender}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 transition-colors cursor-pointer"
+            >
+              <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+              <span>Sender Setup Required</span>
+            </button>
+          )}
+          {onResetWorkflow && hasAnyProgress && (
+            <button
+              type="button"
+              onClick={onResetWorkflow}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-50/80 hover:bg-slate-100 text-slate-700 hover:text-slate-900 border border-slate-200/80 transition-colors cursor-pointer"
+              title="Clear selected recipients & template and restart from Step 1"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
+              <span>Reset Setup</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* 3-Step Cards */}

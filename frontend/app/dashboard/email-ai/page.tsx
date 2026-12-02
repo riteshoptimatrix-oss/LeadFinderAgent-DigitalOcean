@@ -187,6 +187,24 @@ export default function EmailAIPage() {
     setActiveTab(targetTab);
   };
 
+  const handleResetWorkflow = useCallback(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem('email_selected_leads');
+        localStorage.removeItem('email_selected_template');
+        localStorage.removeItem('email_active_campaign');
+        window.dispatchEvent(new CustomEvent('email-ai-workflow-reset'));
+        window.dispatchEvent(new CustomEvent('email-ai-workflow-sync'));
+      }
+    } catch {}
+    setSelectedLeadsCount(0);
+    setSelectedTemplateId('');
+    if (activeTab === 'templates' || activeTab === 'campaigns' || activeTab === 'live') {
+      setActiveTab('leads');
+    }
+    toast.info('Campaign setup reset. You can start fresh from Step 1.');
+  }, [activeTab]);
+
   // Verify user-wise access permission
   const { data: userProfile, isLoading: isProfileLoading } = useQuery({
     queryKey: ['userProfile'],
@@ -531,6 +549,7 @@ export default function EmailAIPage() {
           hasActiveSender={hasActiveSender}
           onSelectStep={(step) => handleTabClick(step)}
           onConfigureSender={() => router.push('/dashboard/settings?tab=email')}
+          onResetWorkflow={handleResetWorkflow}
         />
       )}
 

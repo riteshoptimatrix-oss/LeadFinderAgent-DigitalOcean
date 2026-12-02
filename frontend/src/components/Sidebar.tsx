@@ -24,6 +24,7 @@ import {
 import { cn } from '@/src/lib/utils';
 import { useAuthStore } from '@/src/features/auth/store';
 import { useSidebarStore } from '@/src/lib/sidebarStore';
+import { isWorkspaceAdminRole } from '@/src/components/admin/userMeta';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 
@@ -86,10 +87,11 @@ export default function Sidebar() {
     refetchOnWindowFocus: false,
   });
 
-  const isAdmin =
-    user?.role?.toLowerCase() === 'admin' ||
-    userProfile?.role?.toLowerCase() === 'admin' ||
-    userProfile?.is_superuser === true;
+  const isAdmin = isWorkspaceAdminRole(
+    userProfile?.role || user?.role,
+    userProfile?.is_superuser,
+    userProfile?.is_platform_admin
+  );
 
   const userEmail = (user?.email || userProfile?.email || '')?.toLowerCase();
   const isKutchTourGuide = userEmail === 'kutchtourguide@gmail.com';

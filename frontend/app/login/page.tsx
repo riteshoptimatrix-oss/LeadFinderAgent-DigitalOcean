@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuthStore } from '@/src/features/auth/store';
+import { isWorkspaceAdminRole } from '@/src/components/admin/userMeta';
 import api from '@/src/lib/axios';
 import { AxiosError } from 'axios';
 import { Eye, EyeOff, Mail, Lock, ArrowRight, AlertTriangle } from 'lucide-react';
@@ -73,13 +74,16 @@ export default function LoginPage() {
       const meRes = await api.get('/auth/me', {
         headers: { Authorization: `Bearer ${access_token}` }
       });
-      // Fallback to role from 'me' response if backend response didn't include it (legacy support)
-      const userRole = role || meRes.data.role || 'user';
-      const userPayload = { id: meRes.data.id || meRes.data._id, email: meRes.data.email || email, role: userRole };
+      const userRole = meRes.data?.role || role || 'USER';
+      const userPayload = {
+        id: meRes.data.id || meRes.data._id,
+        email: meRes.data.email || email,
+        role: userRole,
+      };
 
       login(userPayload, access_token, refresh_token, rememberMe);
 
-      if (userRole === 'admin' || userRole === 'ADMIN') {
+      if (isWorkspaceAdminRole(userRole, meRes.data?.is_superuser, meRes.data?.is_platform_admin)) {
         router.push('/dashboard/admin/user-activity');
       } else {
         router.push('/dashboard');

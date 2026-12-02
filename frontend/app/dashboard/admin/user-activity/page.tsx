@@ -2,28 +2,39 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 import { useAuthStore } from '@/src/features/auth/store';
 import { getErrorMessage } from '@/src/lib/utils';
+import {
+  WORKSPACE_TIMEZONE_OPTIONS,
+  getTimezoneShortCode,
+  normalizeWorkspaceTimezone,
+} from '@/src/lib/dateUtils';
 import UserDetailPanel from '@/components/admin/UserDetailPanel';
 import CreateUserModal from '@/src/components/admin/CreateUserModal';
 import EditUserModal from '@/src/components/admin/EditUserModal';
 import DeleteUserDialog from '@/src/components/admin/DeleteUserDialog';
 import DeactivateUserDialog from '@/src/components/admin/DeactivateUserDialog';
+import RoleChangeModal from '@/src/components/admin/RoleChangeModal';
 import UsersFilterBar from '@/src/components/admin/UsersFilterBar';
+import AuditEventsSection from '@/src/components/admin/AuditEventsSection';
 import {
   AVATAR_PALETTES,
   AdminUserRecord,
   PRIMARY_PILL_BUTTON_CLASS,
   formatUserDate,
+  formatUserDateTime,
+  formatUserDateTooltip,
   getPaginationPages,
   getUserId,
   getUserInitials,
+  getUserPresenceMeta,
   getUserRoleKey,
   getUserRoleMeta,
   getUserStatusMeta,
   getUserStatusValue,
+  isWorkspaceAdminRole,
 } from '@/src/components/admin/userMeta';
 import {
   Activity,
@@ -41,11 +52,16 @@ import {
   Trash2,
   AlertCircle,
   RotateCcw,
+  Shield,
+  ShieldCheck,
+  Globe,
+  FileSearch,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
 export default function UserActivityPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const authUser = useAuthStore((state) => state.user);
 
   const { data: userProfile, isLoading: profileLoading } = useQuery({
@@ -60,8 +76,12 @@ export default function UserActivityPage() {
     },
   });
 
-  const userRole = (userProfile?.role || authUser?.role || '')?.toLowerCase();
-  const isAdmin = userRole === 'admin' || userProfile?.is_superuser === true;
+  const callerRole = String(userProfile?.role || authUser?.role || '').toUpperCase();
+  const isAdmin = isWorkspaceAdminRole(
+    userProfile?.role || authUser?.role,
+    userProfile?.is_superuser,
+    userProfile?.is_platform_admin
+  );
 
   useEffect(() => {
     if (!profileLoading && !isAdmin) {
@@ -69,14 +89,19 @@ export default function UserActivityPage() {
     }
   }, [isAdmin, profileLoading, router]);
 
+  // View Section Tabs (Users & Presence vs. Searchable Audit Events)
+  const [activeSection, setActiveSection] = useState<'users' | 'audit'>('users');
+
   // Filters, View Mode & Pagination
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [presenceFilter, setPresenceFilter] = useState('ALL');
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
+  const [updatingTimezone, setUpdatingTimezone] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -89,6 +114,7 @@ export default function UserActivityPage() {
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [selectedUserForEdit, setSelectedUserForEdit] = useState<AdminUserRecord | null>(null);
+  const [selectedUserForRole, setSelectedUserForRole] = useState<AdminUserRecord | null>(null);
   const [selectedUserForDelete, setSelectedUserForDelete] = useState<AdminUserRecord | null>(null);
   const [deactivateTarget, setDeactivateTarget] = useState<AdminUserRecord | null>(null);
   const [updatingStatusUserId, setUpdatingStatusUserId] = useState<string | null>(null);
@@ -119,7 +145,17 @@ export default function UserActivityPage() {
     };
   }, [openRowMenuId]);
 
-  // Fetch Dashboard Activity Stats (preserving existing 30s auto-refresh)
+  // Fetch Workspace Settings (Timezone & Tenant Scope)
+  const { data: workspaceSettings, refetch: refetchWorkspace } = useQuery({
+    queryKey: ['admin-workspace-settings'],
+    queryFn: async () => {
+      const res = await api.get('/admin/users/workspace/settings');
+      return res.data;
+    },
+    enabled: isAdmin,
+  });
+
+  // Fetch Dashboard Activity Stats (strictly tenant-scoped on backend unless Platform Super-Admin)
   const {
     data: stats,
     isLoading: loadingStats,
@@ -143,7 +179,15 @@ export default function UserActivityPage() {
     refetch: refetchUsers,
     isRefetching: refetchingUsers,
   } = useQuery({
-    queryKey: ['admin-users', debouncedSearch, roleFilter, statusFilter, page, limit],
+    queryKey: [
+      'admin-users',
+      debouncedSearch,
+      roleFilter,
+      statusFilter,
+      presenceFilter,
+      page,
+      limit,
+    ],
     queryFn: async () => {
       const res = await api.get('/admin/users', {
         params: {
@@ -152,6 +196,7 @@ export default function UserActivityPage() {
           search: debouncedSearch.trim() || undefined,
           role: roleFilter !== 'ALL' ? roleFilter : undefined,
           status: statusFilter !== 'ALL' ? statusFilter : undefined,
+          presence: presenceFilter !== 'ALL' ? presenceFilter : undefined,
         },
       });
       return res.data;
@@ -159,9 +204,42 @@ export default function UserActivityPage() {
     enabled: isAdmin,
   });
 
+  const isPlatformScope = Boolean(
+    stats?.is_platform_scope ??
+      usersData?.is_platform_scope ??
+      workspaceSettings?.is_platform_scope ??
+      userProfile?.is_platform_admin
+  );
+
+  const workspaceTimezone = normalizeWorkspaceTimezone(
+    workspaceSettings?.timezone ||
+      usersData?.workspace_timezone ||
+      stats?.workspace_timezone ||
+      userProfile?.timezone
+  );
+
+  const handleTimezoneChange = async (newTz: string) => {
+    setUpdatingTimezone(true);
+    try {
+      await api.put('/admin/users/workspace/settings', { timezone: newTz });
+      toast.success(`Workspace timezone updated to ${newTz}`);
+      await Promise.all([
+        refetchWorkspace(),
+        refetchUsers(),
+        refetchStats(),
+        queryClient.invalidateQueries({ queryKey: ['admin-audit-logs'] }),
+      ]);
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err, 'Failed to update workspace timezone.'));
+    } finally {
+      setUpdatingTimezone(false);
+    }
+  };
+
   const handleRefresh = () => {
     refetchStats();
     refetchUsers();
+    refetchWorkspace();
   };
 
   const handleClearAllFilters = () => {
@@ -169,6 +247,7 @@ export default function UserActivityPage() {
     setDebouncedSearch('');
     setRoleFilter('ALL');
     setStatusFilter('ALL');
+    setPresenceFilter('ALL');
     setPage(1);
   };
 
@@ -183,37 +262,37 @@ export default function UserActivityPage() {
     }
     const rect = triggerEl.getBoundingClientRect();
     const spaceBelow = window.innerHeight - rect.bottom;
-    setRowMenuDirection(spaceBelow < 200 ? 'up' : 'down');
+    setRowMenuDirection(spaceBelow < 230 ? 'up' : 'down');
     rowMenuContainerRef.current = containerEl;
     setOpenRowMenuId(menuKey);
   };
 
-  const handleUpdateActiveStatus = async (
+  const handleUpdateAccountStatus = async (
     targetUser: AdminUserRecord,
-    activate: boolean
+    enable: boolean
   ) => {
     const targetId = getUserId(targetUser);
     if (!targetId) return;
 
     setUpdatingStatusUserId(targetId);
     try {
-      await api.put(`/admin/users/${targetId}`, {
-        account_status: activate ? 'Active' : 'Inactive',
-        is_active: activate,
+      await api.patch(`/admin/users/${targetId}/status`, {
+        account_status: enable ? 'Enabled' : 'Suspended',
       });
       toast.success(
-        activate
-          ? `${targetUser.email} has been activated.`
-          : `${targetUser.email} has been deactivated.`
+        enable
+          ? `${targetUser.email} has been enabled.`
+          : `${targetUser.email} has been suspended.`
       );
       setDeactivateTarget(null);
       refetchUsers();
       refetchStats();
+      queryClient.invalidateQueries({ queryKey: ['admin-audit-logs'] });
     } catch (err: unknown) {
       toast.error(
         getErrorMessage(
           err,
-          activate ? 'Failed to activate user.' : 'Failed to deactivate user.'
+          enable ? 'Failed to enable user.' : 'Failed to suspend user.'
         )
       );
     } finally {
@@ -225,19 +304,9 @@ export default function UserActivityPage() {
     return null;
   }
 
-  const rawUsersList: AdminUserRecord[] = usersData?.items || [];
-  const systemAdminEmails = ['info@optiinfo.com'];
-  const usersList = rawUsersList.filter((u) => {
-    const email = (u.email || '').toLowerCase().trim();
-    const name = (u.full_name || '').toLowerCase().trim();
-    if (systemAdminEmails.includes(email)) return false;
-    if (name === 'system administrator' && (u.role || '').toUpperCase() === 'ADMIN')
-      return false;
-    return true;
-  });
-  const excludedCount = rawUsersList.length - usersList.length;
-  const totalUsers = Math.max(0, (usersData?.total || 0) - excludedCount);
-  const totalPages = Math.ceil(totalUsers / limit) || 1;
+  const usersList: AdminUserRecord[] = usersData?.items || [];
+  const totalUsers: number = usersData?.total ?? usersList.length;
+  const totalPages = Math.max(1, Math.ceil(totalUsers / limit));
 
   const currentAdminEmail = (authUser?.email || userProfile?.email || '')
     .toLowerCase()
@@ -245,44 +314,47 @@ export default function UserActivityPage() {
   const currentAdminId = authUser?.id || userProfile?.id || userProfile?._id;
 
   const hasFiltersActive =
-    Boolean(searchTerm.trim()) || roleFilter !== 'ALL' || statusFilter !== 'ALL';
+    Boolean(searchTerm.trim()) ||
+    roleFilter !== 'ALL' ||
+    statusFilter !== 'ALL' ||
+    presenceFilter !== 'ALL';
 
   const summaryCards = [
     {
       key: 'total',
-      label: 'Total Users',
+      label: isPlatformScope ? 'Platform Users' : 'Workspace Users',
       value: stats?.total_users ?? totalUsers,
       dot: 'bg-blue-600',
       valueClass: 'text-slate-900',
       clickable: true,
     },
     {
-      key: 'active_today',
-      label: 'Active Today',
-      value: stats?.active_users_today ?? 0,
-      dot: 'bg-emerald-500',
+      key: 'online',
+      label: 'Online Now',
+      value: stats?.online_users ?? 0,
+      dot: 'bg-emerald-500 animate-pulse',
       valueClass: 'text-emerald-800',
       clickable: false,
     },
     {
-      key: 'logged_in',
-      label: 'Logged In',
-      value: stats?.logged_in_users ?? 0,
-      dot: 'bg-indigo-500',
-      valueClass: 'text-indigo-800',
-      clickable: false,
-    },
-    {
-      key: 'searches',
-      label: 'Total Searches',
-      value: stats?.total_searches ?? 0,
+      key: 'recent',
+      label: 'Recently Active',
+      value: stats?.recently_active_users ?? stats?.active_users_today ?? 0,
       dot: 'bg-sky-500',
       valueClass: 'text-sky-800',
       clickable: false,
     },
     {
+      key: 'searches',
+      label: isPlatformScope ? 'Platform Searches' : 'Workspace Searches',
+      value: stats?.total_searches ?? 0,
+      dot: 'bg-indigo-500',
+      valueClass: 'text-indigo-800',
+      clickable: false,
+    },
+    {
       key: 'leads',
-      label: 'Total Leads',
+      label: isPlatformScope ? 'Platform Leads' : 'Workspace Leads',
       value: stats?.total_leads ?? 0,
       dot: 'bg-teal-500',
       valueClass: 'text-teal-800',
@@ -304,11 +376,12 @@ export default function UserActivityPage() {
     menuScope: 'table' | 'grid' | 'mobile',
     isCurrentAdmin: boolean,
     roleKey: string,
-    isUserActive: boolean
+    isEnabled: boolean
   ) => {
     const menuKey = `${menuScope}:${userId}`;
     const isOpen = openRowMenuId === menuKey;
-    const isProtected = isCurrentAdmin || roleKey === 'ADMIN';
+    const isProtectedOwner = roleKey === 'OWNER' && !isPlatformScope && callerRole !== 'OWNER';
+    const isSelfOrPlatform = isCurrentAdmin || roleKey === 'SUPER_ADMIN';
     const isStatusBusy = updatingStatusUserId === userId;
 
     return (
@@ -337,7 +410,7 @@ export default function UserActivityPage() {
         {isOpen && (
           <div
             role="menu"
-            className={`absolute right-0 w-44 bg-white border border-slate-200 rounded-xl shadow-lg p-1 z-40 text-left animate-in fade-in zoom-in-95 duration-100 ${
+            className={`absolute right-0 w-48 bg-white border border-slate-200 rounded-xl shadow-lg p-1 z-40 text-left animate-in fade-in zoom-in-95 duration-100 ${
               rowMenuDirection === 'up' ? 'bottom-full mb-1' : 'top-full mt-1'
             }`}
           >
@@ -354,23 +427,40 @@ export default function UserActivityPage() {
               <span>View Activity</span>
             </button>
 
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpenRowMenuId(null);
-                setSelectedUserForEdit(u);
-              }}
-              className="w-full text-left px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer"
-            >
-              <Pencil className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
-              <span>Edit User</span>
-            </button>
+            {!isProtectedOwner && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenRowMenuId(null);
+                    setSelectedUserForEdit(u);
+                  }}
+                  className="w-full text-left px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+                  <span>Edit User</span>
+                </button>
 
-            {!isProtected && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenRowMenuId(null);
+                    setSelectedUserForRole(u);
+                  }}
+                  className="w-full text-left px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer"
+                >
+                  <Shield className="w-3.5 h-3.5 text-indigo-600" aria-hidden="true" />
+                  <span>Change Role</span>
+                </button>
+              </>
+            )}
+
+            {!isSelfOrPlatform && !isProtectedOwner && (
               <>
                 <hr className="my-1 border-slate-100" />
-                {isUserActive ? (
+                {isEnabled ? (
                   <button
                     type="button"
                     role="menuitem"
@@ -382,7 +472,7 @@ export default function UserActivityPage() {
                     className="w-full text-left px-3 py-1.5 text-xs font-medium text-amber-700 hover:bg-amber-50 rounded-lg flex items-center gap-2 cursor-pointer disabled:opacity-40"
                   >
                     <UserX className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
-                    <span>Deactivate</span>
+                    <span>Suspend</span>
                   </button>
                 ) : (
                   <button
@@ -391,12 +481,12 @@ export default function UserActivityPage() {
                     disabled={isStatusBusy}
                     onClick={() => {
                       setOpenRowMenuId(null);
-                      handleUpdateActiveStatus(u, true);
+                      handleUpdateAccountStatus(u, true);
                     }}
                     className="w-full text-left px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 rounded-lg flex items-center gap-2 cursor-pointer disabled:opacity-40"
                   >
                     <UserCheck className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-                    <span>Activate</span>
+                    <span>Enable</span>
                   </button>
                 )}
 
@@ -422,14 +512,14 @@ export default function UserActivityPage() {
 
   return (
     <div className="w-full space-y-5 pb-12">
-      {/* TOP HEADER (Exact 1:1 Match with Leads Page & Mail Sender) */}
-      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      {/* TOP HEADER (Matches Leads Page & Mail Sender) */}
+      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
         <div className="flex items-center gap-3.5">
           <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center shrink-0">
             <Activity className="w-4 h-4" aria-hidden="true" />
           </div>
           <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-lg lg:text-xl font-bold text-slate-900 tracking-tight">
                 User Activity
               </h1>
@@ -437,14 +527,45 @@ export default function UserActivityPage() {
                 <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
                 {(stats?.total_users ?? totalUsers).toLocaleString()} Users
               </span>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                  isPlatformScope
+                    ? 'bg-purple-50 text-purple-700 border-purple-200'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                }`}
+              >
+                <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+                {isPlatformScope ? 'Platform Scope · All Tenants' : 'Workspace Scope · Tenant Isolated'}
+              </span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Monitor registered users, active sessions, generated leads, and per-user activity logs.
+              Monitor account access, live session presence, workspace activity, and audit events ({getTimezoneShortCode(workspaceTimezone)}).
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-end">
+          {/* Workspace Timezone Selector */}
+          <div className="inline-flex items-center gap-1.5 bg-slate-50/80 border border-slate-200/80 rounded-full px-3 py-1.5 text-xs">
+            <Globe className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+            <label htmlFor="workspace-timezone-select" className="sr-only">
+              Workspace Timezone
+            </label>
+            <select
+              id="workspace-timezone-select"
+              disabled={updatingTimezone}
+              value={workspaceTimezone}
+              onChange={(e) => handleTimezoneChange(e.target.value)}
+              className="bg-transparent font-semibold text-slate-700 outline-none cursor-pointer disabled:opacity-50"
+            >
+              {WORKSPACE_TIMEZONE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <button
             type="button"
             onClick={handleRefresh}
@@ -471,7 +592,7 @@ export default function UserActivityPage() {
         </div>
       </div>
 
-      {/* ACTIVITY SUMMARY CARDS (Exact 1:1 Match with Leads Page Summary Strip) */}
+      {/* ACTIVITY SUMMARY CARDS */}
       <section aria-label="User activity summary" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         {summaryCards.map((card) =>
           card.clickable ? (
@@ -479,13 +600,15 @@ export default function UserActivityPage() {
               key={card.key}
               type="button"
               onClick={() => {
+                setActiveSection('users');
                 setRoleFilter('ALL');
                 setStatusFilter('ALL');
+                setPresenceFilter('ALL');
                 setPage(1);
               }}
-              title="Show all registered users"
+              title="Show all scoped users"
               className={`text-left rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer shadow-2xs hover:shadow-xs ${
-                roleFilter === 'ALL' && statusFilter === 'ALL'
+                roleFilter === 'ALL' && statusFilter === 'ALL' && presenceFilter === 'ALL'
                   ? 'ring-2 ring-blue-500/25 border-blue-400 bg-blue-50/30'
                   : 'border-slate-200 bg-white text-slate-900 hover:border-slate-300'
               }`}
@@ -521,598 +644,677 @@ export default function UserActivityPage() {
         )}
       </section>
 
-      {/* SEARCH & FILTER BAR (Exact 1:1 Match with LeadsFilterBar) */}
-      <UsersFilterBar
-        searchTerm={searchTerm}
-        onSearchChange={(val) => {
-          setSearchTerm(val);
-          setPage(1);
-        }}
-        roleFilter={roleFilter}
-        onRoleFilterChange={(val) => {
-          setRoleFilter(val);
-          setPage(1);
-        }}
-        statusFilter={statusFilter}
-        onStatusFilterChange={(val) => {
-          setStatusFilter(val);
-          setPage(1);
-        }}
-        viewMode={viewMode}
-        onViewModeChange={setViewMode}
-        totalUsers={totalUsers}
-        visibleCount={usersList.length}
-        isLoading={loadingUsers}
-        onClearAll={handleClearAllFilters}
-      />
+      {/* SECTION TABS (Mail Sender Pill Navigation Style: Users & Presence | Audit Events) */}
+      <div className="bg-white border border-slate-200/70 rounded-2xl p-1.5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] inline-flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => setActiveSection('users')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+            activeSection === 'users'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+          }`}
+        >
+          <Users className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Users &amp; Live Presence</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSection('audit')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+            activeSection === 'audit'
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+          }`}
+        >
+          <FileSearch className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Audit Events</span>
+        </button>
+      </div>
 
-      {/* MAIN CONTENT */}
-      {loadingUsers ? (
-        viewMode === 'list' ? (
-          <div className="bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-hidden">
-            <div className="hidden md:block">
-              <div className="bg-slate-50/95 border-b border-slate-200 px-4 py-3 grid grid-cols-7 gap-4">
-                {Array.from({ length: 7 }).map((_, i) => (
-                  <div key={i} className="h-3 bg-slate-200/80 rounded animate-pulse" />
-                ))}
-              </div>
-              <div className="divide-y divide-slate-100">
-                {Array.from({ length: 6 }).map((_, idx) => (
-                  <div
-                    key={idx}
-                    className="px-4 py-4 grid grid-cols-7 gap-4 items-center animate-pulse"
-                  >
-                    <div className="col-span-2 flex items-center gap-3">
-                      <div className="w-9 h-9 rounded-lg bg-slate-200/80 shrink-0" />
-                      <div className="space-y-1.5 flex-1">
-                        <div className="h-3.5 bg-slate-200/80 rounded w-32" />
-                        <div className="h-2.5 bg-slate-100 rounded w-44" />
-                      </div>
-                    </div>
-                    <div className="h-5 bg-slate-200/70 rounded-full w-16" />
-                    <div className="h-5 bg-slate-200/70 rounded-full w-16" />
-                    <div className="h-3 bg-slate-200/70 rounded w-24" />
-                    <div className="h-3 bg-slate-200/70 rounded w-20" />
-                    <div className="h-7 bg-slate-200/70 rounded-lg w-24 ml-auto" />
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="md:hidden p-4 space-y-3">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <div
-                  key={i}
-                  className="h-28 rounded-xl border border-slate-200 bg-slate-50/60 animate-pulse"
-                />
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 animate-pulse">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div
-                key={i}
-                className="h-48 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs"
-              />
-            ))}
-          </div>
-        )
-      ) : isUsersError ? (
-        <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-rose-200 shadow-2xs text-center px-4">
-          <AlertCircle className="w-11 h-11 text-rose-400 mb-3" aria-hidden="true" />
-          <h3 className="text-base font-bold text-slate-800">Unable to load user activity</h3>
-          <p className="text-sm text-slate-500 mt-1 max-w-sm">
-            Something went wrong while fetching registered users. Please try again.
-          </p>
-          <button
-            type="button"
-            onClick={handleRefresh}
-            className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs font-semibold transition-colors cursor-pointer"
-          >
-            Retry
-          </button>
-        </div>
-      ) : usersList.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-slate-200 shadow-2xs text-center px-4">
-          <Users className="w-12 h-12 text-slate-300 mb-3" aria-hidden="true" />
-          <h3 className="text-base font-bold text-slate-800">No users found</h3>
-          <p className="text-sm text-slate-400 mt-1 max-w-xs">
-            {hasFiltersActive
-              ? 'Try adjusting your search query or clearing your active filters.'
-              : 'Click "+ Add User" to add the first user account.'}
-          </p>
-          {hasFiltersActive ? (
-            <button
-              type="button"
-              onClick={handleClearAllFilters}
-              className="mt-4 px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-full text-xs font-bold transition-colors inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Clear All Filters</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setIsCreateOpen(true)}
-              className={`mt-4 ${PRIMARY_PILL_BUTTON_CLASS}`}
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Add User</span>
-            </button>
-          )}
-        </div>
+      {activeSection === 'audit' ? (
+        <AuditEventsSection workspaceTimezone={workspaceTimezone} tenantUsers={usersList} />
       ) : (
         <>
-          {/* DESKTOP TABLE VIEW */}
-          {viewMode === 'list' ? (
-            <div className="hidden md:block bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-visible">
-              <div
-                tabIndex={0}
-                role="region"
-                aria-label="User activity table"
-                className="w-full focus:outline-none"
-              >
-                <table className="w-full text-left border-separate border-spacing-0">
-                  <caption className="sr-only">
-                    Registered platform users and their activity logs
-                  </caption>
-                  <thead className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                    <tr>
-                      <th scope="col" className="px-4 py-3 w-[25%] border-b border-slate-200 rounded-tl-2xl">
-                        User
-                      </th>
-                      <th scope="col" className="px-3 py-3 w-[11%] border-b border-slate-200">
-                        Role
-                      </th>
-                      <th scope="col" className="px-3 py-3 w-[12%] border-b border-slate-200">
-                        Status
-                      </th>
-                      <th scope="col" className="px-3 py-3 w-[18%] border-b border-slate-200">
-                        Company &amp; Location
-                      </th>
-                      <th scope="col" className="px-3 py-3 w-[11%] border-b border-slate-200">
-                        Registered
-                      </th>
-                      <th scope="col" className="px-3 py-3 w-[11%] border-b border-slate-200">
-                        Last Login
-                      </th>
-                      <th scope="col" className="px-4 py-3 w-[12%] text-right border-b border-slate-200 rounded-tr-2xl">
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 bg-white">
-                    {usersList.map((u, idx) => {
-                      const userId = getUserId(u);
-                      const isCurrentAdmin =
-                        String(userId) === String(currentAdminId) ||
-                        (Boolean(currentAdminEmail) &&
-                          (u.email || '').toLowerCase().trim() === currentAdminEmail);
-                      const initial = getUserInitials(u);
-                      const palette = AVATAR_PALETTES[idx % AVATAR_PALETTES.length];
-                      const roleKey = getUserRoleKey(u);
-                      const roleMeta = getUserRoleMeta(u.role);
-                      const statusVal = getUserStatusValue(u);
-                      const statusMeta = getUserStatusMeta(statusVal);
-                      const isUserActive =
-                        statusVal.toLowerCase() === 'active' && u.is_active !== false;
-                      const isPanelOpen = selectedUserId === userId;
+          {/* SEARCH & FILTER BAR */}
+          <UsersFilterBar
+            searchTerm={searchTerm}
+            onSearchChange={(val) => {
+              setSearchTerm(val);
+              setPage(1);
+            }}
+            roleFilter={roleFilter}
+            onRoleFilterChange={(val) => {
+              setRoleFilter(val);
+              setPage(1);
+            }}
+            statusFilter={statusFilter}
+            onStatusFilterChange={(val) => {
+              setStatusFilter(val);
+              setPage(1);
+            }}
+            presenceFilter={presenceFilter}
+            onPresenceFilterChange={(val) => {
+              setPresenceFilter(val);
+              setPage(1);
+            }}
+            showPlatformRoles={isPlatformScope}
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
+            totalUsers={totalUsers}
+            visibleCount={usersList.length}
+            isLoading={loadingUsers}
+            onClearAll={handleClearAllFilters}
+          />
 
-                      return (
-                        <tr
-                          key={userId}
-                          onClick={() => setSelectedUserId(userId)}
-                          className={`group transition-colors cursor-pointer ${
-                            isPanelOpen ? 'bg-blue-50/60' : 'hover:bg-slate-50/80'
-                          }`}
-                        >
-                          {/* 1. User */}
-                          <td className="px-4 py-3.5 align-top">
-                            <div className="flex items-start gap-2.5">
-                              <div
-                                className={`w-9 h-9 rounded-lg flex items-center justify-center font-bold text-xs border ${palette} shrink-0 mt-0.5`}
-                              >
-                                {initial}
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="font-semibold text-slate-900 text-sm leading-snug group-hover:text-blue-700 transition-colors truncate">
-                                    {u.full_name || 'Unnamed User'}
-                                  </span>
-                                  {isCurrentAdmin && (
-                                    <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                                      You
-                                    </span>
-                                  )}
-                                </div>
-                                <span className="text-xs text-slate-500 block truncate mt-0.5">
-                                  {u.email}
-                                </span>
-                              </div>
-                            </div>
-                          </td>
-
-                          {/* 2. Role */}
-                          <td className="px-3 py-3.5 align-top">
-                            <span
-                              className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${roleMeta.badgeClass}`}
-                            >
-                              {roleMeta.label}
-                            </span>
-                          </td>
-
-                          {/* 3. Status */}
-                          <td className="px-3 py-3.5 align-top">
-                            <span
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${statusMeta.badgeClass}`}
-                            >
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusMeta.dotClass}`}
-                              />
-                              <span>{statusMeta.label}</span>
-                            </span>
-                          </td>
-
-                          {/* 4. Company & Location */}
-                          <td className="px-3 py-3.5 align-top">
-                            <div className="text-xs font-medium text-slate-800 truncate max-w-[180px]">
-                              {u.company_name || '—'}
-                            </div>
-                            <div className="flex items-center gap-1 text-[11px] text-slate-500 mt-0.5 truncate max-w-[180px]">
-                              <MapPin className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
-                              <span className="truncate">
-                                {[u.state, u.country].filter(Boolean).join(', ') || 'Not specified'}
-                              </span>
-                            </div>
-                          </td>
-
-                          {/* 5. Registered */}
-                          <td className="px-3 py-3.5 align-top text-xs text-slate-600 whitespace-nowrap">
-                            {formatUserDate(u.created_at, 'N/A')}
-                          </td>
-
-                          {/* 6. Last Login */}
-                          <td className="px-3 py-3.5 align-top text-xs whitespace-nowrap">
-                            <span className={u.last_login ? 'font-medium text-slate-800' : 'text-slate-400'}>
-                              {u.last_login ? formatUserDate(u.last_login, 'Never') : 'Never'}
-                            </span>
-                          </td>
-
-                          {/* 7. Actions */}
-                          <td
-                            className="px-4 py-3.5 align-top text-right relative"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <div className="inline-flex items-center justify-end gap-1">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedUserId(userId)}
-                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
-                              >
-                                View Activity
-                              </button>
-                              {renderRowActionMenu(
-                                u,
-                                userId,
-                                'table',
-                                isCurrentAdmin,
-                                roleKey,
-                                isUserActive
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ) : (
-            /* DESKTOP GRID VIEW */
-            <div className="hidden md:grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {usersList.map((u, idx) => {
-                const userId = getUserId(u);
-                const isCurrentAdmin =
-                  String(userId) === String(currentAdminId) ||
-                  (Boolean(currentAdminEmail) &&
-                    (u.email || '').toLowerCase().trim() === currentAdminEmail);
-                const initial = getUserInitials(u);
-                const palette = AVATAR_PALETTES[idx % AVATAR_PALETTES.length];
-                const roleKey = getUserRoleKey(u);
-                const roleMeta = getUserRoleMeta(u.role);
-                const statusVal = getUserStatusValue(u);
-                const statusMeta = getUserStatusMeta(statusVal);
-                const isUserActive =
-                  statusVal.toLowerCase() === 'active' && u.is_active !== false;
-
-                return (
-                  <div
-                    key={userId}
-                    onClick={() => setSelectedUserId(userId)}
-                    className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs hover:shadow-md hover:border-blue-300 transition-all cursor-pointer flex flex-col justify-between gap-4"
-                  >
-                    <div className="space-y-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span
-                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${roleMeta.badgeClass}`}
-                          >
-                            {roleMeta.label}
-                          </span>
-                          <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${statusMeta.badgeClass}`}
-                          >
-                            <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
-                            {statusMeta.label}
-                          </span>
-                          {isCurrentAdmin && (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                              You
-                            </span>
-                          )}
-                        </div>
-                        {renderRowActionMenu(u, userId, 'grid', isCurrentAdmin, roleKey, isUserActive)}
-                      </div>
-
-                      <div className="flex items-center gap-3">
-                        <div
-                          className={`w-11 h-11 rounded-xl flex items-center justify-center font-bold text-sm border ${palette} shrink-0`}
-                        >
-                          {initial}
-                        </div>
-                        <div className="min-w-0">
-                          <h3 className="font-bold text-slate-900 truncate text-base">
-                            {u.full_name || 'Unnamed User'}
-                          </h3>
-                          <p className="text-xs text-slate-500 truncate">{u.email}</p>
-                        </div>
-                      </div>
-
-                      <div className="text-xs text-slate-600 flex items-center gap-1.5 truncate">
-                        <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-                        <span className="truncate">
-                          {[u.company_name, u.state, u.country].filter(Boolean).join(' · ') ||
-                            'No company or location'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div
-                      className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <span className="text-[11px] text-slate-500">
-                        Last login:{' '}
-                        <strong className="text-slate-700 font-semibold">
-                          {u.last_login ? formatUserDate(u.last_login, 'Never') : 'Never'}
-                        </strong>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedUserId(userId)}
-                        className="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold cursor-pointer"
-                      >
-                        View Activity
-                      </button>
-                    </div>
+          {/* MAIN CONTENT */}
+          {loadingUsers ? (
+            viewMode === 'list' ? (
+              <div className="bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-hidden">
+                <div className="hidden md:block">
+                  <div className="bg-slate-50/95 border-b border-slate-200 px-4 py-3 grid grid-cols-7 gap-4">
+                    {Array.from({ length: 7 }).map((_, i) => (
+                      <div key={i} className="h-3 bg-slate-200/80 rounded animate-pulse" />
+                    ))}
                   </div>
-                );
-              })}
-            </div>
-          )}
-
-          {/* MOBILE CARD VIEW */}
-          <div className="md:hidden space-y-3">
-            {usersList.map((u, idx) => {
-              const userId = getUserId(u);
-              const isCurrentAdmin =
-                String(userId) === String(currentAdminId) ||
-                (Boolean(currentAdminEmail) &&
-                  (u.email || '').toLowerCase().trim() === currentAdminEmail);
-              const initial = getUserInitials(u);
-              const palette = AVATAR_PALETTES[idx % AVATAR_PALETTES.length];
-              const roleKey = getUserRoleKey(u);
-              const roleMeta = getUserRoleMeta(u.role);
-              const statusVal = getUserStatusValue(u);
-              const statusMeta = getUserStatusMeta(statusVal);
-              const isUserActive =
-                statusVal.toLowerCase() === 'active' && u.is_active !== false;
-
-              return (
-                <div
-                  key={userId}
-                  onClick={() => setSelectedUserId(userId)}
-                  className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 shadow-2xs active:bg-slate-50 cursor-pointer"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="divide-y divide-slate-100">
+                    {Array.from({ length: 6 }).map((_, idx) => (
                       <div
-                        className={`w-9 h-9 rounded-lg flex items-center justify-center font-bold text-xs border ${palette} shrink-0`}
+                        key={idx}
+                        className="px-4 py-4 grid grid-cols-7 gap-4 items-center animate-pulse"
                       >
-                        {initial}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-semibold text-slate-900 text-sm truncate">
-                            {u.full_name || 'Unnamed User'}
-                          </span>
-                          {isCurrentAdmin && (
-                            <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                              You
-                            </span>
-                          )}
+                        <div className="col-span-2 flex items-center gap-3">
+                          <div className="w-9 h-9 rounded-lg bg-slate-200/80 shrink-0" />
+                          <div className="space-y-1.5 flex-1">
+                            <div className="h-3.5 bg-slate-200/80 rounded w-32" />
+                            <div className="h-2.5 bg-slate-100 rounded w-44" />
+                          </div>
                         </div>
-                        <div className="text-xs text-slate-500 truncate mt-0.5">{u.email}</div>
+                        <div className="h-5 bg-slate-200/70 rounded-full w-16" />
+                        <div className="h-5 bg-slate-200/70 rounded-full w-20" />
+                        <div className="h-5 bg-slate-200/70 rounded-full w-20" />
+                        <div className="h-3 bg-slate-200/70 rounded w-24" />
+                        <div className="h-7 bg-slate-200/70 rounded-lg w-24 ml-auto" />
                       </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${statusMeta.badgeClass}`}
-                      >
-                        <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
-                        {statusMeta.label}
-                      </span>
-                      {renderRowActionMenu(u, userId, 'mobile', isCurrentAdmin, roleKey, isUserActive)}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                    <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${roleMeta.badgeClass}`}
-                    >
-                      {roleMeta.label}
-                    </span>
-                    <span className="text-slate-400">·</span>
-                    <span className="truncate">{u.company_name || 'No company'}</span>
-                    {(u.state || u.country) && (
-                      <>
-                        <span className="text-slate-400">·</span>
-                        <span className="inline-flex items-center gap-1 text-slate-500">
-                          <MapPin className="w-3 h-3 text-slate-400" aria-hidden="true" />
-                          {[u.state, u.country].filter(Boolean).join(', ')}
-                        </span>
-                      </>
-                    )}
-                  </div>
-
-                  <div
-                    className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <span className="text-slate-500">
-                      Last login: {u.last_login ? formatUserDate(u.last_login, 'Never') : 'Never'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedUserId(userId)}
-                      className="px-3 py-1 rounded-lg bg-blue-50 text-blue-700 font-semibold cursor-pointer"
-                    >
-                      View Activity
-                    </button>
+                    ))}
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        </>
-      )}
-
-      {/* PAGINATION BAR (Exact 1:1 Match with Leads Page) */}
-      {totalUsers > 0 && (
-        <div className="flex flex-col sm:flex-row justify-between items-center px-5 py-3.5 bg-white border border-slate-200/70 rounded-2xl gap-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
-          <span className="text-xs font-medium text-slate-500">
-            Showing{' '}
-            <span className="font-bold text-slate-800">
-              {totalUsers === 0 ? 0 : (page - 1) * limit + 1}
-            </span>{' '}
-            to{' '}
-            <span className="font-bold text-slate-800">
-              {Math.min(page * limit, totalUsers)}
-            </span>{' '}
-            of{' '}
-            <span className="font-bold text-slate-800">{totalUsers.toLocaleString()}</span>{' '}
-            users
-          </span>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              aria-label="Previous Page"
-              className="w-8 h-8 flex items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all text-xs cursor-pointer disabled:cursor-not-allowed"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-
-            {getPaginationPages(page - 1, totalPages).map((item, idx) => {
-              if (typeof item === 'string') {
-                return (
-                  <span
-                    key={`ellipsis-${idx}`}
-                    className="w-8 h-8 flex items-center justify-center text-xs font-semibold text-slate-400 select-none"
-                  >
-                    ...
-                  </span>
-                );
-              }
-              const targetPage = item + 1;
-              const isActive = targetPage === page;
-              return (
+                <div className="md:hidden p-4 space-y-3">
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <div
+                      key={i}
+                      className="h-28 rounded-xl border border-slate-200 bg-slate-50/60 animate-pulse"
+                    />
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 animate-pulse">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="h-48 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs"
+                  />
+                ))}
+              </div>
+            )
+          ) : isUsersError ? (
+            <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-rose-200 shadow-2xs text-center px-4">
+              <AlertCircle className="w-11 h-11 text-rose-400 mb-3" aria-hidden="true" />
+              <h3 className="text-base font-bold text-slate-800">Unable to load user activity</h3>
+              <p className="text-sm text-slate-500 mt-1 max-w-sm">
+                Something went wrong while fetching users. Please try again.
+              </p>
+              <button
+                type="button"
+                onClick={handleRefresh}
+                className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs font-semibold transition-colors cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          ) : usersList.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-slate-200 shadow-2xs text-center px-4">
+              <Users className="w-12 h-12 text-slate-300 mb-3" aria-hidden="true" />
+              <h3 className="text-base font-bold text-slate-800">No users found</h3>
+              <p className="text-sm text-slate-400 mt-1 max-w-xs">
+                {hasFiltersActive
+                  ? 'Try adjusting your search query or clearing your active filters.'
+                  : 'Click "+ Add User" to add the first user account.'}
+              </p>
+              {hasFiltersActive ? (
                 <button
-                  key={targetPage}
                   type="button"
-                  onClick={() => setPage(targetPage)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`w-8 h-8 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                    isActive
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'bg-white border border-slate-200/80 text-slate-700 hover:bg-slate-50'
-                  }`}
+                  onClick={handleClearAllFilters}
+                  className="mt-4 px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-full text-xs font-bold transition-colors inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  {targetPage}
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Clear All Filters</span>
                 </button>
-              );
-            })}
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setIsCreateOpen(true)}
+                  className={`mt-4 ${PRIMARY_PILL_BUTTON_CLASS}`}
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Add User</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* DESKTOP TABLE VIEW */}
+              {viewMode === 'list' ? (
+                <div className="hidden md:block bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-visible">
+                  <div
+                    tabIndex={0}
+                    role="region"
+                    aria-label="User activity table"
+                    className="w-full focus:outline-none"
+                  >
+                    <table className="w-full text-left border-separate border-spacing-0">
+                      <caption className="sr-only">
+                        Workspace users, account status, live presence, and activity timestamps
+                      </caption>
+                      <thead className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                        <tr>
+                          <th scope="col" className="px-4 py-3 w-[23%] border-b border-slate-200 rounded-tl-2xl">
+                            User
+                          </th>
+                          <th scope="col" className="px-3 py-3 w-[10%] border-b border-slate-200">
+                            Role
+                          </th>
+                          <th scope="col" className="px-3 py-3 w-[12%] border-b border-slate-200">
+                            Account
+                          </th>
+                          <th scope="col" className="px-3 py-3 w-[14%] border-b border-slate-200">
+                            Live Activity
+                          </th>
+                          <th scope="col" className="px-3 py-3 w-[14%] border-b border-slate-200">
+                            Company &amp; Location
+                          </th>
+                          <th scope="col" className="px-3 py-3 w-[15%] border-b border-slate-200">
+                            Registered &amp; Last Login
+                          </th>
+                          <th scope="col" className="px-4 py-3 w-[12%] text-right border-b border-slate-200 rounded-tr-2xl">
+                            Actions
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 bg-white">
+                        {usersList.map((u, idx) => {
+                          const userId = getUserId(u);
+                          const isCurrentAdmin =
+                            String(userId) === String(currentAdminId) ||
+                            (Boolean(currentAdminEmail) &&
+                              (u.email || '').toLowerCase().trim() === currentAdminEmail);
+                          const initial = getUserInitials(u);
+                          const palette = AVATAR_PALETTES[idx % AVATAR_PALETTES.length];
+                          const roleKey = getUserRoleKey(u);
+                          const roleMeta = getUserRoleMeta(u.role);
+                          const statusVal = getUserStatusValue(u);
+                          const statusMeta = getUserStatusMeta(statusVal);
+                          const presenceMeta = getUserPresenceMeta(u);
+                          const isEnabled = statusVal === 'Enabled';
+                          const isPanelOpen = selectedUserId === userId;
 
-            <button
-              type="button"
-              disabled={page >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              aria-label="Next Page"
-              className="w-8 h-8 flex items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all text-xs cursor-pointer disabled:cursor-not-allowed"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
+                          return (
+                            <tr
+                              key={userId}
+                              onClick={() => setSelectedUserId(userId)}
+                              className={`group transition-colors cursor-pointer ${
+                                isPanelOpen ? 'bg-blue-50/60' : 'hover:bg-slate-50/80'
+                              }`}
+                            >
+                              {/* 1. User */}
+                              <td className="px-4 py-3.5 align-top">
+                                <div className="flex items-start gap-2.5">
+                                  <div
+                                    className={`w-9 h-9 rounded-lg flex items-center justify-center font-bold text-xs border ${palette} shrink-0 mt-0.5`}
+                                  >
+                                    {initial}
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="font-semibold text-slate-900 text-sm leading-snug group-hover:text-blue-700 transition-colors truncate">
+                                        {u.full_name || 'Unnamed User'}
+                                      </span>
+                                      {isCurrentAdmin && (
+                                        <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                          You
+                                        </span>
+                                      )}
+                                    </div>
+                                    <span className="text-xs text-slate-500 block truncate mt-0.5">
+                                      {u.email}
+                                    </span>
+                                  </div>
+                                </div>
+                              </td>
 
-          <div className="flex items-center gap-2 text-xs text-slate-500">
-            <span>Show</span>
-            <select
-              aria-label="Users per page"
-              value={limit}
-              onChange={(e) => {
-                setLimit(Number(e.target.value));
-                setPage(1);
-              }}
-              className="px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 outline-none cursor-pointer"
-            >
-              <option value="10">10</option>
-              <option value="20">20</option>
-              <option value="50">50</option>
-            </select>
-            <span>per page</span>
-          </div>
-        </div>
+                              {/* 2. Role */}
+                              <td className="px-3 py-3.5 align-top">
+                                <span
+                                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${roleMeta.badgeClass}`}
+                                >
+                                  {roleMeta.label}
+                                </span>
+                              </td>
+
+                              {/* 3. Account Status (Permitted / Suspended / Invited) */}
+                              <td className="px-3 py-3.5 align-top">
+                                <span
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${statusMeta.badgeClass}`}
+                                >
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusMeta.dotClass}`}
+                                  />
+                                  <span>{statusMeta.label}</span>
+                                </span>
+                              </td>
+
+                              {/* 4. Live Presence / Activity */}
+                              <td className="px-3 py-3.5 align-top">
+                                <span
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${presenceMeta.badgeClass}`}
+                                >
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${presenceMeta.dotClass}`}
+                                  />
+                                  <span>{presenceMeta.label}</span>
+                                </span>
+                                <div className="text-[11px] text-slate-400 mt-1">
+                                  Active: {presenceMeta.relativeLabel}
+                                </div>
+                              </td>
+
+                              {/* 5. Company & Location */}
+                              <td className="px-3 py-3.5 align-top">
+                                <div className="text-xs font-medium text-slate-800 truncate max-w-[160px]">
+                                  {u.company_name || '—'}
+                                </div>
+                                <div className="flex items-center gap-1 text-[11px] text-slate-500 mt-0.5 truncate max-w-[160px]">
+                                  <MapPin className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
+                                  <span className="truncate">
+                                    {[u.state, u.country].filter(Boolean).join(', ') || 'Not specified'}
+                                  </span>
+                                </div>
+                              </td>
+
+                              {/* 6. Registered & Last Login (Timezone Normalized) */}
+                              <td className="px-3 py-3.5 align-top text-xs whitespace-nowrap">
+                                <div
+                                  className="font-medium text-slate-800"
+                                  title={formatUserDateTooltip(u.last_login, workspaceTimezone)}
+                                >
+                                  {formatUserDateTime(u.last_login, 'Never', workspaceTimezone)}
+                                </div>
+                                <div
+                                  className="text-[11px] text-slate-400 mt-0.5"
+                                  title={formatUserDateTooltip(u.created_at, workspaceTimezone)}
+                                >
+                                  Joined {formatUserDate(u.created_at, '—', workspaceTimezone)}
+                                </div>
+                              </td>
+
+                              {/* 7. Actions */}
+                              <td
+                                className="px-4 py-3.5 align-top text-right relative"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <div className="inline-flex items-center justify-end gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedUserId(userId)}
+                                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+                                  >
+                                    View Activity
+                                  </button>
+                                  {renderRowActionMenu(
+                                    u,
+                                    userId,
+                                    'table',
+                                    isCurrentAdmin,
+                                    roleKey,
+                                    isEnabled
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
+                /* DESKTOP GRID VIEW */
+                <div className="hidden md:grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {usersList.map((u, idx) => {
+                    const userId = getUserId(u);
+                    const isCurrentAdmin =
+                      String(userId) === String(currentAdminId) ||
+                      (Boolean(currentAdminEmail) &&
+                        (u.email || '').toLowerCase().trim() === currentAdminEmail);
+                    const initial = getUserInitials(u);
+                    const palette = AVATAR_PALETTES[idx % AVATAR_PALETTES.length];
+                    const roleKey = getUserRoleKey(u);
+                    const roleMeta = getUserRoleMeta(u.role);
+                    const statusVal = getUserStatusValue(u);
+                    const statusMeta = getUserStatusMeta(statusVal);
+                    const presenceMeta = getUserPresenceMeta(u);
+                    const isEnabled = statusVal === 'Enabled';
+
+                    return (
+                      <div
+                        key={userId}
+                        onClick={() => setSelectedUserId(userId)}
+                        className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs hover:shadow-md hover:border-blue-300 transition-all cursor-pointer flex flex-col justify-between gap-4"
+                      >
+                        <div className="space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span
+                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${roleMeta.badgeClass}`}
+                              >
+                                {roleMeta.label}
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${statusMeta.badgeClass}`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
+                                {statusMeta.label}
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${presenceMeta.badgeClass}`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${presenceMeta.dotClass}`} />
+                                {presenceMeta.label}
+                              </span>
+                            </div>
+                            {renderRowActionMenu(u, userId, 'grid', isCurrentAdmin, roleKey, isEnabled)}
+                          </div>
+
+                          <div className="flex items-center gap-3">
+                            <div
+                              className={`w-11 h-11 rounded-xl flex items-center justify-center font-bold text-sm border ${palette} shrink-0`}
+                            >
+                              {initial}
+                            </div>
+                            <div className="min-w-0">
+                              <h3 className="font-bold text-slate-900 truncate text-base">
+                                {u.full_name || 'Unnamed User'}
+                              </h3>
+                              <p className="text-xs text-slate-500 truncate">{u.email}</p>
+                            </div>
+                          </div>
+
+                          <div className="text-xs text-slate-600 flex items-center gap-1.5 truncate">
+                            <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                            <span className="truncate">
+                              {[u.company_name, u.state, u.country].filter(Boolean).join(' · ') ||
+                                'No company or location'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div
+                          className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <span
+                            className="text-[11px] text-slate-500"
+                            title={formatUserDateTooltip(u.last_login, workspaceTimezone)}
+                          >
+                            Last login:{' '}
+                            <strong className="text-slate-700 font-semibold">
+                              {formatUserDateTime(u.last_login, 'Never', workspaceTimezone)}
+                            </strong>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedUserId(userId)}
+                            className="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold cursor-pointer"
+                          >
+                            View Activity
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* MOBILE CARD VIEW */}
+              <div className="md:hidden space-y-3">
+                {usersList.map((u, idx) => {
+                  const userId = getUserId(u);
+                  const isCurrentAdmin =
+                    String(userId) === String(currentAdminId) ||
+                    (Boolean(currentAdminEmail) &&
+                      (u.email || '').toLowerCase().trim() === currentAdminEmail);
+                  const initial = getUserInitials(u);
+                  const palette = AVATAR_PALETTES[idx % AVATAR_PALETTES.length];
+                  const roleKey = getUserRoleKey(u);
+                  const roleMeta = getUserRoleMeta(u.role);
+                  const statusVal = getUserStatusValue(u);
+                  const statusMeta = getUserStatusMeta(statusVal);
+                  const presenceMeta = getUserPresenceMeta(u);
+                  const isEnabled = statusVal === 'Enabled';
+
+                  return (
+                    <div
+                      key={userId}
+                      onClick={() => setSelectedUserId(userId)}
+                      className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 shadow-2xs active:bg-slate-50 cursor-pointer"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <div
+                            className={`w-9 h-9 rounded-lg flex items-center justify-center font-bold text-xs border ${palette} shrink-0`}
+                          >
+                            {initial}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-slate-900 text-sm truncate">
+                                {u.full_name || 'Unnamed User'}
+                              </span>
+                              {isCurrentAdmin && (
+                                <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                  You
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-slate-500 truncate mt-0.5">{u.email}</div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${presenceMeta.badgeClass}`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${presenceMeta.dotClass}`} />
+                            {presenceMeta.label}
+                          </span>
+                          {renderRowActionMenu(u, userId, 'mobile', isCurrentAdmin, roleKey, isEnabled)}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${roleMeta.badgeClass}`}
+                        >
+                          {roleMeta.label}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${statusMeta.badgeClass}`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
+                          {statusMeta.label}
+                        </span>
+                        <span className="text-slate-400">·</span>
+                        <span className="truncate">{u.company_name || 'No company'}</span>
+                      </div>
+
+                      <div
+                        className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <span className="text-slate-500">
+                          Last login: {formatUserDateTime(u.last_login, 'Never', workspaceTimezone)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedUserId(userId)}
+                          className="px-3 py-1 rounded-lg bg-blue-50 text-blue-700 font-semibold cursor-pointer"
+                        >
+                          View Activity
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          {/* PAGINATION BAR */}
+          {totalUsers > 0 && (
+            <div className="flex flex-col sm:flex-row justify-between items-center px-5 py-3.5 bg-white border border-slate-200/70 rounded-2xl gap-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+              <span className="text-xs font-medium text-slate-500">
+                Showing{' '}
+                <span className="font-bold text-slate-800">
+                  {totalUsers === 0 ? 0 : (page - 1) * limit + 1}
+                </span>{' '}
+                to{' '}
+                <span className="font-bold text-slate-800">
+                  {Math.min(page * limit, totalUsers)}
+                </span>{' '}
+                of{' '}
+                <span className="font-bold text-slate-800">{totalUsers.toLocaleString()}</span>{' '}
+                users
+              </span>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  aria-label="Previous Page"
+                  className="w-8 h-8 flex items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all text-xs cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+
+                {getPaginationPages(page - 1, totalPages).map((item, idx) => {
+                  if (typeof item === 'string') {
+                    return (
+                      <span
+                        key={`ellipsis-${idx}`}
+                        className="w-8 h-8 flex items-center justify-center text-xs font-semibold text-slate-400 select-none"
+                      >
+                        ...
+                      </span>
+                    );
+                  }
+                  const targetPage = item + 1;
+                  const isActive = targetPage === page;
+                  return (
+                    <button
+                      key={targetPage}
+                      type="button"
+                      onClick={() => setPage(targetPage)}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`w-8 h-8 rounded-full text-xs font-bold transition-all cursor-pointer ${
+                        isActive
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : 'bg-white border border-slate-200/80 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {targetPage}
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  aria-label="Next Page"
+                  className="w-8 h-8 flex items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all text-xs cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 text-xs text-slate-500">
+                <span>Show</span>
+                <select
+                  aria-label="Users per page"
+                  value={limit}
+                  onChange={(e) => {
+                    setLimit(Number(e.target.value));
+                    setPage(1);
+                  }}
+                  className="px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 outline-none cursor-pointer"
+                >
+                  <option value="10">10</option>
+                  <option value="20">20</option>
+                  <option value="50">50</option>
+                </select>
+                <span>per page</span>
+              </div>
+            </div>
+          )}
+        </>
       )}
 
       {/* Slide-over Activity Drawer */}
       {selectedUserId && (
         <UserDetailPanel
           userId={selectedUserId}
+          workspaceTimezone={workspaceTimezone}
           onClose={() => setSelectedUserId(null)}
         />
       )}
 
-      {/* User Management Modals */}
+      {/* User Management & Role Modals */}
       <CreateUserModal
         isOpen={isCreateOpen}
+        isPlatformScope={isPlatformScope}
+        callerRole={callerRole}
         onClose={() => setIsCreateOpen(false)}
         onSuccess={() => {
           refetchUsers();
           refetchStats();
+          queryClient.invalidateQueries({ queryKey: ['admin-audit-logs'] });
         }}
       />
 
       <EditUserModal
         user={selectedUserForEdit}
         isOpen={!!selectedUserForEdit}
+        isPlatformScope={isPlatformScope}
+        callerRole={callerRole}
         onClose={() => setSelectedUserForEdit(null)}
         onSuccess={() => {
           refetchUsers();
           refetchStats();
+          queryClient.invalidateQueries({ queryKey: ['admin-audit-logs'] });
+        }}
+      />
+
+      <RoleChangeModal
+        user={selectedUserForRole}
+        isPlatformScope={isPlatformScope}
+        callerRole={callerRole}
+        onClose={() => setSelectedUserForRole(null)}
+        onSuccess={() => {
+          refetchUsers();
+          refetchStats();
+          queryClient.invalidateQueries({ queryKey: ['admin-audit-logs'] });
         }}
       />
 
@@ -1123,6 +1325,7 @@ export default function UserActivityPage() {
         onSuccess={() => {
           refetchUsers();
           refetchStats();
+          queryClient.invalidateQueries({ queryKey: ['admin-audit-logs'] });
         }}
       />
 
@@ -1130,7 +1333,7 @@ export default function UserActivityPage() {
         user={deactivateTarget}
         isLoading={Boolean(updatingStatusUserId)}
         onClose={() => setDeactivateTarget(null)}
-        onConfirm={(target) => handleUpdateActiveStatus(target, false)}
+        onConfirm={(target) => handleUpdateAccountStatus(target, false)}
       />
     </div>
   );

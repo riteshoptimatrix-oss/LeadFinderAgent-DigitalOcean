@@ -2,30 +2,40 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 import { useAuthStore } from '@/src/features/auth/store';
 import { queryClient } from '@/src/lib/queryClient';
 import { getErrorMessage } from '@/src/lib/utils';
+import {
+  WORKSPACE_TIMEZONE_OPTIONS,
+  getTimezoneShortCode,
+  normalizeWorkspaceTimezone,
+} from '@/src/lib/dateUtils';
 import CreateUserModal from '@/src/components/admin/CreateUserModal';
 import EditUserModal from '@/src/components/admin/EditUserModal';
 import UserDetailsModal from '@/src/components/admin/UserDetailsModal';
 import DeleteUserDialog from '@/src/components/admin/DeleteUserDialog';
+import DeactivateUserDialog from '@/src/components/admin/DeactivateUserDialog';
+import RoleChangeModal from '@/src/components/admin/RoleChangeModal';
 import EasyAdServerConfigModal from '@/src/components/admin/EasyAdServerConfigModal';
 import UsersFilterBar from '@/src/components/admin/UsersFilterBar';
 import {
   AVATAR_PALETTES,
   AdminUserRecord,
   PRIMARY_PILL_BUTTON_CLASS,
-  SECONDARY_PILL_BUTTON_CLASS,
   formatUserDate,
+  formatUserDateTime,
+  formatUserDateTooltip,
   getPaginationPages,
   getUserId,
   getUserInitials,
+  getUserPresenceMeta,
   getUserRoleKey,
   getUserRoleMeta,
   getUserStatusMeta,
   getUserStatusValue,
+  isWorkspaceAdminRole,
 } from '@/src/components/admin/userMeta';
 import {
   Users,
@@ -48,13 +58,15 @@ import {
   Eye,
   Mail,
   MessageSquare,
-  Loader2,
-  X,
+  Shield,
+  ShieldCheck,
+  Globe,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
 export default function AdminUsersPage() {
   const router = useRouter();
+  const rqClient = useQueryClient();
   const authUser = useAuthStore((state) => state.user);
 
   // Check admin privileges
@@ -70,8 +82,12 @@ export default function AdminUsersPage() {
     },
   });
 
-  const userRole = (userProfile?.role || authUser?.role || '')?.toLowerCase();
-  const isAdmin = userRole === 'admin' || userProfile?.is_superuser === true;
+  const callerRole = String(userProfile?.role || authUser?.role || '').toUpperCase();
+  const isAdmin = isWorkspaceAdminRole(
+    userProfile?.role || authUser?.role,
+    userProfile?.is_superuser,
+    userProfile?.is_platform_admin
+  );
 
   useEffect(() => {
     if (!profileLoading && !isAdmin) {
@@ -84,9 +100,11 @@ export default function AdminUsersPage() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [presenceFilter, setPresenceFilter] = useState('ALL');
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
+  const [updatingTimezone, setUpdatingTimezone] = useState(false);
 
   // Debounce search input cleanly (Matches Leads Page)
   useEffect(() => {
@@ -99,6 +117,7 @@ export default function AdminUsersPage() {
   // Modals & Drawers state
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [selectedUserForEdit, setSelectedUserForEdit] = useState<AdminUserRecord | null>(null);
+  const [selectedUserForRole, setSelectedUserForRole] = useState<AdminUserRecord | null>(null);
   const [selectedUserIdForView, setSelectedUserIdForView] = useState<string | null>(null);
   const [selectedUserForDelete, setSelectedUserForDelete] = useState<AdminUserRecord | null>(null);
   const [easyAdServerUser, setEasyAdServerUser] = useState<AdminUserRecord | null>(null);
@@ -147,6 +166,16 @@ export default function AdminUsersPage() {
     return () => document.removeEventListener('keydown', handleEsc);
   }, [deactivateTarget, updatingStatusUserId]);
 
+  // Query workspace settings
+  const { data: workspaceSettings, refetch: refetchWorkspace } = useQuery({
+    queryKey: ['admin-workspace-settings'],
+    queryFn: async () => {
+      const res = await api.get('/admin/users/workspace/settings');
+      return res.data;
+    },
+    enabled: isAdmin,
+  });
+
   // Query users
   const {
     data: usersData,
@@ -155,7 +184,15 @@ export default function AdminUsersPage() {
     refetch: refetchUsers,
     isRefetching,
   } = useQuery({
-    queryKey: ['admin-users-list', debouncedSearch, roleFilter, statusFilter, page, limit],
+    queryKey: [
+      'admin-users-list',
+      debouncedSearch,
+      roleFilter,
+      statusFilter,
+      presenceFilter,
+      page,
+      limit,
+    ],
     queryFn: async () => {
       const res = await api.get('/admin/users', {
         params: {
@@ -164,6 +201,7 @@ export default function AdminUsersPage() {
           search: debouncedSearch.trim() || undefined,
           role: roleFilter !== 'ALL' ? roleFilter : undefined,
           status: statusFilter !== 'ALL' ? statusFilter : undefined,
+          presence: presenceFilter !== 'ALL' ? presenceFilter : undefined,
         },
       });
       return res.data;
@@ -185,9 +223,42 @@ export default function AdminUsersPage() {
     enabled: isAdmin,
   });
 
+  const isPlatformScope = Boolean(
+    statsData?.is_platform_scope ??
+      usersData?.is_platform_scope ??
+      workspaceSettings?.is_platform_scope ??
+      userProfile?.is_platform_admin
+  );
+
+  const workspaceTimezone = normalizeWorkspaceTimezone(
+    workspaceSettings?.timezone ||
+      usersData?.workspace_timezone ||
+      statsData?.workspace_timezone ||
+      userProfile?.timezone
+  );
+
+  const handleTimezoneChange = async (newTz: string) => {
+    setUpdatingTimezone(true);
+    try {
+      await api.put('/admin/users/workspace/settings', { timezone: newTz });
+      toast.success(`Workspace timezone updated to ${newTz}`);
+      await Promise.all([
+        refetchWorkspace(),
+        refetchUsers(),
+        refetchStats(),
+        rqClient.invalidateQueries({ queryKey: ['admin-audit-logs'] }),
+      ]);
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err, 'Failed to update workspace timezone.'));
+    } finally {
+      setUpdatingTimezone(false);
+    }
+  };
+
   const handleRefresh = () => {
     refetchUsers();
     refetchStats();
+    refetchWorkspace();
   };
 
   const handleClearAllFilters = () => {
@@ -195,6 +266,7 @@ export default function AdminUsersPage() {
     setDebouncedSearch('');
     setRoleFilter('ALL');
     setStatusFilter('ALL');
+    setPresenceFilter('ALL');
     setPage(1);
   };
 
@@ -335,23 +407,23 @@ export default function AdminUsersPage() {
 
     setUpdatingStatusUserId(targetId);
     try {
-      await api.put(`/admin/users/${targetId}`, {
-        account_status: activate ? 'Active' : 'Inactive',
-        is_active: activate,
+      await api.patch(`/admin/users/${targetId}/status`, {
+        account_status: activate ? 'Enabled' : 'Suspended',
       });
       toast.success(
         activate
-          ? `${targetUser.email} has been activated.`
-          : `${targetUser.email} has been deactivated.`
+          ? `${targetUser.email} has been enabled.`
+          : `${targetUser.email} has been suspended.`
       );
       setDeactivateTarget(null);
       refetchUsers();
       refetchStats();
+      rqClient.invalidateQueries({ queryKey: ['admin-audit-logs'] });
     } catch (err: unknown) {
       toast.error(
         getErrorMessage(
           err,
-          activate ? 'Failed to activate user.' : 'Failed to deactivate user.'
+          activate ? 'Failed to enable user.' : 'Failed to suspend user.'
         )
       );
     } finally {
@@ -363,20 +435,9 @@ export default function AdminUsersPage() {
     return null;
   }
 
-  const rawUsersList: AdminUserRecord[] = usersData?.items || [];
-  // Exclude system administrator account from the user management table
-  const systemAdminEmails = ['info@optiinfo.com'];
-  const usersList = rawUsersList.filter((u) => {
-    const email = (u.email || '').toLowerCase().trim();
-    const name = (u.full_name || '').toLowerCase().trim();
-    if (systemAdminEmails.includes(email)) return false;
-    if (name === 'system administrator' && (u.role || '').toUpperCase() === 'ADMIN')
-      return false;
-    return true;
-  });
-  const excludedCount = rawUsersList.length - usersList.length;
-  const totalUsers = Math.max(0, (usersData?.total || 0) - excludedCount);
-  const totalPages = Math.ceil(totalUsers / limit) || 1;
+  const usersList: AdminUserRecord[] = usersData?.items || [];
+  const totalUsers: number = usersData?.total ?? usersList.length;
+  const totalPages = Math.max(1, Math.ceil(totalUsers / limit));
 
   const currentAdminEmail = (authUser?.email || userProfile?.email || '')
     .toLowerCase()
@@ -384,7 +445,10 @@ export default function AdminUsersPage() {
   const currentAdminId = authUser?.id || userProfile?.id || userProfile?._id;
 
   const hasFiltersActive =
-    Boolean(searchTerm.trim()) || roleFilter !== 'ALL' || statusFilter !== 'ALL';
+    Boolean(searchTerm.trim()) ||
+    roleFilter !== 'ALL' ||
+    statusFilter !== 'ALL' ||
+    presenceFilter !== 'ALL';
 
   const renderRowActionMenu = (
     u: AdminUserRecord,
@@ -396,7 +460,8 @@ export default function AdminUsersPage() {
   ) => {
     const menuKey = `${menuScope}:${userId}`;
     const isOpen = openRowMenuId === menuKey;
-    const isProtected = isCurrentAdmin || roleKey === 'ADMIN';
+    const isProtectedOwner = roleKey === 'OWNER' && !isPlatformScope && callerRole !== 'OWNER';
+    const isProtected = isCurrentAdmin || roleKey === 'SUPER_ADMIN' || roleKey === 'OWNER' || roleKey === 'ADMIN';
     const isImpersonating = isImpersonatingId === userId;
     const isStatusBusy = updatingStatusUserId === userId;
 
@@ -443,18 +508,35 @@ export default function AdminUsersPage() {
               <span>View Profile</span>
             </button>
 
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpenRowMenuId(null);
-                setSelectedUserForEdit(u);
-              }}
-              className="w-full text-left px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer"
-            >
-              <Pencil className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
-              <span>Edit User</span>
-            </button>
+            {!isProtectedOwner && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenRowMenuId(null);
+                    setSelectedUserForEdit(u);
+                  }}
+                  className="w-full text-left px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+                  <span>Edit User</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenRowMenuId(null);
+                    setSelectedUserForRole(u);
+                  }}
+                  className="w-full text-left px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer"
+                >
+                  <Shield className="w-3.5 h-3.5 text-indigo-600" aria-hidden="true" />
+                  <span>Change Role</span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -500,7 +582,7 @@ export default function AdminUsersPage() {
                     className="w-full text-left px-3 py-1.5 text-xs font-medium text-amber-700 hover:bg-amber-50 rounded-lg flex items-center gap-2 cursor-pointer disabled:opacity-40"
                   >
                     <UserX className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
-                    <span>Deactivate</span>
+                    <span>Suspend</span>
                   </button>
                 ) : (
                   <button
@@ -514,7 +596,7 @@ export default function AdminUsersPage() {
                     className="w-full text-left px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 rounded-lg flex items-center gap-2 cursor-pointer disabled:opacity-40"
                   >
                     <UserCheck className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-                    <span>Activate</span>
+                    <span>Enable</span>
                   </button>
                 )}
 
@@ -541,13 +623,13 @@ export default function AdminUsersPage() {
   return (
     <div className="w-full space-y-5 pb-12">
       {/* TOP HEADER (Exact 1:1 Match with Leads Page & Mail Sender) */}
-      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
         <div className="flex items-center gap-3.5">
           <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center shrink-0">
             <Users className="w-4 h-4" aria-hidden="true" />
           </div>
           <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-lg lg:text-xl font-bold text-slate-900 tracking-tight">
                 User Management
               </h1>
@@ -555,14 +637,44 @@ export default function AdminUsersPage() {
                 <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
                 {(statsData?.total_users ?? totalUsers).toLocaleString()} Users
               </span>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                  isPlatformScope
+                    ? 'bg-purple-50 text-purple-700 border-purple-200'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                }`}
+              >
+                <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+                {isPlatformScope ? 'Platform Scope · All Tenants' : 'Workspace Scope · Tenant Isolated'}
+              </span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Manage platform users, role assignments, feature permissions, and workspace impersonation.
+              Manage workspace users, role assignments, permissions, and account status ({getTimezoneShortCode(workspaceTimezone)}).
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-end">
+          <div className="inline-flex items-center gap-1.5 bg-slate-50/80 border border-slate-200/80 rounded-full px-3 py-1.5 text-xs">
+            <Globe className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+            <label htmlFor="users-workspace-timezone" className="sr-only">
+              Workspace Timezone
+            </label>
+            <select
+              id="users-workspace-timezone"
+              disabled={updatingTimezone}
+              value={workspaceTimezone}
+              onChange={(e) => handleTimezoneChange(e.target.value)}
+              className="bg-transparent font-semibold text-slate-700 outline-none cursor-pointer disabled:opacity-50"
+            >
+              {WORKSPACE_TIMEZONE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <button
             type="button"
             onClick={handleRefresh}
@@ -676,6 +788,12 @@ export default function AdminUsersPage() {
           setStatusFilter(val);
           setPage(1);
         }}
+        presenceFilter={presenceFilter}
+        onPresenceFilterChange={(val) => {
+          setPresenceFilter(val);
+          setPage(1);
+        }}
+        showPlatformRoles={isPlatformScope}
         viewMode={viewMode}
         onViewModeChange={setViewMode}
         totalUsers={totalUsers}
@@ -835,8 +953,8 @@ export default function AdminUsersPage() {
                       const roleMeta = getUserRoleMeta(u.role);
                       const statusVal = getUserStatusValue(u);
                       const statusMeta = getUserStatusMeta(statusVal);
-                      const isUserActive =
-                        statusVal.toLowerCase() === 'active' && u.is_active !== false;
+                      const presenceMeta = getUserPresenceMeta(u);
+                      const isUserActive = statusVal === 'Enabled';
                       const isDetailOpen = selectedUserIdForView === userId;
 
                       return (
@@ -882,8 +1000,8 @@ export default function AdminUsersPage() {
                             </span>
                           </td>
 
-                          {/* 3. Status */}
-                          <td className="px-3 py-3.5 align-top">
+                          {/* 3. Account & Live Presence Status */}
+                          <td className="px-3 py-3.5 align-top space-y-1">
                             <span
                               className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${statusMeta.badgeClass}`}
                             >
@@ -892,6 +1010,17 @@ export default function AdminUsersPage() {
                               />
                               <span>{statusMeta.label}</span>
                             </span>
+                            <div>
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.2 rounded-full text-[10px] font-semibold border ${presenceMeta.badgeClass}`}
+                                title={`Last active: ${presenceMeta.relativeLabel}`}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${presenceMeta.dotClass}`}
+                                />
+                                <span>{presenceMeta.label}</span>
+                              </span>
+                            </div>
                           </td>
 
                           {/* 4. Company & Location */}
@@ -1020,11 +1149,17 @@ export default function AdminUsersPage() {
 
                           {/* 6. Activity (Last Login & Registered) */}
                           <td className="px-3 py-3.5 align-top text-xs whitespace-nowrap">
-                            <div className="font-medium text-slate-800">
-                              {u.last_login ? formatUserDate(u.last_login, 'Never') : 'Never'}
+                            <div
+                              className="font-medium text-slate-800"
+                              title={formatUserDateTooltip(u.last_login, workspaceTimezone)}
+                            >
+                              {formatUserDateTime(u.last_login, 'Never', workspaceTimezone)}
                             </div>
-                            <div className="text-[11px] text-slate-400 mt-0.5">
-                              Joined {formatUserDate(u.created_at)}
+                            <div
+                              className="text-[11px] text-slate-400 mt-0.5"
+                              title={formatUserDateTooltip(u.created_at, workspaceTimezone)}
+                            >
+                              Joined {formatUserDate(u.created_at, '—', workspaceTimezone)}
                             </div>
                           </td>
 
@@ -1073,8 +1208,7 @@ export default function AdminUsersPage() {
                 const roleMeta = getUserRoleMeta(u.role);
                 const statusVal = getUserStatusValue(u);
                 const statusMeta = getUserStatusMeta(statusVal);
-                const isUserActive =
-                  statusVal.toLowerCase() === 'active' && u.is_active !== false;
+                const isUserActive = statusVal === 'Enabled';
 
                 return (
                   <div
@@ -1134,10 +1268,13 @@ export default function AdminUsersPage() {
                       className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <span className="text-[11px] text-slate-500">
+                      <span
+                        className="text-[11px] text-slate-500"
+                        title={formatUserDateTooltip(u.last_login, workspaceTimezone)}
+                      >
                         Last login:{' '}
                         <strong className="text-slate-700 font-semibold">
-                          {u.last_login ? formatUserDate(u.last_login, 'Never') : 'Never'}
+                          {formatUserDateTime(u.last_login, 'Never', workspaceTimezone)}
                         </strong>
                       </span>
                       <div className="flex items-center gap-1.5">
@@ -1279,7 +1416,7 @@ export default function AdminUsersPage() {
                     onClick={(e) => e.stopPropagation()}
                   >
                     <span className="text-slate-500">
-                      Last login: {u.last_login ? formatUserDate(u.last_login, 'Never') : 'Never'}
+                      Last login: {formatUserDateTime(u.last_login, 'Never', workspaceTimezone)}
                     </span>
                     <button
                       type="button"
@@ -1388,111 +1525,55 @@ export default function AdminUsersPage() {
         </div>
       )}
 
-      {/* DEACTIVATE CONFIRMATION MODAL (Matches Leads Page Confirmation Dialog) */}
-      {deactivateTarget && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
-          onClick={() => {
-            if (!updatingStatusUserId) setDeactivateTarget(null);
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="deactivate-user-title"
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl border border-slate-200/80 shadow-2xl max-w-md w-full p-6 space-y-5 animate-in zoom-in-95 duration-200"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-amber-50 border border-amber-200/80 flex items-center justify-center text-amber-600 shrink-0">
-                  <UserX className="w-4 h-4" aria-hidden="true" />
-                </div>
-                <div>
-                  <h2 id="deactivate-user-title" className="text-base font-bold text-slate-900">
-                    Deactivate User Account?
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    You can reactivate this account anytime from User Management.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={Boolean(updatingStatusUserId)}
-                onClick={() => setDeactivateTarget(null)}
-                aria-label="Close confirmation dialog"
-                className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/70 text-xs text-amber-900 leading-relaxed">
-              Deactivating{' '}
-              <strong className="font-bold">
-                {deactivateTarget.full_name || deactivateTarget.email}
-              </strong>{' '}
-              (<span className="font-mono">{deactivateTarget.email}</span>) sets their status to{' '}
-              <strong>Inactive</strong> and prevents sign-in until reactivated.
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                autoFocus
-                disabled={Boolean(updatingStatusUserId)}
-                onClick={() => setDeactivateTarget(null)}
-                className={SECONDARY_PILL_BUTTON_CLASS}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={Boolean(updatingStatusUserId)}
-                onClick={() => handleUpdateActiveStatus(deactivateTarget, false)}
-                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white shadow-sm transition-all cursor-pointer disabled:opacity-50 active:scale-[0.98]"
-              >
-                {updatingStatusUserId ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                    <span>Deactivating...</span>
-                  </>
-                ) : (
-                  <>
-                    <UserX className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Deactivate User</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <DeactivateUserDialog
+        user={deactivateTarget}
+        isLoading={Boolean(updatingStatusUserId)}
+        onClose={() => setDeactivateTarget(null)}
+        onConfirm={(target) => handleUpdateActiveStatus(target, false)}
+      />
 
       {/* Modals & Drawers */}
       <CreateUserModal
         isOpen={isCreateOpen}
+        isPlatformScope={isPlatformScope}
+        callerRole={callerRole}
         onClose={() => setIsCreateOpen(false)}
         onSuccess={() => {
           refetchUsers();
           refetchStats();
+          rqClient.invalidateQueries({ queryKey: ['admin-audit-logs'] });
         }}
       />
 
       <EditUserModal
         user={selectedUserForEdit}
         isOpen={!!selectedUserForEdit}
+        isPlatformScope={isPlatformScope}
+        callerRole={callerRole}
         onClose={() => setSelectedUserForEdit(null)}
         onSuccess={() => {
           refetchUsers();
           refetchStats();
+          rqClient.invalidateQueries({ queryKey: ['admin-audit-logs'] });
+        }}
+      />
+
+      <RoleChangeModal
+        user={selectedUserForRole}
+        isPlatformScope={isPlatformScope}
+        callerRole={callerRole}
+        onClose={() => setSelectedUserForRole(null)}
+        onSuccess={() => {
+          refetchUsers();
+          refetchStats();
+          rqClient.invalidateQueries({ queryKey: ['admin-audit-logs'] });
         }}
       />
 
       <UserDetailsModal
         userId={selectedUserIdForView}
         isOpen={!!selectedUserIdForView}
+        workspaceTimezone={workspaceTimezone}
         onClose={() => setSelectedUserIdForView(null)}
         onImpersonate={(u) => handleImpersonate(u)}
         onEdit={(u) => setSelectedUserForEdit(u)}

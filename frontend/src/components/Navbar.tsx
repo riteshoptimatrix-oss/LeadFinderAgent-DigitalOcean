@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '@/src/features/auth/store';
 import { useSidebarStore } from '@/src/lib/sidebarStore';
+import { isWorkspaceAdminRole } from '@/src/components/admin/userMeta';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 import { cn } from '@/src/lib/utils';
@@ -367,8 +368,11 @@ export default function Navbar() {
   const displayEmail = userProfile?.email || user?.email || 'info@optiinfo.com';
   const displayRole = userProfile?.role || user?.role || 'User';
   const initialLetter = (displayEmail[0] || 'N').toUpperCase();
-  const userRole = (userProfile?.role || user?.role || '')?.toLowerCase();
-  const isAdmin = userRole === 'admin' || userProfile?.is_superuser === true;
+  const isAdmin = isWorkspaceAdminRole(
+    userProfile?.role || user?.role,
+    userProfile?.is_superuser,
+    userProfile?.is_platform_admin
+  );
 
   return (
     <header className="h-[70px] border-b border-slate-100 bg-white/95 backdrop-blur-md sticky top-0 z-40 transition-colors px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sm:gap-4 select-none">

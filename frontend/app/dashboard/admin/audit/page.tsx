@@ -1,107 +1,93 @@
 'use client';
 
-import { useState } from 'react';
+import React, { useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
+import { ShieldCheck } from 'lucide-react';
 import api from '@/src/lib/axios';
-import { PageHeader } from '@/src/components/common/PageHeader';
-import { ShieldAlert, User, Laptop, Globe, Clock } from 'lucide-react';
-import { format } from 'date-fns';
+import { useAuthStore } from '@/src/features/auth/store';
+import { normalizeWorkspaceTimezone } from '@/src/lib/dateUtils';
+import { isWorkspaceAdminRole } from '@/src/components/admin/userMeta';
+import AuditEventsSection from '@/src/components/admin/AuditEventsSection';
 
 export default function AuditLogsPage() {
-  const [page, setPage] = useState(0);
-  const limit = 50;
+  const router = useRouter();
+  const authUser = useAuthStore((state) => state.user);
 
-  const { data: responseData, isLoading } = useQuery({
-    queryKey: ['audit_logs', page],
+  const { data: userProfile, isLoading: profileLoading } = useQuery({
+    queryKey: ['userProfile'],
     queryFn: async () => {
-      const res = await api.get(`/system/audit?skip=${page * limit}&limit=${limit}`);
-      return res.data;
-    }
+      try {
+        const res = await api.get('/users/me');
+        return res.data;
+      } catch {
+        return null;
+      }
+    },
   });
 
-  const logs = responseData?.data || [];
+  const isAdmin = isWorkspaceAdminRole(
+    userProfile?.role || authUser?.role,
+    userProfile?.is_superuser,
+    userProfile?.is_platform_admin
+  );
+
+  useEffect(() => {
+    if (!profileLoading && !isAdmin) {
+      router.replace('/dashboard');
+    }
+  }, [isAdmin, profileLoading, router]);
+
+  const { data: workspaceSettings } = useQuery({
+    queryKey: ['admin-workspace-settings'],
+    queryFn: async () => {
+      const res = await api.get('/admin/users/workspace/settings');
+      return res.data;
+    },
+    enabled: isAdmin,
+  });
+
+  if (profileLoading || !isAdmin) {
+    return null;
+  }
+
+  const isPlatformScope = Boolean(
+    workspaceSettings?.is_platform_scope ?? userProfile?.is_platform_admin
+  );
+  const workspaceTimezone = normalizeWorkspaceTimezone(
+    workspaceSettings?.timezone || userProfile?.timezone
+  );
 
   return (
-    <div className="w-full space-y-6 pb-12">
-      <PageHeader title="Global Audit Logs" description="Track all sensitive actions across the entire enterprise system." />
-
-      <div className="bg-[#FAFAF8] border border-[#E7E5E4] rounded-xl overflow-hidden">
-        <table className="w-full text-sm text-left whitespace-nowrap">
-          <thead className="text-xs text-[#6B7280] uppercase bg-white border-b border-[#E7E5E4]">
-            <tr>
-              <th className="px-6 py-4 font-semibold">Action</th>
-              <th className="px-6 py-4 font-semibold">User</th>
-              <th className="px-6 py-4 font-semibold">Resource</th>
-              <th className="px-6 py-4 font-semibold">IP Address</th>
-              <th className="px-6 py-4 font-semibold">Timestamp</th>
-            </tr>
-          </thead>
-          <tbody>
-            {isLoading ? (
-              <tr><td colSpan={5} className="text-center p-8 text-[#6B7280]">Loading audit logs...</td></tr>
-            ) : logs.length === 0 ? (
-              <tr><td colSpan={5} className="text-center p-8 text-[#6B7280]">No audit logs found.</td></tr>
-            ) : (
-              logs.map((log: any) => (
-                <tr key={log._id} className="border-b border-[#E7E5E4]/50 hover:bg-[#F5F5F3]/30 transition-colors">
-                  <td className="px-6 py-4">
-                    <div className="flex items-center gap-2">
-                      <ShieldAlert className="w-4 h-4 text-purple-500" />
-                      <span className="font-bold text-[#111827]">{log.action}</span>
-                    </div>
-                  </td>
-                  <td className="px-6 py-4">
-                    <div className="flex flex-col">
-                      <span className="text-[#111827] font-medium flex items-center gap-1"><User className="w-3 h-3"/> {log.user_email}</span>
-                      <span className="text-xs text-[#6B7280]">{log.user_id}</span>
-                    </div>
-                  </td>
-                  <td className="px-6 py-4">
-                    {log.resource ? (
-                      <div className="flex flex-col">
-                        <span className="text-[#111827]">{log.resource}</span>
-                        <span className="text-xs text-[#6B7280]">{log.resource_id}</span>
-                      </div>
-                    ) : (
-                      <span className="text-neutral-600">-</span>
-                    )}
-                  </td>
-                  <td className="px-6 py-4">
-                    <div className="flex flex-col">
-                      <span className="text-[#6B7280] flex items-center gap-1"><Globe className="w-3 h-3"/> {log.ip_address || '-'}</span>
-                      <span className="text-[10px] text-neutral-600 truncate max-w-[200px]" title={log.user_agent}>{log.user_agent || '-'}</span>
-                    </div>
-                  </td>
-                  <td className="px-6 py-4 text-[#6B7280] flex items-center gap-2">
-                    <Clock className="w-3 h-3" />
-                    {log.created_at ? format(new Date(log.created_at), 'MMM d, yyyy HH:mm:ss') : '-'}
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="flex justify-between items-center text-sm text-[#6B7280]">
-        <span>Page {page + 1}</span>
-        <div className="flex gap-2">
-          <button 
-            disabled={page === 0} 
-            onClick={() => setPage(p => p - 1)}
-            className="px-4 py-2 bg-white border border-[#E7E5E4] rounded-lg hover:bg-[#FCFCFA] disabled:opacity-50 transition-colors"
-          >
-            Previous
-          </button>
-          <button 
-            disabled={!logs || logs.length < limit} 
-            onClick={() => setPage(p => p + 1)}
-            className="px-4 py-2 bg-white border border-[#E7E5E4] rounded-lg hover:bg-[#FCFCFA] disabled:opacity-50 transition-colors"
-          >
-            Next
-          </button>
+    <div className="w-full space-y-5 pb-12">
+      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-lg lg:text-xl font-bold text-slate-900 tracking-tight">
+                Audit Events
+              </h1>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                  isPlatformScope
+                    ? 'bg-purple-50 text-purple-700 border-purple-200'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                }`}
+              >
+                {isPlatformScope ? 'Platform Scope' : 'Workspace Isolated'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Search and filter authentication, role management, suspension, and export events.
+            </p>
+          </div>
         </div>
       </div>
+
+      <AuditEventsSection workspaceTimezone={workspaceTimezone} />
     </div>
   );
 }

@@ -8,6 +8,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 import { KeyRound, Lock, Activity, Fingerprint, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { formatWorkspaceDateTime } from '@/src/lib/dateUtils';
 
 const passwordSchema = z.object({
   old_password: z.string().min(1, 'Current password is required'),
@@ -237,7 +238,7 @@ export default function SecuritySettings({ setHasUnsavedChanges }: { setHasUnsav
                     <div>
                       <p className="text-xs font-semibold text-slate-900">{log.action}</p>
                       <p className="text-[11px] text-slate-400 mt-0.5">
-                        IP: {log.ip_address || 'Unknown'} · {new Date(log.created_at).toLocaleString()}
+                        IP: {log.ip_address || 'Unknown'} · {formatWorkspaceDateTime(log.created_at, undefined, '—')}
                       </p>
                     </div>
                   </div>

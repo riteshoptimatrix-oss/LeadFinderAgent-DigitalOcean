@@ -57,6 +57,43 @@ type ActivityTabId =
   | 'emails'
   | 'whatsapp';
 
+interface ActivityItemRecord {
+  _id?: string;
+  title?: string;
+  description?: string;
+  module?: string;
+  activity_type?: string;
+  campaign_name?: string;
+  subject?: string;
+  template_name?: string;
+  status?: string;
+  created_at?: string;
+  keyword?: string;
+  search_type?: string;
+  location?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  provider?: string;
+  completed_leads?: number;
+  total_found?: number;
+  name?: string;
+  company_name?: string;
+  website?: string;
+  phone?: string;
+  email?: string;
+  source?: string;
+  score?: number | null;
+  overall_ai_score?: number | null;
+  seo_score?: number | null;
+  lead_name?: string;
+  website_url?: string;
+  total_pages?: number;
+  analysis_type?: string;
+  sent_count?: number;
+  total_sent?: number;
+}
+
 function getActivityStatusMeta(status?: string): {
   label: string;
   badgeClass: string;
@@ -215,7 +252,10 @@ export default function UserDetailPanel({ userId, onClose }: UserDetailPanelProp
   const stats = profileData?.stats;
 
   // Client-side filter fallback for tabs whose backend endpoint ignores `search` (timeline, emails, whatsapp)
-  const rawItems: any[] = useMemo(() => activityData?.items || [], [activityData?.items]);
+  const rawItems: ActivityItemRecord[] = useMemo(
+    () => (Array.isArray(activityData?.items) ? (activityData.items as ActivityItemRecord[]) : []),
+    [activityData]
+  );
   const clientSearchSupported =
     activeTab === 'timeline' || activeTab === 'emails' || activeTab === 'whatsapp';
 
@@ -725,7 +765,7 @@ export default function UserDetailPanel({ userId, onClose }: UserDetailPanelProp
                   {activeTab === 'timeline' && (
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
                       <div className="relative border-l-2 border-slate-200 ml-4 pl-6 space-y-4">
-                        {currentItems.map((event: any, idx: number) => {
+                        {currentItems.map((event, idx) => {
                           const config = getTimelineIconMeta(event.activity_type, event.module);
                           const EventIcon = config.icon;
                           const evtStatus = getActivityStatusMeta(event.status);
@@ -795,7 +835,7 @@ export default function UserDetailPanel({ userId, onClose }: UserDetailPanelProp
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
-                            {currentItems.map((job: any) => {
+                            {currentItems.map((job) => {
                               const st = getActivityStatusMeta(job.status);
                               return (
                                 <tr key={job._id} className="hover:bg-slate-50/80 transition-colors">
@@ -868,7 +908,7 @@ export default function UserDetailPanel({ userId, onClose }: UserDetailPanelProp
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
-                            {currentItems.map((lead: any) => {
+                            {currentItems.map((lead) => {
                               const st = getActivityStatusMeta(lead.status);
                               return (
                                 <tr key={lead._id} className="hover:bg-slate-50/80 transition-colors">
@@ -960,7 +1000,7 @@ export default function UserDetailPanel({ userId, onClose }: UserDetailPanelProp
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
-                            {currentItems.map((job: any) => {
+                            {currentItems.map((job) => {
                               const score = job.score ?? job.overall_ai_score ?? job.seo_score;
                               const st = getActivityStatusMeta(job.status);
                               return (
@@ -1047,7 +1087,7 @@ export default function UserDetailPanel({ userId, onClose }: UserDetailPanelProp
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
-                            {currentItems.map((c: any) => {
+                            {currentItems.map((c) => {
                               const st = getActivityStatusMeta(c.status);
                               return (
                                 <tr key={c._id} className="hover:bg-slate-50/80 transition-colors">
@@ -1098,7 +1138,7 @@ export default function UserDetailPanel({ userId, onClose }: UserDetailPanelProp
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
-                            {currentItems.map((wa: any) => {
+                            {currentItems.map((wa) => {
                               const st = getActivityStatusMeta(wa.status);
                               return (
                                 <tr key={wa._id} className="hover:bg-slate-50/80 transition-colors">

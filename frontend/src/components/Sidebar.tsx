@@ -228,6 +228,11 @@ export default function Sidebar() {
             border: 'border-sky-100/60'
           }
         },
+      ]
+    },
+    {
+      title: 'ABOUT & FLOW OF AGENT',
+      items: [
         {
           name: 'About LeadFinder',
           href: '/dashboard/about',

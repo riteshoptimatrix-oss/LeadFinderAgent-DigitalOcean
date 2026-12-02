@@ -263,8 +263,8 @@ export default function WhatsAppSettings({ setHasUnsavedChanges }: { setHasUnsav
                 {showToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
-            <p className="text-[11px] text-slate-400">
-              Requires <code className="text-slate-600 font-semibold">whatsapp_business_messaging</code> permission in Meta Business Suite.
+              <p className="text-[11px] text-slate-400">
+              Stored credentials are masked and never returned in plain text. Enter a new token only when rotating credentials.
             </p>
           </div>
 

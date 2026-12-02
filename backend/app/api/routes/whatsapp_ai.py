@@ -12,7 +12,8 @@ from app.core.websocket import manager, WebSocketEventType
 from app.models.whatsapp_ai import (
     WAAITemplateCreate, WAAITemplateUpdate, WAAITemplateInDB,
     WAAICampaignCreate, WAAICampaignInDB,
-    WhatsAppConfigUpdate, WhatsAppConfigResponse, PreviewRequest
+    WhatsAppConfigUpdate, WhatsAppConfigResponse, PreviewRequest,
+    LeadConsentUpdate
 )
 from app.api.dependencies import get_current_user, require_whatsapp_automation_access
 from app.services.whatsapp.whatsapp_cloud_service import WhatsAppCloudService
@@ -34,24 +35,69 @@ async def get_whatsapp_config(current_user=Depends(require_whatsapp_automation_a
     verified_phone = None
     display_name = None
     quality_rating = None
-    
+    verification_error = None
+
+    has_access_token = bool(creds.get("token"))
+    has_phone_number_id = bool(creds.get("phone_number_id"))
+    has_waba_id = bool(creds.get("waba_id"))
+    has_webhook_verify_token = bool(creds.get("verify_token"))
+
+    connection_status = "not_configured"
+    is_connected = False
+
     if creds.get("is_configured"):
         service = WhatsAppCloudService()
-        is_valid, details, _ = await service.verify_credentials(creds["token"], creds["phone_number_id"])
+        is_valid, details, error = await service.verify_credentials(creds["token"], creds["phone_number_id"])
         if is_valid:
+            connection_status = "connected"
+            is_connected = True
             verified_phone = details.get("display_phone_number")
             display_name = details.get("verified_name")
             quality_rating = details.get("quality_rating")
+        else:
+            connection_status = "invalid_credentials"
+            verification_error = error or "Unable to verify Meta Cloud API credentials."
+
+    # Readiness counts: templates & lead consent evidence
+    total_templates_count = await db["wa_ai_templates"].count_documents({"is_active": {"$ne": False}})
+    approved_templates_count = await db["wa_ai_templates"].count_documents({
+        "is_active": {"$ne": False},
+        "$or": [
+            {"approval_status": "APPROVED"},
+            {"meta_template_id": {"$nin": [None, ""]}, "approval_status": {"$exists": False}},
+        ],
+    })
+
+    scope = {} if getattr(current_user, "role", "").upper() == "ADMIN" else {"user_id": current_user.id}
+    consented_leads_count = await db["leads"].count_documents({
+        **scope,
+        "whatsapp_opt_in": True,
+        "whatsapp_opted_out": {"$ne": True},
+    })
+    opted_out_leads_count = await db["leads"].count_documents({
+        **scope,
+        "whatsapp_opted_out": True,
+    })
 
     return WhatsAppConfigResponse(
-        is_configured=creds["is_configured"],
+        is_configured=is_connected,
+        connection_status=connection_status,
+        verification_error=verification_error,
+        has_access_token=has_access_token,
+        has_phone_number_id=has_phone_number_id,
+        has_waba_id=has_waba_id,
+        has_webhook_verify_token=has_webhook_verify_token,
         phone_number_id=creds.get("phone_number_id"),
         waba_id=creds.get("waba_id"),
         masked_token=creds.get("masked_token"),
         webhook_url="/api/v1/whatsapp-ai/webhook",
         verified_phone=verified_phone,
         display_name=display_name,
-        quality_rating=quality_rating
+        quality_rating=quality_rating,
+        approved_templates_count=approved_templates_count,
+        total_templates_count=total_templates_count,
+        consented_leads_count=consented_leads_count,
+        opted_out_leads_count=opted_out_leads_count,
     )
 
 @router.post("/config", response_model=WhatsAppConfigResponse)
@@ -250,17 +296,20 @@ async def sync_meta_templates(current_user=Depends(require_whatsapp_automation_a
                 break
 
         if name and body_text:
+            normalized_status = (status or "PENDING").upper()
             await db["wa_ai_templates"].update_one(
                 {"name": name},
                 {
                     "$set": {
                         "name": name,
                         "content": body_text,
-                        "description": f"Meta Cloud Template ({status})",
+                        "description": f"Meta Cloud Template ({normalized_status})",
                         "meta_template_id": t.get("id"),
                         "language": t.get("language"),
                         "category": t.get("category"),
-                        "is_active": (status == "APPROVED"),
+                        "approval_status": normalized_status,
+                        "rejection_reason": t.get("rejected_reason"),
+                        "is_active": True,
                         "updated_at": now
                     },
                     "$setOnInsert": {"created_at": now}
@@ -543,8 +592,12 @@ async def retry_failed_recipients(campaign_id: str, db=Depends(get_db)):
     return {"message": f"Retrying {len(failed_lead_ids)} failed recipients", "retried_count": len(failed_lead_ids)}
 
 @router.get("/analytics")
-async def get_analytics(db=Depends(get_db)):
-    campaigns = await db["wa_ai_campaigns"].find().to_list(None)
+async def get_analytics(
+    current_user=Depends(require_whatsapp_automation_access),
+    db=Depends(get_db)
+):
+    scope = {} if getattr(current_user, "role", "").upper() == "ADMIN" else {"user_id": current_user.id}
+    campaigns = await db["wa_ai_campaigns"].find(scope).to_list(None)
     
     total_campaigns = len(campaigns)
     
@@ -561,17 +614,23 @@ async def get_analytics(db=Depends(get_db)):
     sent_today = 0
     sent_week = 0
     sent_month = 0
+
+    reason_counts: Dict[str, int] = {}
+    recent_failures: List[Dict[str, Any]] = []
     
     for c in campaigns:
         logs = c.get("logs", [])
+        campaign_name = c.get("name", "Campaign")
         for log in logs:
-            if log["status"] == "sent":
+            status = log.get("status", "")
+            if status == "sent":
                 total_sent += 1
                 if "processed_at" in log:
                     log_date = log["processed_at"]
-                    # handle if it's string vs datetime depending on motor config
                     if isinstance(log_date, str):
                         log_date = datetime.fromisoformat(log_date.replace('Z', '+00:00'))
+                    if log_date.tzinfo is None:
+                        log_date = log_date.replace(tzinfo=timezone.utc)
                     
                     if log_date >= today:
                         sent_today += 1
@@ -580,10 +639,23 @@ async def get_analytics(db=Depends(get_db)):
                     if log_date >= start_of_month:
                         sent_month += 1
                         
-            elif log["status"] == "failed":
-                total_failed += 1
-            elif log["status"] == "skipped":
-                total_skipped += 1
+            elif status in ("failed", "skipped"):
+                if status == "failed":
+                    total_failed += 1
+                else:
+                    total_skipped += 1
+                reason = (log.get("error") or "").strip() or (
+                    "Recipient skipped (invalid number or opted out)" if status == "skipped" else "Unknown delivery error"
+                )
+                reason_counts[reason] = reason_counts.get(reason, 0) + 1
+                if len(recent_failures) < 10:
+                    recent_failures.append({
+                        "campaign_name": campaign_name,
+                        "lead_id": log.get("lead_id"),
+                        "status": status,
+                        "reason": reason,
+                        "occurred_at": str(log.get("processed_at") or ""),
+                    })
                 
             if log.get("duration", 0) > 0:
                 total_duration += log["duration"]
@@ -593,6 +665,12 @@ async def get_analytics(db=Depends(get_db)):
     success_rate = (total_sent / total_processed * 100) if total_processed > 0 else 0
     failure_rate = (total_failed / total_processed * 100) if total_processed > 0 else 0
     avg_send_time = (total_duration / valid_durations_count) if valid_durations_count > 0 else 0
+
+    failure_reasons = sorted(
+        [{"reason": k, "count": v} for k, v in reason_counts.items()],
+        key=lambda x: x["count"],
+        reverse=True,
+    )
     
     return {
         "success_rate": success_rate,
@@ -603,7 +681,11 @@ async def get_analytics(db=Depends(get_db)):
         "messages_sent_week": sent_week,
         "messages_sent_month": sent_month,
         "total_sent": total_sent,
-        "total_failed": total_failed
+        "total_failed": total_failed,
+        "total_skipped": total_skipped,
+        "total_processed": total_processed,
+        "failure_reasons": failure_reasons,
+        "recent_failures": recent_failures[:5],
     }
 
 @router.get("/campaigns/{campaign_id}/export")
@@ -735,6 +817,16 @@ async def get_leads_for_whatsapp_ai(
             lead_dict = normalized.model_dump(by_alias=True)
             if "_id" not in lead_dict and "id" in lead_dict:
                 lead_dict["_id"] = lead_dict["id"]
+            opted_out = bool(raw_lead.get("whatsapp_opted_out"))
+            opted_in = bool(raw_lead.get("whatsapp_opt_in")) and not opted_out
+            lead_dict["whatsapp_opt_in"] = opted_in
+            lead_dict["whatsapp_opted_out"] = opted_out
+            lead_dict["consent_status"] = (
+                "opted_out" if opted_out else ("opted_in" if opted_in else "unverified")
+            )
+            lead_dict["consent_source"] = raw_lead.get("consent_source")
+            lead_dict["consent_timestamp"] = raw_lead.get("consent_timestamp")
+            lead_dict["consent_notes"] = raw_lead.get("consent_notes")
             formatted_leads.append(lead_dict)
         except Exception as e:
             logger.error(f"WHATSAPP_AI_VALIDATION_SKIP: Skipping lead {raw_lead.get('_id')}: {e}")
@@ -818,3 +910,41 @@ async def get_all_leads_for_whatsapp_ai(
     ids = [str(lead["_id"]) async for lead in leads_cursor]
     
     return {"ids": ids, "total": len(ids)}
+
+
+@router.post("/leads/{lead_id}/consent")
+async def update_lead_consent(
+    lead_id: str,
+    payload: LeadConsentUpdate,
+    current_user=Depends(require_whatsapp_automation_access),
+    db=Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    scope = {} if getattr(current_user, "role", "").upper() == "ADMIN" else {"user_id": current_user.id}
+    try:
+        lead_filter = {"_id": ObjectId(lead_id), **scope}
+    except Exception:
+        lead_filter = {"_id": lead_id, **scope}
+
+    update_fields: Dict[str, Any] = {
+        "whatsapp_opt_in": payload.whatsapp_opt_in,
+        "whatsapp_opted_out": False if payload.whatsapp_opt_in else False,
+        "consent_source": payload.consent_source or "Manual Verification",
+        "consent_notes": payload.consent_notes,
+        "consent_timestamp": now.isoformat() if payload.whatsapp_opt_in else None,
+        "consent_verified_by": str(current_user.id),
+        "updated_at": now,
+    }
+
+    res = await db["leads"].update_one(lead_filter, {"$set": update_fields})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    return {
+        "lead_id": lead_id,
+        "whatsapp_opt_in": payload.whatsapp_opt_in,
+        "consent_status": "opted_in" if payload.whatsapp_opt_in else "unverified",
+        "consent_source": update_fields["consent_source"],
+        "consent_timestamp": update_fields["consent_timestamp"],
+        "consent_notes": payload.consent_notes,
+    }

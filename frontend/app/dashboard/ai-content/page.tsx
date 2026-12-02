@@ -1,104 +1,264 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
+import { History, Bookmark, Sparkles } from 'lucide-react';
+import { toast } from 'sonner';
 import api from '@/src/lib/axios';
 import { PageHeader } from '@/src/components/common/PageHeader';
 import ChatPanel from '@/src/components/ai-content/ChatPanel';
-import OutputPanel from '@/src/components/ai-content/OutputPanel';
+import ContentOutputPanel from '@/src/components/ai-content/ContentOutputPanel';
+import ContentHistoryDrawer from '@/src/components/ai-content/ContentHistoryDrawer';
 import ModifyModal from '@/src/components/ai-content/ModifyModal';
-import { ChatMessage } from '@/src/components/ai-content/types';
-import { toast } from 'sonner';
+import { DEFAULT_TEMPLATES } from '@/src/components/ai-content/constants';
+import type {
+  ChatMessage,
+  ContentVariation,
+  ContentHistoryItem,
+  SavedTemplate,
+} from '@/src/components/ai-content/types';
+
+const HISTORY_STORAGE_KEY = 'optimatrix_ai_content_history_v1';
+const TEMPLATES_STORAGE_KEY = 'optimatrix_ai_content_templates_v1';
+
+function extractApiError(err: unknown, fallback: string): string {
+  const errorObj = err as {
+    response?: { data?: { detail?: string; error?: string } };
+    message?: string;
+  };
+  return (
+    errorObj?.response?.data?.detail ||
+    errorObj?.response?.data?.error ||
+    errorObj?.message ||
+    fallback
+  );
+}
 
 export default function AIContentGeneratorPage() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [currentOutput, setCurrentOutput] = useState<string>('');
-  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [lastQuery, setLastQuery] = useState<string>('');
+  const [variations, setVariations] = useState<ContentVariation[]>([]);
+  const [activeVariationIdx, setActiveVariationIdx] = useState<number>(0);
+  const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [isModifying, setIsModifying] = useState<boolean>(false);
-  const [isModifyModalOpen, setIsModifyModalOpen] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Generate initial social media post
+  const [isModifyModalOpen, setIsModifyModalOpen] = useState<boolean>(false);
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
+  const [drawerTab, setDrawerTab] = useState<'history' | 'templates'>('history');
+
+  const [history, setHistory] = useState<ContentHistoryItem[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
+      const parsed = saved ? JSON.parse(saved) : null;
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [templates, setTemplates] = useState<SavedTemplate[]>(() => {
+    if (typeof window === 'undefined') return DEFAULT_TEMPLATES;
+    try {
+      const saved = localStorage.getItem(TEMPLATES_STORAGE_KEY);
+      const parsed = saved ? JSON.parse(saved) : null;
+      return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_TEMPLATES;
+    } catch {
+      return DEFAULT_TEMPLATES;
+    }
+  });
+
+  const [generationsUsed, setGenerationsUsed] = useState<number>(0);
+
+  const persistHistory = useCallback((next: ContentHistoryItem[]) => {
+    setHistory(next);
+    try {
+      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(next.slice(0, 25)));
+    } catch {
+      // Ignore storage write errors
+    }
+  }, []);
+
+  const persistTemplates = useCallback((next: SavedTemplate[]) => {
+    setTemplates(next);
+    try {
+      localStorage.setItem(TEMPLATES_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage write errors
+    }
+  }, []);
+
   const handleGenerate = async (query: string) => {
-    setIsLoading(true);
+    setIsGenerating(true);
     setError(null);
+    setLastQuery(query);
 
     const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const userMsgId = `user-${Date.now()}`;
-
-    // Add user message to conversation
-    setMessages(prev => [
+    setMessages((prev) => [
       ...prev,
       {
-        id: userMsgId,
+        id: `user-${Date.now()}`,
         sender: 'user',
         text: query,
         timestamp: now,
-        type: 'generate'
-      }
+        type: 'generate',
+      },
     ]);
 
     try {
-      const res = await api.post('/ai-content/generate', {
-        user_query: query
-      });
+      const res = await api.post('/ai-content/generate', { user_query: query });
 
       if (res.data?.success && res.data?.response) {
-        const generatedText = res.data.response;
-        setCurrentOutput(generatedText);
+        const generatedText = String(res.data.response);
+        const aiTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-        setMessages(prev => [
+        setMessages((prev) => [
           ...prev,
           {
             id: `ai-${Date.now()}`,
             sender: 'ai',
             text: generatedText,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            type: 'generate'
-          }
+            timestamp: aiTime,
+            type: 'generate',
+          },
         ]);
-        toast.success('Social media post generated successfully!');
+
+        const nextVariation: ContentVariation = {
+          id: `var-1-${Date.now()}`,
+          label: 'Variation 1',
+          content: generatedText,
+          createdAt: aiTime,
+        };
+
+        setVariations([nextVariation]);
+        setActiveVariationIdx(0);
+        setGenerationsUsed((c) => c + 1);
+
+        const historyEntry: ContentHistoryItem = {
+          id: `hist-${Date.now()}`,
+          contentType: 'cold_email',
+          topic: query,
+          targetAudience: '',
+          tone: 'professional',
+          language: 'English (US)',
+          length: 'medium',
+          variations: [nextVariation],
+          createdAt: aiTime,
+        };
+        persistHistory([historyEntry, ...history].slice(0, 25));
+
+        toast.success('Content generated successfully!');
       } else {
         const errMsg = res.data?.error || 'Content generation failed. Please try again.';
         setError(errMsg);
-        setMessages(prev => [
+        setMessages((prev) => [
           ...prev,
           {
             id: `ai-err-${Date.now()}`,
             sender: 'ai',
             text: `Error: ${errMsg}`,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            error: true
-          }
+            error: true,
+          },
         ]);
         toast.error(errMsg);
       }
     } catch (err: unknown) {
-      const errorObj = err as { response?: { data?: { detail?: string; error?: string } }; message?: string };
-      const errMsg =
-        errorObj?.response?.data?.detail ||
-        errorObj?.response?.data?.error ||
-        errorObj?.message ||
-        'Network error or Gemini automation failure.';
+      const errMsg = extractApiError(err, 'Network error or Gemini automation failure.');
       setError(errMsg);
-      setMessages(prev => [
+      setMessages((prev) => [
         ...prev,
         {
           id: `ai-err-${Date.now()}`,
           sender: 'ai',
           text: `Error: ${errMsg}`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          error: true
-        }
+          error: true,
+        },
       ]);
       toast.error(errMsg);
     } finally {
-      setIsLoading(false);
+      setIsGenerating(false);
     }
   };
 
-  // Modify existing generated response
+  const handleRegenerateActive = async () => {
+    if (!lastQuery.trim()) {
+      toast.error('Send a prompt in the Chat Panel first.');
+      return;
+    }
+    setError(null);
+    setIsGenerating(true);
+
+    try {
+      const res = await api.post('/ai-content/generate', {
+        user_query: `${lastQuery}\n\nProvide a fresh, alternative version.`,
+      });
+      if (res.data?.success && res.data?.response) {
+        const regenerated = String(res.data.response);
+        const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        setVariations((prev) =>
+          prev.map((item, idx) =>
+            idx === activeVariationIdx
+              ? { ...item, content: regenerated, isEdited: false, createdAt: timestamp }
+              : item
+          )
+        );
+        setGenerationsUsed((c) => c + 1);
+        toast.success('Variation regenerated!');
+      } else {
+        const errMsg = res.data?.error || 'Failed to regenerate content.';
+        setError(errMsg);
+        toast.error(errMsg);
+      }
+    } catch (err: unknown) {
+      const errMsg = extractApiError(err, 'Failed to regenerate content.');
+      setError(errMsg);
+      toast.error(errMsg);
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleAddVariation = async () => {
+    if (!lastQuery.trim() || variations.length >= 3) return;
+    setIsGenerating(true);
+    setError(null);
+
+    try {
+      const nextNum = variations.length + 1;
+      const res = await api.post('/ai-content/generate', {
+        user_query: `${lastQuery}\n\nCreate Variation #${nextNum} with a distinct hook and angle.`,
+      });
+      if (res.data?.success && res.data?.response) {
+        const text = String(res.data.response);
+        const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const nextVariations: ContentVariation[] = [
+          ...variations,
+          {
+            id: `var-${nextNum}-${Date.now()}`,
+            label: `Variation ${nextNum}`,
+            content: text,
+            createdAt: timestamp,
+          },
+        ];
+        setVariations(nextVariations);
+        setActiveVariationIdx(nextVariations.length - 1);
+        setGenerationsUsed((c) => c + 1);
+        toast.success(`Added Variation ${nextNum}`);
+      } else {
+        toast.error(res.data?.error || 'Could not generate additional variation.');
+      }
+    } catch (err: unknown) {
+      toast.error(extractApiError(err, 'Could not generate additional variation.'));
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
   const handleModify = async (modificationQuery: string) => {
-    if (!currentOutput) {
+    const active = variations[activeVariationIdx];
+    if (!active?.content) {
       toast.error('No existing content to modify. Please generate content first.');
       return;
     }
@@ -106,37 +266,44 @@ export default function AIContentGeneratorPage() {
     setIsModifying(true);
     const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-    setMessages(prev => [
+    setMessages((prev) => [
       ...prev,
       {
         id: `user-mod-${Date.now()}`,
         sender: 'user',
         text: `Requested Change: ${modificationQuery}`,
         timestamp: now,
-        type: 'modify'
-      }
+        type: 'modify',
+      },
     ]);
 
     try {
       const res = await api.post('/ai-content/modify', {
-        response: currentOutput,
-        user_query: modificationQuery
+        response: active.content,
+        user_query: modificationQuery,
       });
 
       if (res.data?.success && res.data?.response) {
-        const updatedText = res.data.response;
-        // Replace existing right-panel content with updated response
-        setCurrentOutput(updatedText);
+        const updatedText = String(res.data.response);
+        const aiTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-        setMessages(prev => [
+        setVariations((prev) =>
+          prev.map((item, idx) =>
+            idx === activeVariationIdx
+              ? { ...item, content: updatedText, isEdited: false, createdAt: aiTime }
+              : item
+          )
+        );
+
+        setMessages((prev) => [
           ...prev,
           {
             id: `ai-mod-${Date.now()}`,
             sender: 'ai',
             text: updatedText,
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            type: 'modify'
-          }
+            timestamp: aiTime,
+            type: 'modify',
+          },
         ]);
         toast.success('Content modified successfully!');
       } else {
@@ -145,12 +312,7 @@ export default function AIContentGeneratorPage() {
         throw new Error(errMsg);
       }
     } catch (err: unknown) {
-      const errorObj = err as { response?: { data?: { detail?: string; error?: string } }; message?: string };
-      const errMsg =
-        errorObj?.response?.data?.detail ||
-        errorObj?.response?.data?.error ||
-        errorObj?.message ||
-        'Modification request failed. Previous output was retained.';
+      const errMsg = extractApiError(err, 'Modification request failed.');
       toast.error(errMsg);
       throw new Error(errMsg);
     } finally {
@@ -158,62 +320,154 @@ export default function AIContentGeneratorPage() {
     }
   };
 
-  const handleClearOutput = () => {
-    setCurrentOutput('');
-    setError(null);
-    toast.info('Output cleared.');
+  const handleUpdateInlineContent = (index: number, nextContent: string) => {
+    setVariations((prev) =>
+      prev.map((item, idx) =>
+        idx === index ? { ...item, content: nextContent, isEdited: true } : item
+      )
+    );
   };
 
-  const handleClearChat = () => {
-    setMessages([]);
-    setError(null);
-    toast.info('Chat history cleared.');
+  const handleSaveTemplate = (customName?: string) => {
+    if (!lastQuery.trim()) {
+      toast.error('Generate content before saving as a template.');
+      return;
+    }
+    const name = customName || `Prompt — ${lastQuery.trim().slice(0, 36)}`;
+    const newTpl: SavedTemplate = {
+      id: `user-tpl-${Date.now()}`,
+      name,
+      contentType: 'cold_email',
+      topic: lastQuery.trim(),
+      targetAudience: '',
+      keyPoints: '',
+      tone: 'professional',
+      language: 'English (US)',
+      length: 'medium',
+      createdAt: new Date().toLocaleDateString(),
+    };
+    persistTemplates([newTpl, ...templates]);
+    toast.success('Saved to templates');
   };
+
+  const activeContent = variations[activeVariationIdx]?.content || '';
 
   return (
-    <div className="w-full flex flex-col pb-12 animate-in fade-in">
-      {/* Page Header */}
-      <div className="flex-none mb-6">
-        <PageHeader
-          title={
-            <div className="flex items-center gap-3">
-              <span>AI Content Generator</span>
-            </div>
-          }
-          description="Generate marketing emails, LinkedIn posts, captions, blogs, and promotional content powered by Opti Matrix AI."
-          action={null}
-        />
+    <div className="w-full space-y-6 pb-12">
+      <PageHeader
+        title="AI Content Generator"
+        description="Generate marketing emails, LinkedIn posts, captions, blogs, and promotional content powered by Opti Matrix AI."
+        action={
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border bg-blue-50 text-blue-700 border-blue-200/80"
+              title="Generations used this session"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+              <span>Credits: {Math.max(0, 50 - generationsUsed)} / 50</span>
+            </span>
+
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerTab('templates');
+                setDrawerOpen(true);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 text-[13.5px] font-semibold rounded-xl text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50/90 hover:text-slate-900 shadow-xs transition-all duration-200 cursor-pointer"
+            >
+              <Bookmark className="w-4 h-4 text-amber-500" />
+              <span>Saved Templates</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerTab('history');
+                setDrawerOpen(true);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 text-[13.5px] font-semibold rounded-xl text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50/90 hover:text-slate-900 shadow-xs transition-all duration-200 cursor-pointer"
+            >
+              <History className="w-4 h-4 text-slate-500" />
+              <span>Content History</span>
+            </button>
+          </div>
+        }
+      />
+
+      {/* Two-Panel Layout with Original ChatPanel on Left */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* LEFT PANEL — Original Chat / User Input Card */}
+        <div className="lg:col-span-6">
+          <ChatPanel
+            messages={messages}
+            onGenerate={handleGenerate}
+            isLoading={isGenerating || isModifying}
+            onClearChat={() => {
+              setMessages([]);
+              setError(null);
+              toast.info('Chat history cleared.');
+            }}
+          />
+        </div>
+
+        {/* RIGHT PANEL — Generated Output & Management */}
+        <div className="lg:col-span-6">
+          <ContentOutputPanel
+            variations={variations}
+            activeIndex={activeVariationIdx}
+            onSelectVariation={setActiveVariationIdx}
+            onUpdateContent={handleUpdateInlineContent}
+            onRegenerate={handleRegenerateActive}
+            onAddVariation={handleAddVariation}
+            onOpenModify={() => setIsModifyModalOpen(true)}
+            onSaveTemplate={() => handleSaveTemplate()}
+            onClear={() => {
+              setVariations([]);
+              setActiveVariationIdx(0);
+              setError(null);
+              toast.info('Output cleared.');
+            }}
+            isGenerating={isGenerating}
+            isModifying={isModifying}
+            error={error}
+          />
+        </div>
       </div>
 
-      {/* Two-Panel Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 w-full items-start">
-        {/* LEFT PANEL — Chat / User Input */}
-        <ChatPanel
-          messages={messages}
-          onGenerate={handleGenerate}
-          isLoading={isLoading || isModifying}
-          onClearChat={handleClearChat}
-        />
-
-        {/* RIGHT PANEL — Generated Output */}
-        <OutputPanel
-          content={currentOutput}
-          isLoading={isLoading}
-          isModifying={isModifying}
-          error={error}
-          onClear={handleClearOutput}
-          onOpenModify={() => setIsModifyModalOpen(true)}
-          historyCount={messages.filter(m => m.sender === 'ai' && !m.error).length}
-        />
-      </div>
-
-      {/* Modify Modal ("Change this Output") */}
+      {/* Modify Modal */}
       <ModifyModal
         isOpen={isModifyModalOpen}
         onClose={() => setIsModifyModalOpen(false)}
         onSubmit={handleModify}
-        existingContent={currentOutput}
+        existingContent={activeContent}
         isModifying={isModifying}
+      />
+
+      {/* Content History & Saved Templates Modal */}
+      <ContentHistoryDrawer
+        isOpen={drawerOpen}
+        initialTab={drawerTab}
+        onClose={() => setDrawerOpen(false)}
+        history={history}
+        templates={templates}
+        onLoadHistory={(item) => {
+          setLastQuery(item.topic);
+          setVariations(item.variations);
+          setActiveVariationIdx(0);
+          setError(null);
+          toast.success('Loaded from history');
+        }}
+        onDeleteHistory={(id) => persistHistory(history.filter((h) => h.id !== id))}
+        onClearHistory={() => {
+          persistHistory([]);
+          toast.info('Content history cleared');
+        }}
+        onLoadTemplate={(tpl) => {
+          handleGenerate(tpl.topic);
+        }}
+        onDeleteTemplate={(id) => persistTemplates(templates.filter((t) => t.id !== id))}
+        onSaveCurrentAsTemplate={(name) => handleSaveTemplate(name)}
+        canSaveCurrent={Boolean(lastQuery.trim())}
       />
     </div>
   );

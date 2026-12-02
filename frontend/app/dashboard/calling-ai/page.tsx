@@ -571,60 +571,83 @@ export default function CallingAIPage() {
       {/* Page Header */}
       <div className="flex-none mb-6">
         <PageHeader
-          breadcrumbs={[{ label: 'Voice AI', href: '#' }, { label: 'Calling AI Agent Studio' }]}
-          title="Calling AI Agent Studio"
+          breadcrumbs={[{ label: 'Voice AI', href: '#' }, { label: 'Calling AI Agent' }]}
+          title="Calling AI Agent"
           description="Next-generation autonomous voice platform for human-like outbound sales, inbound support, and automated CRM lead qualification."
+          action={
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setActiveTab('campaigns')}
+                className="inline-flex items-center gap-2 px-4 py-2 text-[13.5px] font-semibold rounded-xl text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50/90 hover:text-slate-900 shadow-xs transition-all duration-200 cursor-pointer"
+              >
+                <Rocket className="w-4 h-4 text-blue-600" />
+                <span>Dispatch Campaign</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('studio');
+                  if (callState === 'idle') handleStartCall();
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 text-[13.5px] font-semibold rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-sm shadow-blue-600/20 transition-all duration-200 active:scale-[0.98] cursor-pointer"
+              >
+                <PhoneCall className="w-4 h-4" />
+                <span>Launch Live Simulator</span>
+              </button>
+            </div>
+          }
         />
 
         {/* Live Engine Status Banner & Telemetry Bar */}
         <div className="mt-6 grid grid-cols-1 lg:grid-cols-4 gap-4">
-          <div className="lg:col-span-4 p-4 rounded-2xl bg-gradient-to-r from-blue-900 via-indigo-950 to-slate-900 border border-indigo-800/40 text-white shadow-md relative overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="lg:col-span-4 p-5 rounded-2xl bg-gradient-to-br from-blue-50/90 via-indigo-50/50 to-white border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)] relative overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 z-10">
-              <div className="relative flex h-3.5 w-3.5 items-center justify-center">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+              <div className="w-10 h-10 rounded-full bg-white border border-blue-100 shadow-xs flex items-center justify-center shrink-0">
+                <div className="relative flex h-3 w-3 items-center justify-center">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+                </div>
               </div>
               <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-sm tracking-wide text-white">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-bold text-[15px] text-slate-900">
                     Voice Engine Active · v2.4 Low-Latency
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-bold uppercase tracking-wider">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold uppercase tracking-wider">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
                     Ready
                   </span>
                 </div>
-                <p className="text-xs text-slate-300 mt-0.5">
+                <p className="text-xs text-slate-500 mt-0.5">
                   Whisper Large v3 (STT) + Groq Llama 3 70B (Orchestration) + Piper/Cartesia Neural (TTS)
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-3 z-10 w-full md:w-auto">
+            <div className="flex items-center gap-2.5 z-10 w-full md:w-auto">
               <button
                 onClick={() => {
                   setActiveTab('studio');
                   if (callState === 'idle') handleStartCall();
                 }}
-                className="flex-1 md:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-white text-xs font-bold shadow-lg shadow-blue-500/25 transition-all"
+                className="flex-1 md:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-xs font-semibold shadow-sm shadow-blue-600/20 transition-all cursor-pointer"
               >
                 <PhoneCall className="w-3.5 h-3.5" />
                 Launch Live Simulator
               </button>
               <button
                 onClick={() => setActiveTab('campaigns')}
-                className="flex-1 md:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold backdrop-blur transition-all border border-white/15"
+                className="flex-1 md:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-all border border-slate-200/80 shadow-xs cursor-pointer"
               >
-                <Rocket className="w-3.5 h-3.5 text-blue-300" />
+                <Rocket className="w-3.5 h-3.5 text-blue-600" />
                 Dispatch Campaign
               </button>
             </div>
-
-            {/* Subtle background glow */}
-            <div className="absolute right-0 top-0 bottom-0 w-96 bg-blue-500/10 blur-3xl pointer-events-none" />
           </div>
 
           {/* Quick Metrics */}
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-sm flex items-center gap-3.5">
+          <div className="bg-white border border-slate-200/70 rounded-2xl p-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex items-center gap-3.5">
             <div className="p-3 rounded-xl bg-blue-50 text-blue-600">
               <Zap className="w-5 h-5" />
             </div>
@@ -638,7 +661,7 @@ export default function CallingAIPage() {
             </div>
           </div>
 
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-sm flex items-center gap-3.5">
+          <div className="bg-white border border-slate-200/70 rounded-2xl p-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex items-center gap-3.5">
             <div className="p-3 rounded-xl bg-indigo-50 text-indigo-600">
               <Brain className="w-5 h-5" />
             </div>
@@ -649,7 +672,7 @@ export default function CallingAIPage() {
             </div>
           </div>
 
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-sm flex items-center gap-3.5">
+          <div className="bg-white border border-slate-200/70 rounded-2xl p-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex items-center gap-3.5">
             <div className="p-3 rounded-xl bg-emerald-50 text-emerald-600">
               <Network className="w-5 h-5" />
             </div>
@@ -660,7 +683,7 @@ export default function CallingAIPage() {
             </div>
           </div>
 
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-sm flex items-center gap-3.5">
+          <div className="bg-white border border-slate-200/70 rounded-2xl p-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex items-center gap-3.5">
             <div className="p-3 rounded-xl bg-purple-50 text-purple-600">
               <Database className="w-5 h-5" />
             </div>
@@ -673,7 +696,7 @@ export default function CallingAIPage() {
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-1.5 p-1.5 bg-slate-100/70 backdrop-blur-md rounded-2xl border border-slate-200/70 inline-flex mt-6 overflow-x-auto w-full md:w-auto max-w-full">
+        <div className="flex items-center gap-1.5 p-1.5 bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)] inline-flex mt-6 overflow-x-auto w-full md:w-auto max-w-full">
           {[
             { id: 'studio', label: 'Live Voice Studio', icon: AudioWaveform },
             { id: 'campaigns', label: 'Outbound Campaigns', icon: PhoneOutgoing },
@@ -689,13 +712,13 @@ export default function CallingAIPage() {
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id as ActiveTab)}
                 className={cn(
-                  'flex items-center gap-2 px-4 py-2.5 rounded-xl transition-all duration-200 text-sm font-semibold whitespace-nowrap',
+                  'flex items-center gap-2 px-4 py-2 rounded-xl transition-all duration-200 text-xs font-semibold whitespace-nowrap cursor-pointer',
                   isActive
-                    ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/80'
-                    : 'text-slate-500 hover:text-slate-800 hover:bg-white/50'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
                 )}
               >
-                <Icon className={cn('w-4 h-4', isActive ? 'text-blue-600' : 'text-slate-400')} />
+                <Icon className={cn('w-3.5 h-3.5', isActive ? 'text-white' : 'text-slate-400')} />
                 {tab.label}
               </button>
             );
@@ -711,13 +734,13 @@ export default function CallingAIPage() {
         {activeTab === 'studio' && (
           <div className="space-y-6">
             {/* Top configuration toolbar */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+            <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
               <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
                     Active Persona:
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {PERSONAS.map((persona) => (
                       <button
                         key={persona.id}
@@ -728,10 +751,10 @@ export default function CallingAIPage() {
                           }
                         }}
                         className={cn(
-                          'px-3 py-1.5 rounded-xl text-xs font-bold transition-all border flex items-center gap-1.5',
+                          'px-3 py-1.5 rounded-full text-xs font-semibold transition-all border flex items-center gap-1.5 cursor-pointer',
                           selectedPersona.id === persona.id
-                            ? 'bg-blue-50 border-blue-200 text-blue-700 shadow-xs'
-                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                            ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
+                            : 'bg-slate-50/80 border-slate-200/80 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                         )}
                       >
                         <span className={`w-2 h-2 rounded-full bg-gradient-to-r ${persona.avatarBg}`} />
@@ -789,9 +812,9 @@ export default function CallingAIPage() {
             {/* Interactive Call Console Grid */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               {/* Left Column: Phone Simulator & Transcript (7 Cols) */}
-              <div className="lg:col-span-7 bg-white border border-slate-200 rounded-3xl shadow-sm overflow-hidden flex flex-col min-h-[580px]">
+              <div className="lg:col-span-7 bg-white border border-slate-200/70 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden flex flex-col min-h-[580px]">
                 {/* Console Header Bar */}
-                <div className="p-5 border-b border-slate-100 bg-slate-50/60 flex items-center justify-between">
+                <div className="px-6 py-4 border-b border-slate-100 bg-gradient-to-br from-blue-50/90 via-indigo-50/50 to-white flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <div
                       className={`w-11 h-11 rounded-2xl bg-gradient-to-tr ${selectedPersona.avatarBg} text-white flex items-center justify-center font-black shadow-sm text-sm`}
@@ -850,9 +873,7 @@ export default function CallingAIPage() {
                 </div>
 
                 {/* Animated Voice Waveform Display */}
-                <div className="p-4 bg-gradient-to-b from-slate-950 to-slate-900 text-white flex flex-col items-center justify-center relative overflow-hidden">
-                  <div className="absolute inset-0 bg-blue-500/5 blur-xl pointer-events-none" />
-
+                <div className="p-4 bg-slate-50/90 border-b border-slate-100 text-slate-800 flex flex-col items-center justify-center relative overflow-hidden">
                   {callState === 'connected' ? (
                     <div className="flex flex-col items-center py-2 gap-2 z-10 w-full">
                       <div className="flex items-center gap-1.5 h-12">
@@ -862,42 +883,42 @@ export default function CallingAIPage() {
                             style={{ height: `${height}%` }}
                             className={cn(
                               'w-1.5 rounded-full transition-all duration-100',
-                              isAiTyping ? 'bg-blue-400' : 'bg-emerald-400'
+                              isAiTyping ? 'bg-blue-600' : 'bg-emerald-500'
                             )}
                           />
                         ))}
                       </div>
-                      <div className="flex items-center gap-3 text-xs text-slate-300">
-                        <span className="flex items-center gap-1 font-mono">
-                          <Mic className="w-3.5 h-3.5 text-blue-400" />
+                      <div className="flex items-center gap-3 text-xs text-slate-600">
+                        <span className="flex items-center gap-1 font-mono font-semibold">
+                          <Mic className="w-3.5 h-3.5 text-blue-600" />
                           Full-Duplex VAD Active
                         </span>
-                        <span className="text-slate-600">·</span>
-                        <span className="font-mono text-emerald-400">16kHz HD Audio</span>
-                        <span className="text-slate-600">·</span>
-                        <span className="font-mono text-slate-400">&lt;140ms Latency</span>
+                        <span className="text-slate-300">·</span>
+                        <span className="font-mono font-semibold text-emerald-600">16kHz HD Audio</span>
+                        <span className="text-slate-300">·</span>
+                        <span className="font-mono text-slate-500">&lt;140ms Latency</span>
                       </div>
                     </div>
                   ) : callState === 'dialing' || callState === 'ringing' ? (
                     <div className="py-4 flex flex-col items-center gap-2 z-10 text-center">
-                      <div className="w-10 h-10 rounded-full bg-blue-500/20 border border-blue-400/40 flex items-center justify-center animate-spin">
-                        <Radio className="w-5 h-5 text-blue-400" />
+                      <div className="w-10 h-10 rounded-full bg-blue-50 border border-blue-200 flex items-center justify-center animate-spin">
+                        <Radio className="w-5 h-5 text-blue-600" />
                       </div>
-                      <p className="text-xs font-semibold text-slate-300">
+                      <p className="text-xs font-semibold text-slate-700">
                         Establishing secure WebRTC voice tunnel with carrier...
                       </p>
                     </div>
                   ) : callState === 'ended' ? (
-                    <div className="py-3 flex items-center gap-2 text-xs font-semibold text-slate-300 z-10">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    <div className="py-3 flex items-center gap-2 text-xs font-semibold text-slate-700 z-10">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                       Call completed in {formatTime(callDuration)}. Recording and transcript compiled.
                     </div>
                   ) : (
-                    <div className="py-4 flex flex-col items-center gap-1 text-center z-10">
-                      <p className="text-xs font-semibold text-slate-300">
+                    <div className="py-3 flex flex-col items-center gap-1 text-center z-10">
+                      <p className="text-xs font-semibold text-slate-700">
                         Live Call Sandbox is ready for testing.
                       </p>
-                      <p className="text-[11px] text-slate-400">
+                      <p className="text-[11px] text-slate-500">
                         Click &quot;Initiate AI Call&quot; to experience sub-second voice conversations in real time.
                       </p>
                     </div>
@@ -905,7 +926,7 @@ export default function CallingAIPage() {
                 </div>
 
                 {/* Live Transcript Bubble Feed */}
-                <div className="flex-1 p-5 overflow-y-auto max-h-[380px] space-y-4 bg-slate-50/40">
+                <div className="flex-1 p-5 overflow-y-auto max-h-[380px] space-y-4 bg-[#FCFCFA]">
                   {transcripts.length === 0 ? (
                     <div className="h-full flex flex-col items-center justify-center text-center p-8 text-slate-400">
                       <PhoneCall className="w-12 h-12 text-slate-300 mb-3 stroke-1" />
@@ -1006,12 +1027,12 @@ export default function CallingAIPage() {
                 )}
 
                 {/* Call Controller Bottom Bar */}
-                <div className="p-4 border-t border-slate-200 bg-slate-50 flex items-center justify-between">
+                <div className="p-4 border-t border-slate-100 bg-white flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     {callState === 'idle' ? (
                       <button
                         onClick={handleStartCall}
-                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-500/20 transition-all active:scale-95"
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs shadow-sm shadow-blue-600/20 transition-all active:scale-[0.98] cursor-pointer"
                       >
                         <Phone className="w-4 h-4" />
                         Initiate AI Call
@@ -1019,7 +1040,7 @@ export default function CallingAIPage() {
                     ) : callState === 'connected' || callState === 'ringing' || callState === 'dialing' ? (
                       <button
                         onClick={handleEndCall}
-                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow-md shadow-rose-500/20 transition-all active:scale-95"
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs shadow-sm shadow-rose-600/20 transition-all active:scale-[0.98] cursor-pointer"
                       >
                         <PhoneOff className="w-4 h-4" />
                         Hang Up Call
@@ -1027,7 +1048,7 @@ export default function CallingAIPage() {
                     ) : (
                       <button
                         onClick={handleResetCall}
-                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs transition-all"
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs transition-all cursor-pointer"
                       >
                         <RefreshCw className="w-3.5 h-3.5" />
                         Reset Simulation
@@ -1061,7 +1082,7 @@ export default function CallingAIPage() {
               {/* Right Column: Live Call Intelligence & CRM Sync (5 Cols) */}
               <div className="lg:col-span-5 space-y-5">
                 {/* Real-time BANT Qualification & Scorecard */}
-                <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm space-y-5">
+                <div className="bg-white border border-slate-200/70 rounded-2xl p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-5">
                   <div className="flex items-center justify-between">
                     <div>
                       <h3 className="font-bold text-slate-900 text-base">Live AI Lead Qualification</h3>
@@ -1146,7 +1167,7 @@ export default function CallingAIPage() {
                 </div>
 
                 {/* Live CRM Sync Card */}
-                <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm space-y-4">
+                <div className="bg-white border border-slate-200/70 rounded-2xl p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-4">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2.5">
                       <div className="p-2 rounded-xl bg-purple-50 text-purple-600">
@@ -1215,7 +1236,7 @@ export default function CallingAIPage() {
         {activeTab === 'campaigns' && (
           <div className="space-y-6">
             {/* Campaigns Header Action Bar */}
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white border border-slate-200/70 rounded-2xl p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
               <div>
                 <h3 className="text-lg font-bold text-slate-900">Voice Calling Campaigns</h3>
                 <p className="text-xs text-slate-500 mt-0.5">
@@ -1226,7 +1247,7 @@ export default function CallingAIPage() {
               <div className="flex items-center gap-3 w-full sm:w-auto">
                 <button
                   onClick={() => alert('New Campaign Wizard: Select leads from the Leads tab or CSV, pick persona, and set calling hours.')}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs shadow-md shadow-blue-500/20 transition-all"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs shadow-sm shadow-blue-600/20 transition-all cursor-pointer"
                 >
                   <Rocket className="w-4 h-4" />
                   Create Voice Campaign
@@ -1236,22 +1257,22 @@ export default function CallingAIPage() {
 
             {/* Campaign Summary Stats */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+              <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
                 <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Total Calls Dispatched</div>
                 <div className="text-2xl font-black text-slate-900 mt-1">2,414</div>
                 <div className="text-xs text-emerald-600 font-semibold mt-1">↑ 18% vs last week</div>
               </div>
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+              <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
                 <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Avg Connection Rate</div>
                 <div className="text-2xl font-black text-slate-900 mt-1">68.4%</div>
                 <div className="text-xs text-slate-500 font-medium mt-1">Local presence caller ID</div>
               </div>
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+              <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
                 <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Qualified Leads (BANT)</div>
                 <div className="text-2xl font-black text-blue-600 mt-1">826 Leads</div>
                 <div className="text-xs text-blue-600 font-semibold mt-1">34.2% conversion rate</div>
               </div>
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+              <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
                 <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Avg Call Duration</div>
                 <div className="text-2xl font-black text-slate-900 mt-1">2m 48s</div>
                 <div className="text-xs text-slate-500 font-medium mt-1">High engagement dialogue</div>
@@ -1259,7 +1280,7 @@ export default function CallingAIPage() {
             </div>
 
             {/* Active Campaigns Table */}
-            <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm">
+            <div className="bg-white border border-slate-200/70 rounded-2xl overflow-hidden shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
               <div className="p-5 border-b border-slate-100 flex items-center justify-between">
                 <h4 className="font-bold text-slate-900 text-sm">Campaign Deployments</h4>
                 <span className="text-xs text-slate-400 font-medium">4 Total Campaigns</span>
@@ -1347,7 +1368,7 @@ export default function CallingAIPage() {
         {/* ========================================================= */}
         {activeTab === 'personas' && (
           <div className="space-y-6">
-            <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">
+            <div className="bg-white border border-slate-200/70 rounded-2xl p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
               <h3 className="text-lg font-bold text-slate-900">AI Voice Personas &amp; Prompt Engineering</h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 Customize voice tones, pitch, accents, conversational objectives, and guardrails for every outreach persona.
@@ -1361,8 +1382,8 @@ export default function CallingAIPage() {
                   <div
                     key={persona.id}
                     className={cn(
-                      'bg-white border rounded-3xl p-6 shadow-sm flex flex-col justify-between transition-all hover:shadow-md',
-                      isSelected ? 'border-blue-500 ring-2 ring-blue-500/10' : 'border-slate-200'
+                      'bg-white border rounded-2xl p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col justify-between transition-all hover:shadow-md',
+                      isSelected ? 'border-blue-500 ring-2 ring-blue-500/10' : 'border-slate-200/70'
                     )}
                   >
                     <div className="space-y-4">
@@ -1422,7 +1443,7 @@ export default function CallingAIPage() {
             </div>
 
             {/* Persona Guidance & Guardrails Details */}
-            <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm space-y-4">
+            <div className="bg-white border border-slate-200/70 rounded-2xl p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-4">
               <h4 className="font-bold text-slate-900 text-sm">System Prompt &amp; Behavioral Guardrails</h4>
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 font-mono text-xs text-slate-800 leading-relaxed">
                 <span className="text-slate-400">// System Prompt Injection for {selectedPersona.name}:</span>
@@ -1441,7 +1462,7 @@ export default function CallingAIPage() {
         {/* ========================================================= */}
         {activeTab === 'workflow' && (
           <div className="space-y-6">
-            <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">
+            <div className="bg-white border border-slate-200/70 rounded-2xl p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
               <h3 className="text-lg font-bold text-slate-900">End-to-End Voice Automation Architecture</h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 Inspect every stage of the real-time voice pipeline from lead selection to automated CRM sync.
@@ -1482,7 +1503,7 @@ export default function CallingAIPage() {
 
             {/* Selected Step Technical Payload Inspection */}
             {activeWorkflowStep && (
-              <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-xs space-y-3">
+              <div className="bg-white rounded-2xl p-6 border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Terminal className="w-4 h-4 text-blue-600" />
@@ -1513,7 +1534,7 @@ export default function CallingAIPage() {
         {/* ========================================================= */}
         {activeTab === 'architecture' && (
           <div className="space-y-6">
-            <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">
+            <div className="bg-white border border-slate-200/70 rounded-2xl p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
               <h3 className="text-lg font-bold text-slate-900">Technical Stack &amp; Enterprise Compliance</h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 Built on an ultra-low latency modular stack with SOC-2, HIPAA, and TCPA safety controls.
@@ -1548,7 +1569,7 @@ export default function CallingAIPage() {
 
             {/* Enterprise Security Cards */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm space-y-3">
+              <div className="bg-white border border-slate-200/70 rounded-2xl p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-3">
                 <div className="p-3 rounded-xl bg-emerald-50 text-emerald-600 w-fit">
                   <ShieldCheck className="w-6 h-6" />
                 </div>
@@ -1559,7 +1580,7 @@ export default function CallingAIPage() {
                 </p>
               </div>
 
-              <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm space-y-3">
+              <div className="bg-white border border-slate-200/70 rounded-2xl p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-3">
                 <div className="p-3 rounded-xl bg-blue-50 text-blue-600 w-fit">
                   <Lock className="w-6 h-6" />
                 </div>
@@ -1570,7 +1591,7 @@ export default function CallingAIPage() {
                 </p>
               </div>
 
-              <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm space-y-3">
+              <div className="bg-white border border-slate-200/70 rounded-2xl p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-3">
                 <div className="p-3 rounded-xl bg-purple-50 text-purple-600 w-fit">
                   <KeyRound className="w-6 h-6" />
                 </div>
@@ -1589,7 +1610,7 @@ export default function CallingAIPage() {
         {/* ========================================================= */}
         {activeTab === 'faq' && (
           <div className="space-y-6">
-            <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            <div className="bg-white border border-slate-200/70 rounded-2xl p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
               <div>
                 <h3 className="text-lg font-bold text-slate-900">Frequently Asked Questions</h3>
                 <p className="text-xs text-slate-500 mt-0.5">

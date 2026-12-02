@@ -337,7 +337,7 @@ export default function EmailErrorCenter({ targetUserId }: { targetUserId?: stri
         <div className="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h3 className="font-bold text-slate-900 flex items-center gap-2 text-sm sm:text-base">
-              <History className="w-4 h-4 text-slate-500" /> Mail Sender Audit Log
+              <History className="w-4 h-4 text-slate-500" /> Email AI Agent Audit Log
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               Immutable trail of campaign lifecycle changes, retries, throttles, unsubscribes, and sender updates (secrets automatically redacted).

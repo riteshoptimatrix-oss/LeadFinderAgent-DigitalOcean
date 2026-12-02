@@ -726,11 +726,11 @@ function UserFormModalContent({
               )}
             </AccessToggleRow>
 
-            {/* Mail Sender */}
+            {/* Email AI Agent */}
             <AccessToggleRow
               id={`${formId}-mail-sender`}
-              title="Mail Sender"
-              description="Allow access to Mail Sender outreach and SMTP configuration."
+              title="Email AI Agent"
+              description="Allow access to Email AI Agent outreach and SMTP configuration."
               checked={formData.email_automation_access}
               onToggle={() =>
                 setFormData({

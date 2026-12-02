@@ -345,7 +345,7 @@ const FLOWS: FlowDefinition[] = [
       {
         id: 6,
         title: 'Outreach Approval',
-        description: 'User copies approved text into Mail Sender or WhatsApp campaigns.',
+        description: 'User copies approved text into Email AI Agent or WhatsApp campaigns.',
         executionType: 'Human Review',
         icon: CheckCircle2,
         gradient: 'from-emerald-500 to-green-400',

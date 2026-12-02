@@ -6,7 +6,7 @@ import api from '@/src/lib/axios';
 import { useRouter } from 'next/navigation';
 import { 
   Send, ArrowLeft, Clock, Shuffle, RefreshCw, Calendar, 
-  CheckCircle2, AlertCircle, Eye, ShieldCheck, Zap, Users, Phone, X, Check
+  CheckCircle2, AlertCircle, Eye, ShieldCheck, Zap, Users, Phone, X, Check, Lock
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/src/lib/utils';
@@ -155,6 +155,11 @@ export default function CampaignWizard() {
     setShowConfirmModal(true);
   };
 
+  const isConnected = Boolean(config?.is_configured && config?.connection_status !== 'invalid_credentials');
+  const templateApprovalStatus = selectedTemplate
+    ? (selectedTemplate.approval_status || (selectedTemplate.meta_template_id ? 'APPROVED' : 'DRAFT')).toUpperCase()
+    : 'NONE';
+  const isTemplateApproved = templateApprovalStatus === 'APPROVED';
   const calculateDuration = () => {
     const baseDelay = formData.optional_delay || 5;
     const additional = formData.random_delay ? 2.5 : 0;
@@ -420,8 +425,14 @@ export default function CampaignWizard() {
                 <ul className="space-y-2.5 text-sm text-slate-300">
                   <li className="flex justify-between items-center">
                     <span>Meta Cloud API:</span>
-                    <span className={cn("font-medium text-xs px-2 py-0.5 rounded-full", config?.is_configured ? "bg-emerald-900/60 text-emerald-300" : "bg-red-900/60 text-red-300")}>
-                      {config?.is_configured ? "Connected" : "Not Configured"}
+                    <span className={cn("font-medium text-xs px-2 py-0.5 rounded-full", isConnected ? "bg-emerald-900/60 text-emerald-300" : "bg-red-900/60 text-red-300")}>
+                      {isConnected ? "Connected" : config?.connection_status === 'invalid_credentials' ? "Connection Error" : "Not Configured"}
+                    </span>
+                  </li>
+                  <li className="flex justify-between items-center">
+                    <span>Template Approval:</span>
+                    <span className={cn("font-medium text-xs px-2 py-0.5 rounded-full", isTemplateApproved ? "bg-emerald-900/60 text-emerald-300" : "bg-amber-900/60 text-amber-300")}>
+                      {selectedTemplate ? (isTemplateApproved ? "Meta Approved" : templateApprovalStatus) : "None Selected"}
                     </span>
                   </li>
                   <li className="flex justify-between">
@@ -443,14 +454,32 @@ export default function CampaignWizard() {
             <div className="mt-8 pt-6 border-t border-slate-700">
               <button
                 onClick={handleStartCampaign}
-                disabled={launchMutation.isPending || selectedLeads.length === 0 || !selectedTemplate}
-                className="w-full flex justify-center items-center gap-2 px-6 py-4 bg-blue-600 text-white rounded-xl text-base font-bold hover:bg-blue-500 transition-all shadow-[0_0_20px_rgba(37,99,235,0.4)] disabled:opacity-50 disabled:shadow-none"
+                disabled={!isConnected || launchMutation.isPending || selectedLeads.length === 0 || !selectedTemplate}
+                className={cn(
+                  "w-full flex justify-center items-center gap-2 px-6 py-4 rounded-xl text-base font-bold transition-all",
+                  isConnected
+                    ? "bg-blue-600 text-white hover:bg-blue-500 shadow-[0_0_20px_rgba(37,99,235,0.4)] disabled:opacity-50 disabled:shadow-none"
+                    : "bg-slate-800 text-slate-400 border border-slate-700 cursor-not-allowed"
+                )}
               >
-                {launchMutation.isPending ? 'Preparing Queue...' : 'Review & Start Campaign'}
-                {!launchMutation.isPending && <Send className="w-5 h-5 ml-1" />}
+                {!isConnected ? (
+                  <>
+                    <Lock className="w-4 h-4" />
+                    Unavailable — Connect API First
+                  </>
+                ) : launchMutation.isPending ? (
+                  'Preparing Queue...'
+                ) : (
+                  <>
+                    Review & Start Campaign
+                    <Send className="w-5 h-5 ml-1" />
+                  </>
+                )}
               </button>
               <p className="text-center text-xs text-slate-400 mt-3">
-                Background worker will process sends sequentially via Meta Cloud API.
+                {isConnected
+                  ? 'Background worker will process sends sequentially via Meta Cloud API.'
+                  : 'Connect and verify your Meta WhatsApp Cloud API credentials to unlock campaign launching.'}
               </p>
             </div>
           </div>

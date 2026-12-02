@@ -467,7 +467,7 @@ export default function UserDetailsModal({
                       <Mail className="w-4 h-4" aria-hidden="true" />
                     </div>
                     <div className="min-w-0">
-                      <span className="text-[11px] text-slate-500 block">Mail Sender</span>
+                      <span className="text-[11px] text-slate-500 block">Email AI Agent</span>
                       <span className="font-semibold text-slate-900 truncate block">
                         {user.email_automation_access ? 'Enabled' : 'Disabled'}
                       </span>

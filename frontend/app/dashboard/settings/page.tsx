@@ -39,7 +39,7 @@ const TABS: SettingTab[] = [
   { id: 'account', label: 'Account', icon: Settings2, group: 'Personal', desc: 'Locale & data export' },
   { id: 'security', label: 'Security', icon: Shield, group: 'Personal', desc: 'Password & compliance' },
   { id: 'crm', label: 'CRM & Scoring', icon: Users, group: 'Workspace', desc: 'Sales pipeline & score thresholds' },
-  { id: 'email', label: 'Mail Sender', icon: Mail, group: 'Integrations', desc: 'SMTP & tracking rules' },
+  { id: 'email', label: 'Email AI Agent', icon: Mail, group: 'Integrations', desc: 'SMTP & tracking rules' },
   { id: 'whatsapp', label: 'WhatsApp Gateway', icon: MessageSquare, group: 'Integrations', desc: 'Cloud API credentials' }
 ];
 

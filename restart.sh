@@ -90,3 +90,6 @@ if [ "$code" = "200" ]; then ok "Public site $SITE -> HTTP 200"; else fail "Publ
 echo
 if [ $FAILED -eq 0 ]; then echo "SAB THEEK HAI: sab services restart ho gayi."; else echo "KUCH FAIL HUA: upar ke [FAIL] aur logs dekho."; fi
 exit $FAILED
+
+
+echo "All Done"

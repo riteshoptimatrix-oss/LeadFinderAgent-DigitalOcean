@@ -1,9 +1,9 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
-import { Search, MapPin, Building2, Phone, Mail, Globe, Sparkles, CheckSquare, Square, Loader2, ArrowRight } from 'lucide-react';
+import { Search, MapPin, Building2, Phone, Mail, Globe, Sparkles, CheckSquare, Square, Loader2, ArrowRight, ShieldCheck, AlertTriangle, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/src/lib/utils';
 import { useRouter } from 'next/navigation';
@@ -24,6 +24,12 @@ interface Lead {
   country: string;
   state: string;
   city: string;
+  whatsapp_opt_in?: boolean;
+  whatsapp_opted_out?: boolean;
+  consent_status?: 'opted_in' | 'unverified' | 'opted_out';
+  consent_source?: string;
+  consent_timestamp?: string;
+  consent_notes?: string;
 }
 
 const STEPS = [
@@ -35,11 +41,36 @@ const STEPS = [
 
 export default function LeadsSelection() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isSelectingAll, setIsSelectingAll] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
+  const [consentModalLead, setConsentModalLead] = useState<Lead | null>(null);
+  const [consentSource, setConsentSource] = useState('Web Form Opt-In');
+  const [consentNotes, setConsentNotes] = useState('');
+
+  const consentMutation = useMutation({
+    mutationFn: async ({ leadId, optIn, source, notes }: { leadId: string; optIn: boolean; source: string; notes: string }) => {
+      const res = await api.post(`/whatsapp-ai/leads/${leadId}/consent`, {
+        whatsapp_opt_in: optIn,
+        consent_source: source,
+        consent_notes: notes || undefined,
+      });
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['wa-ai-leads'] });
+      queryClient.invalidateQueries({ queryKey: ['wa-ai-config'] });
+      toast.success('Lead consent evidence updated');
+      setConsentModalLead(null);
+      setConsentNotes('');
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.detail || 'Failed to update consent evidence');
+    },
+  });
 
   useEffect(() => {
     setIsMounted(true);
@@ -201,6 +232,13 @@ export default function LeadsSelection() {
         </div>
       </div>
 
+      <div className="mb-4 px-4 py-3 rounded-xl bg-amber-50/70 border border-amber-200/80 text-xs text-amber-900 flex items-start gap-2.5">
+        <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+        <span>
+          <strong>U.S. Opt-In Compliance:</strong> Discovered phone numbers do not automatically grant WhatsApp messaging permission. Record explicit <strong>opt-in consent evidence</strong> for each recipient before sending outbound campaigns.
+        </span>
+      </div>
+
       <div className="flex-1 overflow-auto bg-slate-50/50 rounded-2xl border border-slate-200">
         <table className="w-full text-left text-sm text-slate-600">
           <thead className="bg-white sticky top-0 z-10 border-b border-slate-200 shadow-sm">
@@ -217,6 +255,7 @@ export default function LeadsSelection() {
               <th className="p-4 font-semibold text-slate-900">Business Details</th>
               <th className="p-4 font-semibold text-slate-900">Contact</th>
               <th className="p-4 font-semibold text-slate-900">Location</th>
+              <th className="p-4 font-semibold text-slate-900">Consent Evidence</th>
               <th className="p-4 font-semibold text-slate-900">AI Score</th>
             </tr>
           </thead>
@@ -228,12 +267,13 @@ export default function LeadsSelection() {
                   <td className="p-4"><div className="h-10 bg-slate-200 rounded-lg w-3/4"></div></td>
                   <td className="p-4"><div className="h-10 bg-slate-200 rounded-lg w-1/2"></div></td>
                   <td className="p-4"><div className="h-10 bg-slate-200 rounded-lg w-1/2"></div></td>
+                  <td className="p-4"><div className="h-10 bg-slate-200 rounded-lg w-1/2"></div></td>
                   <td className="p-4"><div className="h-10 bg-slate-200 rounded-lg w-1/4"></div></td>
                 </tr>
               ))
             ) : leads.length === 0 ? (
               <tr>
-                <td colSpan={5} className="p-12 text-center text-slate-500">
+                <td colSpan={6} className="p-12 text-center text-slate-500">
                   No leads found.
                 </td>
               </tr>
@@ -301,6 +341,40 @@ export default function LeadsSelection() {
                         {[lead.city, lead.state, lead.country].filter(Boolean).join(', ') || 'Unknown Location'}
                       </div>
                     </td>
+                    <td className="p-4" onClick={(e) => e.stopPropagation()}>
+                      {lead.consent_status === 'opted_in' || lead.whatsapp_opt_in ? (
+                        <div className="space-y-1">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700">
+                            <ShieldCheck className="w-3 h-3" /> Opted In
+                          </span>
+                          <div className="text-[11px] text-slate-500">
+                            {lead.consent_source || 'Verified'}
+                            {lead.consent_timestamp ? ` • ${new Date(lead.consent_timestamp).toLocaleDateString()}` : ''}
+                          </div>
+                        </div>
+                      ) : lead.consent_status === 'opted_out' || lead.whatsapp_opted_out ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-50 border border-red-200 text-[11px] font-bold text-red-700">
+                          Opted Out (STOP)
+                        </span>
+                      ) : (
+                        <div className="flex flex-col items-start gap-1">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-800">
+                            <AlertTriangle className="w-3 h-3" /> No Opt-In
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConsentModalLead(lead);
+                              setConsentSource(lead.consent_source || 'Web Form Opt-In');
+                              setConsentNotes(lead.consent_notes || '');
+                            }}
+                            className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
+                          >
+                            Record Consent
+                          </button>
+                        </div>
+                      )}
+                    </td>
                     <td className="p-4">
                       {lead.ai_score !== undefined && lead.ai_score !== null ? (
                         <div className="flex items-center gap-2">
@@ -347,6 +421,83 @@ export default function LeadsSelection() {
           </button>
         </div>
       </div>
+
+      {/* Record Opt-In Consent Modal */}
+      {consentModalLead && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm"
+          onClick={() => setConsentModalLead(null)}
+        >
+          <div
+            className="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-md p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">Record Opt-In Consent Evidence</h3>
+              <button
+                type="button"
+                onClick={() => setConsentModalLead(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500">
+              Document how <strong>{consentModalLead.business_name}</strong> opted in to receive WhatsApp messages.
+            </p>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Consent Source</label>
+                <select
+                  value={consentSource}
+                  onChange={(e) => setConsentSource(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white text-slate-900"
+                >
+                  <option value="Web Form Opt-In">Web Form Opt-In</option>
+                  <option value="SMS / Email Reply">SMS / Email Reply</option>
+                  <option value="Signed Agreement">Signed Agreement</option>
+                  <option value="CRM Import (Verified)">CRM Import (Verified)</option>
+                  <option value="Manual Verification">Manual Verification</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Evidence Notes / Reference URL (Optional)</label>
+                <textarea
+                  rows={2}
+                  value={consentNotes}
+                  onChange={(e) => setConsentNotes(e.target.value)}
+                  placeholder="e.g. Submitted quote form with WhatsApp checkbox on 2026-11-12"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm text-slate-900"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConsentModalLead(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={consentMutation.isPending}
+                onClick={() =>
+                  consentMutation.mutate({
+                    leadId: consentModalLead._id,
+                    optIn: true,
+                    source: consentSource,
+                    notes: consentNotes,
+                  })
+                }
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {consentMutation.isPending ? 'Saving...' : 'Save Opt-In Evidence'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

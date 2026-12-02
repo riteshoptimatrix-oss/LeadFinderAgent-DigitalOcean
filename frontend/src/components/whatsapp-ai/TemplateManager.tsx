@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 import { useRouter } from 'next/navigation';
-import { Check, MessageSquare, Clock, Globe, Tag, ArrowLeft, ArrowRight, CheckCircle2, Plus, Pencil, Trash2, X, Eye, RefreshCw, Loader2 } from 'lucide-react';
+import { Check, MessageSquare, Clock, Globe, Tag, ArrowLeft, ArrowRight, CheckCircle2, Plus, Pencil, Trash2, X, Eye, RefreshCw, Loader2, ShieldCheck, AlertTriangle, XCircle } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 import { toast } from 'sonner';
 import { DeleteDialog } from '@/src/components/common/Dialogs';
@@ -15,6 +15,11 @@ interface Template {
   content: string;
   description?: string;
   is_active: boolean;
+  approval_status?: 'APPROVED' | 'PENDING' | 'REJECTED' | 'DRAFT' | string;
+  meta_template_id?: string;
+  category?: string;
+  language?: string;
+  rejection_reason?: string;
   created_at: string;
   updated_at?: string;
 }
@@ -309,6 +314,14 @@ export default function TemplateManager() {
               </button>
             </div>
           </div>
+          <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-blue-50/70 border border-blue-200/80 text-xs text-slate-700 flex items-start gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+            <span>
+              <strong>Approved-Template Operating Model:</strong> Outbound WhatsApp messages require a{' '}
+              <strong>Meta-approved</strong> template. Local drafts can be previewed here, then submitted in Meta Business Manager and pulled via <strong>Sync Meta</strong>.
+            </span>
+          </div>
+
           <div className="flex-1 overflow-y-auto space-y-4 pr-2">
             {isLoading ? (
               Array.from({ length: 3 }).map((_, i) => (
@@ -334,6 +347,10 @@ export default function TemplateManager() {
               templates.map((template) => {
                 const isSelected = selectedTemplate?._id === template._id;
                 const variables = getVariables(template.content);
+                const approvalStatus = (
+                  template.approval_status ||
+                  (template.meta_template_id ? 'APPROVED' : 'DRAFT')
+                ).toUpperCase();
                 
                 return (
                   <div 
@@ -346,11 +363,36 @@ export default function TemplateManager() {
                   >
                     <div className="flex justify-between items-start mb-3">
                       <div>
-                        <h3 className="font-bold text-slate-900 flex items-center gap-2">
-                          {template.name}
-                          {isSelected && <CheckCircle2 className="w-4 h-4 text-blue-500" />}
-                        </h3>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="font-bold text-slate-900 flex items-center gap-2">
+                            {template.name}
+                            {isSelected && <CheckCircle2 className="w-4 h-4 text-blue-500" />}
+                          </h3>
+                          {approvalStatus === 'APPROVED' && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700">
+                              <CheckCircle2 className="w-3 h-3" /> Meta Approved
+                            </span>
+                          )}
+                          {approvalStatus === 'PENDING' && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-700">
+                              <Clock className="w-3 h-3" /> Pending Meta Review
+                            </span>
+                          )}
+                          {approvalStatus === 'REJECTED' && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-50 border border-red-200 text-[10px] font-bold text-red-700">
+                              <XCircle className="w-3 h-3" /> Rejected by Meta
+                            </span>
+                          )}
+                          {approvalStatus === 'DRAFT' && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-600">
+                              <AlertTriangle className="w-3 h-3 text-amber-500" /> Local Draft (Not Approved)
+                            </span>
+                          )}
+                        </div>
                         {template.description && <p className="text-sm text-slate-500 mt-0.5">{template.description}</p>}
+                        {approvalStatus === 'REJECTED' && template.rejection_reason && (
+                          <p className="text-xs text-red-600 mt-1">Reason: {template.rejection_reason}</p>
+                        )}
                       </div>
                       <div className="flex items-center gap-1 shrink-0 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity">
                         <button

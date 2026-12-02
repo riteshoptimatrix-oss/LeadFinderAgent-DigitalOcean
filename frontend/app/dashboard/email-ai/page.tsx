@@ -365,7 +365,7 @@ export default function EmailAIPage() {
         </div>
         <h2 className="text-xl font-bold text-slate-900 mb-2">Access Restricted</h2>
         <p className="text-sm text-slate-500 max-w-md mb-6 leading-relaxed">
-          Mail Sender has been disabled for your account by your administrator. Please contact your system administrator to enable access.
+          Email AI Agent has been disabled for your account by your administrator. Please contact your system administrator to enable access.
         </p>
         <button
           onClick={() => router.push('/dashboard')}
@@ -390,7 +390,7 @@ export default function EmailAIPage() {
           </div>
           <div>
             <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-lg lg:text-xl font-bold text-slate-900 tracking-tight">Mail Sender</h1>
+              <h1 className="text-lg lg:text-xl font-bold text-slate-900 tracking-tight">Email AI Agent</h1>
 
               {/* Admin User-Wise Selector Pill */}
               {isAdmin && (
@@ -400,7 +400,7 @@ export default function EmailAIPage() {
                     value={selectedUserId}
                     onChange={(e) => setSelectedUserId(e.target.value)}
                     className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none cursor-pointer pr-1 max-w-[180px]"
-                    title="View Mail Sender user-wise (no combined admin stats)"
+                    title="View Email AI Agent user-wise (no combined admin stats)"
                   >
                     <option value="">
                       {userProfile?.email ? `${userProfile.email} (My Account)` : 'My Account'}
@@ -440,7 +440,7 @@ export default function EmailAIPage() {
                 ? 'bg-emerald-50 border-emerald-200/80 text-emerald-700 hover:bg-emerald-100'
                 : 'bg-amber-50 border-amber-200/80 text-amber-700 hover:bg-amber-100'
             )}
-            title="Configure Mail Sender in Settings"
+            title="Configure Email AI Agent in Settings"
           >
             <span
               className={cn(

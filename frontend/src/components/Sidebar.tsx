@@ -195,7 +195,7 @@ export default function Sidebar() {
           }
         }] : []),
         {
-          name: 'Calling AI Agent',
+          name: 'AI Calling Agent',
           status: 'In Progress',
           href: '/dashboard/calling-ai',
           icon: Phone,
@@ -206,7 +206,7 @@ export default function Sidebar() {
           }
         },
         ...(hasEmailAccess ? [{
-          name: 'Mail Sender',
+          name: 'Email AI Agent',
           href: '/dashboard/email-ai',
           icon: Mail,
           badgeBox: {

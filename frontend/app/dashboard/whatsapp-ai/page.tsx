@@ -113,7 +113,7 @@ export default function WhatsAppAIPage() {
       <PageHeader
         breadcrumbs={[{ label: 'Outreach', href: '#' }, { label: 'WhatsApp Automation' }]}
         title="WhatsApp Automation"
-        description="Enterprise-grade WhatsApp automation powered by Meta Cloud API and intelligent AI personalization."
+        description="WhatsApp outreach workspace powered by Meta Cloud API with template management and opt-in readiness checks."
         action={
           <div className="flex flex-wrap items-center gap-2.5">
             {isConnected ? (

@@ -235,7 +235,7 @@ function ResetPasswordForm() {
       <div className="flex justify-center pt-3">
         <div className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-slate-50 border border-slate-100 rounded-full text-xs font-medium text-slate-500">
           <ShieldCheck className="w-4 h-4 text-emerald-500" />
-          Enterprise-grade encryption
+          Encrypted password reset
         </div>
       </div>
     </form>

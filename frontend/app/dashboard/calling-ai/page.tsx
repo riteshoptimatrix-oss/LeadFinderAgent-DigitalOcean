@@ -333,28 +333,28 @@ const WORKFLOW_STEPS = [
 
 const FAQS = [
   {
-    q: 'How does Calling AI achieve sub-500ms voice response latency?',
-    a: 'Calling AI combines a low-overhead Voice Activity Detection (Silero VAD), streaming Speech-To-Text (Whisper Large v3 with TensorRT), accelerated LLM inference (sub-120ms token streams), and chunked neural Text-To-Speech (Cartesia / Piper). Audio packets begin streaming to the caller before the full sentence is even finished generating.'
+    q: 'How is voice response latency measured once telephony is connected?',
+    a: 'Latency depends on your configured STT, LLM, TTS, and SIP/WebRTC carrier path. Live calling metrics are recorded per call only after a telephony provider is connected; the studio simulator uses sample timings and does not reflect live carrier performance.'
   },
   {
     q: 'Can the AI handle interruptions when a prospect talks over it?',
-    a: 'Yes! Full-duplex conversational audio allows the AI to immediately stop speaking within 150ms of detecting the customer speaking (barge-in support), acknowledging the interruption naturally just like a human SDR would.'
+    a: 'When configured with a full-duplex telephony stream and Voice Activity Detection (VAD), the agent is designed to pause output on barge-in. Actual interruption behavior depends on your connected SIP/WebRTC carrier.'
   },
   {
     q: 'How does the AI handle voicemails and answering machines?',
-    a: 'The platform features real-time Answering Machine Detection (AMD). When an answering machine beep is detected, the AI can either leave a pre-configured personalized voicemail script or hang up immediately to conserve call minutes.'
+    a: 'Answering Machine Detection (AMD) and voicemail handling are configured through your telephony provider once outbound dialing is enabled.'
   },
   {
-    q: 'Is Calling AI compliant with TCPA and international calling regulations?',
-    a: 'Absolutely. The platform enforces automatic TCPA Do-Not-Call (DNC) list scrubbing, respects local state calling curfew hours (e.g. 8 AM - 8 PM local prospect time), supports STIR/SHAKEN certified caller IDs, and logs auditable consent trails.'
+    q: 'What U.S. compliance checks are required before launching outbound AI calling?',
+    a: 'Before placing live U.S. calls, you must configure a verified telephony provider and caller ID, verify prospect consent/DNC eligibility, enforce state-specific call-hour restrictions (e.g., 8 AM - 8 PM prospect local time), provide required AI/recording disclosures, and obtain qualified legal review.'
   },
   {
     q: 'Can the AI transfer a live call to a human sales rep?',
-    a: 'Yes. If a prospect reaches a high-intent threshold (e.g. "I want to sign up right now, can I talk to your senior advisor?"), the AI can initiate a warm live transfer (SIP REFER) directly to your AE’s phone or queue with a 5-second whisper summary.'
+    a: 'Yes, when a live telephony trunk is configured, calls can be routed or transferred to a human representative, with opt-out and handoff events logged.'
   },
   {
-    q: 'How does it sync with my CRM and calendar?',
-    a: 'Every call generates a timestamped audio recording, full diarized transcript, BANT qualification scorecard, and 3-bullet executive summary. If an appointment is agreed upon, the AI integrates with Google Calendar / Calendly to lock in the meeting.'
+    q: 'How does it sync with CRM and calendar tools?',
+    a: 'Once live calling and CRM webhooks are configured, call outcomes, recording permissions, opt-outs, human handoffs, and qualification notes are recorded per call. In simulator mode, only sample previews are shown.'
   }
 ];
 
@@ -571,18 +571,19 @@ export default function CallingAIPage() {
       {/* Page Header */}
       <div className="flex-none mb-6">
         <PageHeader
-          breadcrumbs={[{ label: 'Voice AI', href: '#' }, { label: 'Calling AI Agent' }]}
-          title="Calling AI Agent"
-          description="Next-generation autonomous voice platform for human-like outbound sales, inbound support, and automated CRM lead qualification."
+          breadcrumbs={[{ label: 'Voice AI', href: '#' }, { label: 'Calling AI Studio (Preview)' }]}
+          title="Calling AI Studio"
+          description="Interactive call simulator and compliance readiness workspace. Live outbound calling is gated until telephony, consent, and U.S. call-hour rules are configured."
           action={
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => setActiveTab('campaigns')}
-                className="inline-flex items-center gap-2 px-4 py-2 text-[13.5px] font-semibold rounded-xl text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50/90 hover:text-slate-900 shadow-xs transition-all duration-200 cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2 text-[13.5px] font-semibold rounded-xl text-slate-600 bg-slate-100 border border-slate-200 hover:bg-slate-200/70 transition-all duration-200 cursor-pointer"
+                title="Live outbound campaigns require configured telephony and consent checks"
               >
-                <Rocket className="w-4 h-4 text-blue-600" />
-                <span>Dispatch Campaign</span>
+                <Lock className="w-4 h-4 text-slate-500" />
+                <span>Campaigns (Gated)</span>
               </button>
               <button
                 type="button"
@@ -593,34 +594,31 @@ export default function CallingAIPage() {
                 className="inline-flex items-center gap-2 px-4 py-2 text-[13.5px] font-semibold rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-sm shadow-blue-600/20 transition-all duration-200 active:scale-[0.98] cursor-pointer"
               >
                 <PhoneCall className="w-4 h-4" />
-                <span>Launch Live Simulator</span>
+                <span>Run Sample Simulator</span>
               </button>
             </div>
           }
         />
 
-        {/* Live Engine Status Banner & Telemetry Bar */}
+        {/* Engine Status Banner & Readiness Metrics */}
         <div className="mt-6 grid grid-cols-1 lg:grid-cols-4 gap-4">
-          <div className="lg:col-span-4 p-5 rounded-2xl bg-gradient-to-br from-blue-50/90 via-indigo-50/50 to-white border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)] relative overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="lg:col-span-4 p-5 rounded-2xl bg-gradient-to-br from-amber-50/70 via-slate-50 to-white border border-amber-200/80 shadow-[0_2px_16px_rgba(15,23,42,0.03)] relative overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 z-10">
-              <div className="w-10 h-10 rounded-full bg-white border border-blue-100 shadow-xs flex items-center justify-center shrink-0">
-                <div className="relative flex h-3 w-3 items-center justify-center">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-                </div>
+              <div className="w-10 h-10 rounded-full bg-white border border-amber-200 shadow-xs flex items-center justify-center shrink-0">
+                <Lock className="w-4 h-4 text-amber-600" />
               </div>
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-bold text-[15px] text-slate-900">
-                    Voice Engine Active · v2.4 Low-Latency
+                    Telephony Not Configured — Sample Simulator Mode
                   </span>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold uppercase tracking-wider">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                    Ready
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold uppercase tracking-wider">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-600" />
+                    Preview Only
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Whisper Large v3 (STT) + Groq Llama 3 70B (Orchestration) + Piper/Cartesia Neural (TTS)
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Live U.S. outbound calling is disabled until a telephony provider, verified caller ID, consent/DNC check, call-hour window, and AI disclosure are configured.
                 </p>
               </div>
             </div>
@@ -634,52 +632,49 @@ export default function CallingAIPage() {
                 className="flex-1 md:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-xs font-semibold shadow-sm shadow-blue-600/20 transition-all cursor-pointer"
               >
                 <PhoneCall className="w-3.5 h-3.5" />
-                Launch Live Simulator
+                Run Sample Simulator
               </button>
               <button
                 onClick={() => setActiveTab('campaigns')}
                 className="flex-1 md:flex-none inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-all border border-slate-200/80 shadow-xs cursor-pointer"
               >
-                <Rocket className="w-3.5 h-3.5 text-blue-600" />
-                Dispatch Campaign
+                <ShieldCheck className="w-3.5 h-3.5 text-amber-600" />
+                View Launch Gate
               </button>
             </div>
           </div>
 
-          {/* Quick Metrics */}
+          {/* Honest Readiness & Telemetry Cards (No Unverified Static KPIs) */}
           <div className="bg-white border border-slate-200/70 rounded-2xl p-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex items-center gap-3.5">
-            <div className="p-3 rounded-xl bg-blue-50 text-blue-600">
+            <div className="p-3 rounded-xl bg-amber-50 text-amber-600">
+              <PhoneOutgoing className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Telephony Carrier</div>
+              <div className="text-lg font-black text-slate-900">Not Configured</div>
+              <div className="text-[11px] text-amber-700 font-medium">Live dialing gated</div>
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200/70 rounded-2xl p-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex items-center gap-3.5">
+            <div className="p-3 rounded-xl bg-slate-100 text-slate-600">
               <Zap className="w-5 h-5" />
             </div>
             <div>
-              <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Audio Latency</div>
-              <div className="text-lg font-black text-slate-900">&lt; 480ms</div>
-              <div className="text-[11px] text-emerald-600 font-medium flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                Sub-second speech turnaround
-              </div>
+              <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Measured Latency</div>
+              <div className="text-lg font-black text-slate-900">No Live Calls</div>
+              <div className="text-[11px] text-slate-500 font-medium">Awaiting carrier telemetry</div>
             </div>
           </div>
 
           <div className="bg-white border border-slate-200/70 rounded-2xl p-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex items-center gap-3.5">
-            <div className="p-3 rounded-xl bg-indigo-50 text-indigo-600">
-              <Brain className="w-5 h-5" />
+            <div className="p-3 rounded-xl bg-blue-50 text-blue-600">
+              <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Intent Accuracy</div>
-              <div className="text-lg font-black text-slate-900">98.7%</div>
-              <div className="text-[11px] text-slate-500 font-medium">B2B conversational precision</div>
-            </div>
-          </div>
-
-          <div className="bg-white border border-slate-200/70 rounded-2xl p-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex items-center gap-3.5">
-            <div className="p-3 rounded-xl bg-emerald-50 text-emerald-600">
-              <Network className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Active Concurrency</div>
-              <div className="text-lg font-black text-slate-900">50 Lines</div>
-              <div className="text-[11px] text-emerald-600 font-medium">Auto-scales to 1,000+</div>
+              <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Consent &amp; Hours</div>
+              <div className="text-lg font-black text-slate-900">Required</div>
+              <div className="text-[11px] text-slate-500 font-medium">DNC, opt-in &amp; 8am–8pm gate</div>
             </div>
           </div>
 
@@ -688,9 +683,9 @@ export default function CallingAIPage() {
               <Database className="w-5 h-5" />
             </div>
             <div>
-              <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">CRM Auto-Sync</div>
-              <div className="text-lg font-black text-slate-900">Real-Time</div>
-              <div className="text-[11px] text-slate-500 font-medium">Audio, Notes &amp; BANT scores</div>
+              <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Audit &amp; Handoff</div>
+              <div className="text-lg font-black text-slate-900">Sample Mode</div>
+              <div className="text-[11px] text-slate-500 font-medium">Logs consent, opt-outs &amp; transfers</div>
             </div>
           </div>
         </div>
@@ -891,12 +886,12 @@ export default function CallingAIPage() {
                       <div className="flex items-center gap-3 text-xs text-slate-600">
                         <span className="flex items-center gap-1 font-mono font-semibold">
                           <Mic className="w-3.5 h-3.5 text-blue-600" />
-                          Full-Duplex VAD Active
+                          Sample Simulator Active
                         </span>
                         <span className="text-slate-300">·</span>
-                        <span className="font-mono font-semibold text-emerald-600">16kHz HD Audio</span>
+                        <span className="font-mono font-semibold text-amber-700">Demo Data Only</span>
                         <span className="text-slate-300">·</span>
-                        <span className="font-mono text-slate-500">&lt;140ms Latency</span>
+                        <span className="font-mono text-slate-500">No Carrier Dialed</span>
                       </div>
                     </div>
                   ) : callState === 'dialing' || callState === 'ringing' ? (
@@ -958,7 +953,7 @@ export default function CallingAIPage() {
                             </span>
                             {msg.latencyMs && (
                               <span className="text-slate-400 font-mono">
-                                ⚡ {msg.latencyMs}ms response
+                                Simulated turn ({msg.latencyMs}ms demo)
                               </span>
                             )}
                           </div>
@@ -1218,10 +1213,10 @@ export default function CallingAIPage() {
                   </div>
 
                   <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
-                    <span>Contact ID: #LFA-8942</span>
-                    <span className="flex items-center gap-1 text-emerald-600 font-semibold">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                      Webhook 200 OK
+                    <span>Sample Preview ID: #DEMO-8942</span>
+                    <span className="flex items-center gap-1 text-amber-700 font-semibold">
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                      Sample Preview (Not Sent)
                     </span>
                   </div>
                 </div>
@@ -1235,130 +1230,91 @@ export default function CallingAIPage() {
         {/* ========================================================= */}
         {activeTab === 'campaigns' && (
           <div className="space-y-6">
-            {/* Campaigns Header Action Bar */}
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white border border-slate-200/70 rounded-2xl p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">Voice Calling Campaigns</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Launch mass autonomous outbound outreach across your filtered CRM lead lists with automatic retries and AMD.
-                </p>
+            {/* Compliance & Telephony Gate Notice */}
+            <div className="p-5 rounded-2xl bg-amber-50/80 border border-amber-200 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Live Outbound Calling Is Gated — Configuration &amp; Legal Review Required
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                    Before launching U.S. outbound AI voice campaigns, you must connect a verified telephony provider, confirm prospect consent/DNC eligibility, enforce local call-hour windows (8 AM–8 PM), enable AI &amp; recording disclosures, and log opt-outs and human handoffs.
+                  </p>
+                </div>
               </div>
-
-              <div className="flex items-center gap-3 w-full sm:w-auto">
-                <button
-                  onClick={() => alert('New Campaign Wizard: Select leads from the Leads tab or CSV, pick persona, and set calling hours.')}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs shadow-sm shadow-blue-600/20 transition-all cursor-pointer"
-                >
-                  <Rocket className="w-4 h-4" />
-                  Create Voice Campaign
-                </button>
-              </div>
+              <button
+                type="button"
+                disabled
+                title="Connect a telephony provider and complete consent/compliance checks to enable live campaigns"
+                className="shrink-0 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-slate-200 text-slate-500 font-semibold text-xs cursor-not-allowed"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                Create Voice Campaign (Locked)
+              </button>
             </div>
 
-            {/* Campaign Summary Stats */}
+            {/* Required Pre-Launch Gates */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              {[
+                { title: 'Telephony & Caller ID', desc: 'Connect SIP/Twilio trunk & STIR/SHAKEN verified number', status: 'Pending' },
+                { title: 'Consent & DNC Gate', desc: 'Verify opt-in evidence & federal/state DNC scrubbing', status: 'Required' },
+                { title: 'Call-Hour Restrictions', desc: 'Enforce 8 AM–8 PM prospect local time calling windows', status: 'Required' },
+                { title: 'Disclosures & Handoff', desc: 'AI disclosure, recording permission, opt-out & human transfer logs', status: 'Required' }
+              ].map((gate) => (
+                <div key={gate.title} className="bg-white border border-slate-200/70 rounded-2xl p-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-900">{gate.title}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">
+                      {gate.status}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">{gate.desc}</p>
+                </div>
+              ))}
+            </div>
+
+            {/* Honest Zero-Data Campaign Metrics */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
                 <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Total Calls Dispatched</div>
-                <div className="text-2xl font-black text-slate-900 mt-1">2,414</div>
-                <div className="text-xs text-emerald-600 font-semibold mt-1">↑ 18% vs last week</div>
+                <div className="text-2xl font-black text-slate-900 mt-1">0</div>
+                <div className="text-xs text-slate-500 font-medium mt-1">No live telephony connected</div>
               </div>
               <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
-                <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Avg Connection Rate</div>
-                <div className="text-2xl font-black text-slate-900 mt-1">68.4%</div>
-                <div className="text-xs text-slate-500 font-medium mt-1">Local presence caller ID</div>
+                <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Measured Connection Rate</div>
+                <div className="text-2xl font-black text-slate-900 mt-1">—</div>
+                <div className="text-xs text-slate-500 font-medium mt-1">Requires live call events</div>
               </div>
               <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
                 <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Qualified Leads (BANT)</div>
-                <div className="text-2xl font-black text-blue-600 mt-1">826 Leads</div>
-                <div className="text-xs text-blue-600 font-semibold mt-1">34.2% conversion rate</div>
+                <div className="text-2xl font-black text-slate-900 mt-1">0</div>
+                <div className="text-xs text-slate-500 font-medium mt-1">No live calls recorded</div>
               </div>
               <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
                 <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Avg Call Duration</div>
-                <div className="text-2xl font-black text-slate-900 mt-1">2m 48s</div>
-                <div className="text-xs text-slate-500 font-medium mt-1">High engagement dialogue</div>
+                <div className="text-2xl font-black text-slate-900 mt-1">—</div>
+                <div className="text-xs text-slate-500 font-medium mt-1">Measured after launch</div>
               </div>
             </div>
 
-            {/* Active Campaigns Table */}
-            <div className="bg-white border border-slate-200/70 rounded-2xl overflow-hidden shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
-              <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-                <h4 className="font-bold text-slate-900 text-sm">Campaign Deployments</h4>
-                <span className="text-xs text-slate-400 font-medium">4 Total Campaigns</span>
+            {/* Honest Empty State for Campaigns */}
+            <div className="bg-white border border-slate-200/70 rounded-2xl p-8 text-center shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-3">
+              <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+                <PhoneOutgoing className="w-6 h-6" />
               </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-slate-50/80 border-b border-slate-100 text-slate-500 uppercase tracking-wider font-bold">
-                      <th className="py-3 px-5">Campaign Name</th>
-                      <th className="py-3 px-5">Assigned Persona</th>
-                      <th className="py-3 px-5">Progress</th>
-                      <th className="py-3 px-5">Status</th>
-                      <th className="py-3 px-5">Connected</th>
-                      <th className="py-3 px-5">Qualified</th>
-                      <th className="py-3 px-5 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {MOCK_CAMPAIGNS.map((camp) => (
-                      <tr key={camp.id} className="hover:bg-slate-50/50 transition-colors">
-                        <td className="py-4 px-5 font-bold text-slate-900">
-                          <div>{camp.name}</div>
-                          <div className="text-[11px] text-slate-400 font-normal">Started: {camp.startedAt}</div>
-                        </td>
-                        <td className="py-4 px-5">
-                          <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold">
-                            {camp.persona}
-                          </span>
-                        </td>
-                        <td className="py-4 px-5">
-                          <div className="w-36">
-                            <div className="flex justify-between text-[11px] text-slate-600 mb-1">
-                              <span>
-                                {camp.completedCount} / {camp.leadsCount}
-                              </span>
-                              <span>{Math.round((camp.completedCount / camp.leadsCount) * 100)}%</span>
-                            </div>
-                            <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
-                              <div
-                                className="bg-blue-600 h-full rounded-full"
-                                style={{ width: `${(camp.completedCount / camp.leadsCount) * 100}%` }}
-                              />
-                            </div>
-                          </div>
-                        </td>
-                        <td className="py-4 px-5">
-                          <span
-                            className={cn(
-                              'px-2.5 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider',
-                              camp.status === 'Running'
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                : camp.status === 'Scheduled'
-                                  ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                                  : 'bg-slate-100 text-slate-600'
-                            )}
-                          >
-                            {camp.status}
-                          </span>
-                        </td>
-                        <td className="py-4 px-5 font-semibold text-slate-700">{camp.connectionRate}</td>
-                        <td className="py-4 px-5 font-bold text-emerald-700">{camp.qualificationRate}</td>
-                        <td className="py-4 px-5 text-right space-x-2">
-                          <button
-                            onClick={() => {
-                              setActiveTab('studio');
-                              handleStartCall();
-                            }}
-                            className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-[11px]"
-                          >
-                            Test Dial
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <h4 className="font-bold text-slate-900 text-sm">No Live Voice Campaigns</h4>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Outbound voice campaigns are disabled until a telephony provider and U.S. compliance gates are configured. Use the Sample Simulator tab to preview conversation flows.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveTab('studio')}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <PhoneCall className="w-3.5 h-3.5" />
+                Open Sample Simulator
+              </button>
             </div>
           </div>
         )}

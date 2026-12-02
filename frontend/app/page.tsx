@@ -26,6 +26,7 @@ import {
   Mail,
   MapPin,
   MessageCircle,
+  PhoneCall,
   PlayCircle,
   Radar,
   Rocket,
@@ -87,6 +88,27 @@ export default function HomePage() {
       description:
         'Export clean, structured leads to CSV or Excel in one click — ready for any CRM or email platform with zero friction.',
       color: 'bg-orange-500/10 text-orange-500 border border-orange-500/20',
+    },
+    {
+      icon: CalendarClock,
+      title: 'Auto LeadFinder (24/7)',
+      description:
+        'Schedule autonomous daily scraping by city and postal PINs — automatically advancing area by area until your daily lead target is met.',
+      color: 'bg-indigo-500/10 text-indigo-500 border border-indigo-500/20',
+    },
+    {
+      icon: PhoneCall,
+      title: 'Calling AI Studio (Preview)',
+      description:
+        'Preview AI voice scripts, BANT qualification, and compliance gates; live outbound calling requires configured telephony and consent checks.',
+      color: 'bg-cyan-500/10 text-cyan-500 border border-cyan-500/20',
+    },
+    {
+      icon: Workflow,
+      title: 'AI Content & Flow Studio',
+      description:
+        'Generate tailored outreach pitches with AI Content Studio and orchestrate automated lead-to-outreach workflows visually.',
+      color: 'bg-amber-500/10 text-amber-500 border border-amber-500/20',
     },
   ];
 
@@ -457,6 +479,11 @@ export default function HomePage() {
 
               <div className="space-y-5">
                 {[
+                  {
+                    icon: CalendarClock,
+                    title: 'Auto LeadFinder & Calling AI',
+                    description: 'Autonomous daily area-by-area scraping and AI voice follow-ups with BANT scoring.',
+                  },
                   {
                     icon: Mail,
                     title: 'AI Email Campaigns',
@@ -836,14 +863,14 @@ export default function HomePage() {
 
             <div className="text-xs text-slate-500 flex items-center gap-2">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-              Enterprise-grade encryption
+              Encrypted over HTTPS
             </div>
           </div>
 
           <div className="mt-8 pt-8 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-400">
             <span>© {new Date().getFullYear()} OptiMatrix · LeadFinderAgent Platform</span>
             <span className="flex items-center gap-2">
-              GDPR-compliant · 99.9% uptime · Built for scale
+              Lead Discovery · Enrichment · Outreach Workflows
             </span>
           </div>
         </div>

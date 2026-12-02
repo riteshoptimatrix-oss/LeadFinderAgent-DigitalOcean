@@ -53,9 +53,8 @@ export default function SearchEngineSettings() {
               Autonomous 6-stage state machine that discovers, validates, and delivers leads.
             </p>
           </div>
-          <span className="inline-flex items-center gap-1.5 self-start sm:self-auto px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-[11px] font-semibold text-emerald-700 shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            System Optimal
+          <span className="inline-flex items-center gap-1.5 self-start sm:self-auto px-3 py-1 rounded-full bg-slate-100 border border-slate-200/80 text-[11px] font-semibold text-slate-700 shrink-0">
+            6-Stage Pipeline
           </span>
         </div>
 

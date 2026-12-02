@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 import { toast } from 'sonner';
@@ -85,6 +85,17 @@ export default function ScheduledTasksMonitor({
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
   const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
+  const deleteDialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = deleteDialogRef.current;
+    if (!dialog) return;
+    if (showDeleteModal && !dialog.open) {
+      dialog.showModal();
+    } else if (!showDeleteModal && dialog.open) {
+      dialog.close();
+    }
+  }, [showDeleteModal]);
 
   // Query live scheduled tasks from the backend for this specific user
   const {
@@ -152,76 +163,76 @@ export default function ScheduledTasksMonitor({
     }
   };
 
-  // Render Status Badge with explicit requested colors & emojis
+  // Render Status Badge matching Leads Page & Mail Sender minimal pills
   const renderStatusBadge = (status: string) => {
     switch (status) {
       case 'RUNNING':
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold bg-blue-50 text-blue-700 border border-blue-200 shadow-xs animate-pulse">
-            <span className="w-2 h-2 rounded-full bg-blue-600 animate-ping" />
-            <span>🔵 Running</span>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 animate-pulse">
+            <Loader2 className="w-3 h-3 animate-spin text-blue-600" />
+            <span>Running</span>
           </span>
         );
       case 'SCHEDULED':
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold bg-amber-50 text-amber-700 border border-amber-200 shadow-2xs">
-            <span className="w-2 h-2 rounded-full bg-amber-500" />
-            <span>🟡 Scheduled</span>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+            <span>Scheduled</span>
           </span>
         );
       case 'COMPLETED':
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            <span>🟢 Completed</span>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Completed</span>
           </span>
         );
       case 'FAILED':
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold bg-rose-50 text-rose-700 border border-rose-200 shadow-2xs">
-            <XCircle className="w-4 h-4 text-rose-600" />
-            <span>🔴 Failed</span>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+            <XCircle className="w-3.5 h-3.5 text-rose-600" />
+            <span>Failed</span>
           </span>
         );
       case 'DISABLED':
       case 'PAUSED':
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold bg-slate-100 text-slate-700 border border-slate-300 shadow-2xs">
-            <span className="w-2 h-2 rounded-full bg-slate-400" />
-            <span>⚪ Disabled / Paused</span>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+            <span>Paused</span>
           </span>
         );
       case 'CANCELLED':
       default:
         return (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-extrabold bg-slate-100 text-slate-600 border border-slate-200 shadow-2xs">
-            <span className="w-2 h-2 rounded-full bg-slate-400" />
-            <span>⚪ Cancelled</span>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+            <span>Cancelled</span>
           </span>
         );
     }
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Top Real-Time Control & Metric Header */}
-      <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-2xs space-y-4">
+      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-teal-50 border border-teal-100 flex items-center justify-center text-teal-600">
-              <Calendar className="w-5 h-5" />
+            <div className="w-10 h-10 rounded-full bg-blue-50 border border-blue-100/80 flex items-center justify-center text-blue-600 shrink-0">
+              <Calendar className="w-4 h-4" />
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-base font-bold text-slate-900">
+                <h2 className="text-sm sm:text-base font-bold text-slate-900">
                   LeadFinder Schedule &amp; Execution Tracker
-                </h3>
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                </h2>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                   Live Sync (3s)
                 </span>
                 {userEmail && (
-                  <span className="text-[11px] text-slate-400 font-medium">
+                  <span className="text-xs text-slate-400 font-medium">
                     User: <strong className="text-slate-700">{userEmail}</strong>
                   </span>
                 )}
@@ -232,26 +243,27 @@ export default function ScheduledTasksMonitor({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 self-start sm:self-center flex-wrap">
-            <div className="bg-slate-50 border border-slate-200/80 px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5">
+          <div className="flex items-center gap-2 self-start sm:self-center flex-wrap">
+            <div className="bg-slate-50/80 border border-slate-200/80 px-3 py-1.5 rounded-full text-xs flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-slate-400" />
               <span className="text-slate-500 text-[11px]">Server Time:</span>
-              <span className="font-bold text-slate-800 text-[11px]">{serverTime}</span>
+              <span className="font-semibold text-slate-800 text-[11px]">{serverTime}</span>
             </div>
 
             <button
+              type="button"
               onClick={() => refetch()}
-              className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-2xs transition-all cursor-pointer"
+              className="w-9 h-9 rounded-full border border-slate-200/80 bg-slate-50/80 hover:bg-slate-100 text-slate-600 hover:text-slate-900 transition-all flex items-center justify-center cursor-pointer"
               title="Force Refresh"
+              aria-label="Force Refresh"
             >
               <RotateCcw className={`w-3.5 h-3.5 ${isRefetching ? 'animate-spin' : ''}`} />
             </button>
 
-            {/* Delete All Schedules Button (User-Scoped) */}
             <button
               type="button"
               onClick={() => setShowDeleteModal(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 transition-colors cursor-pointer shadow-2xs active:scale-95"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 transition-colors cursor-pointer"
               title="Delete all schedules for this user only"
             >
               <Trash2 className="w-3.5 h-3.5 text-rose-600" />
@@ -260,77 +272,77 @@ export default function ScheduledTasksMonitor({
           </div>
         </div>
 
-        {/* Quick KPI Summary Cards */}
-        <div className={`grid grid-cols-2 ${cancelledCount > 0 ? 'sm:grid-cols-3 lg:grid-cols-5' : 'sm:grid-cols-4'} gap-3`}>
+        {/* Quick KPI Summary Cards (Matches Leads Page 1:1) */}
+        <div className={`grid grid-cols-2 ${cancelledCount > 0 ? 'sm:grid-cols-3 lg:grid-cols-5' : 'sm:grid-cols-4'} gap-2.5`}>
           <button
             type="button"
             onClick={() => setFilterStatus(filterStatus === 'SCHEDULED' ? 'ALL' : 'SCHEDULED')}
-            className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+            className={`text-left rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer shadow-2xs hover:shadow-xs ${
               filterStatus === 'SCHEDULED'
-                ? 'bg-amber-100/90 border-amber-400 ring-2 ring-amber-400/20 shadow-xs'
-                : 'bg-amber-50/60 border-amber-200/70 hover:bg-amber-50'
+                ? 'ring-2 ring-amber-500/25 border-amber-400 bg-amber-50/40'
+                : 'border-slate-200 bg-white hover:border-slate-300'
             }`}
           >
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-[11px] font-semibold text-amber-700 block">🟡 Scheduled</span>
-                <span className="text-xl font-bold text-amber-900 mt-0.5 block">{scheduledCount}</span>
-              </div>
-              <Clock className="w-5 h-5 text-amber-500/80" />
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-500 truncate">Scheduled</span>
+              <span className="w-2 h-2 rounded-full shrink-0 bg-amber-500" />
+            </div>
+            <div className="mt-1 text-lg font-bold tracking-tight text-slate-900 tabular-nums">
+              {scheduledCount}
             </div>
           </button>
 
           <button
             type="button"
             onClick={() => setFilterStatus(filterStatus === 'RUNNING' ? 'ALL' : 'RUNNING')}
-            className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+            className={`text-left rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer shadow-2xs hover:shadow-xs ${
               filterStatus === 'RUNNING'
-                ? 'bg-blue-100/90 border-blue-400 ring-2 ring-blue-400/20 shadow-xs'
-                : 'bg-blue-50/60 border-blue-200/70 hover:bg-blue-50'
+                ? 'ring-2 ring-blue-500/25 border-blue-400 bg-blue-50/30'
+                : 'border-slate-200 bg-white hover:border-slate-300'
             }`}
           >
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-[11px] font-semibold text-blue-700 block">🔵 Running Now</span>
-                <span className="text-xl font-bold text-blue-900 mt-0.5 block">{runningCount}</span>
-              </div>
-              <Loader2 className={`w-5 h-5 text-blue-500/80 ${runningCount > 0 ? 'animate-spin' : ''}`} />
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-500 truncate">Running Now</span>
+              <span className={`w-2 h-2 rounded-full shrink-0 bg-blue-600 ${runningCount > 0 ? 'animate-pulse' : ''}`} />
+            </div>
+            <div className="mt-1 text-lg font-bold tracking-tight text-slate-900 tabular-nums">
+              {runningCount}
             </div>
           </button>
 
           <button
             type="button"
             onClick={() => setFilterStatus(filterStatus === 'COMPLETED' ? 'ALL' : 'COMPLETED')}
-            className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+            className={`text-left rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer shadow-2xs hover:shadow-xs ${
               filterStatus === 'COMPLETED'
-                ? 'bg-emerald-100/90 border-emerald-400 ring-2 ring-emerald-400/20 shadow-xs'
-                : 'bg-emerald-50/60 border-emerald-200/70 hover:bg-emerald-50'
+                ? 'ring-2 ring-emerald-500/25 border-emerald-400 bg-emerald-50/40'
+                : 'border-slate-200 bg-white hover:border-slate-300'
             }`}
           >
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-[11px] font-semibold text-emerald-700 block">🟢 Completed</span>
-                <span className="text-xl font-bold text-emerald-900 mt-0.5 block">{completedCount}</span>
-              </div>
-              <CheckCircle2 className="w-5 h-5 text-emerald-500/80" />
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-500 truncate">Completed</span>
+              <span className="w-2 h-2 rounded-full shrink-0 bg-emerald-500" />
+            </div>
+            <div className="mt-1 text-lg font-bold tracking-tight text-slate-900 tabular-nums">
+              {completedCount}
             </div>
           </button>
 
           <button
             type="button"
             onClick={() => setFilterStatus(filterStatus === 'FAILED' ? 'ALL' : 'FAILED')}
-            className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+            className={`text-left rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer shadow-2xs hover:shadow-xs ${
               filterStatus === 'FAILED'
-                ? 'bg-rose-100/90 border-rose-400 ring-2 ring-rose-400/20 shadow-xs'
-                : 'bg-rose-50/60 border-rose-200/70 hover:bg-rose-50'
+                ? 'ring-2 ring-rose-500/25 border-rose-400 bg-rose-50/40'
+                : 'border-slate-200 bg-white hover:border-slate-300'
             }`}
           >
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-[11px] font-semibold text-rose-700 block">🔴 Failed / Errored</span>
-                <span className="text-xl font-bold text-rose-900 mt-0.5 block">{failedCount}</span>
-              </div>
-              <XCircle className="w-5 h-5 text-rose-500/80" />
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-500 truncate">Failed / Errored</span>
+              <span className="w-2 h-2 rounded-full shrink-0 bg-rose-500" />
+            </div>
+            <div className="mt-1 text-lg font-bold tracking-tight text-slate-900 tabular-nums">
+              {failedCount}
             </div>
           </button>
 
@@ -338,18 +350,18 @@ export default function ScheduledTasksMonitor({
             <button
               type="button"
               onClick={() => setFilterStatus(filterStatus === 'CANCELLED' ? 'ALL' : 'CANCELLED')}
-              className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+              className={`text-left rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer shadow-2xs hover:shadow-xs ${
                 filterStatus === 'CANCELLED'
-                  ? 'bg-slate-200/90 border-slate-400 ring-2 ring-slate-400/20 shadow-xs'
-                  : 'bg-slate-50 border-slate-200/80 hover:bg-slate-100/80'
+                  ? 'ring-2 ring-slate-500/25 border-slate-400 bg-slate-50'
+                  : 'border-slate-200 bg-white hover:border-slate-300'
               }`}
             >
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-[11px] font-semibold text-slate-700 block">⚪ Cancelled</span>
-                  <span className="text-xl font-bold text-slate-800 mt-0.5 block">{cancelledCount}</span>
-                </div>
-                <XCircle className="w-5 h-5 text-slate-400" />
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-500 truncate">Cancelled</span>
+                <span className="w-2 h-2 rounded-full shrink-0 bg-slate-400" />
+              </div>
+              <div className="mt-1 text-lg font-bold tracking-tight text-slate-900 tabular-nums">
+                {cancelledCount}
               </div>
             </button>
           )}
@@ -358,41 +370,42 @@ export default function ScheduledTasksMonitor({
 
       {/* Prominent banner if automation is disabled/paused */}
       {schedules.some((s) => s.status === 'DISABLED' || s.id === 'disabled_automation_notice') && (
-        <div className="bg-amber-50/80 border border-amber-200 rounded-3xl p-5 flex items-center gap-3.5 shadow-2xs animate-in fade-in">
-          <div className="w-10 h-10 rounded-2xl bg-amber-100 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
-            <AlertTriangle className="w-5 h-5" />
+        <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-4 flex items-center gap-3 animate-in fade-in">
+          <div className="w-9 h-9 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-4 h-4" />
           </div>
           <div>
-            <h4 className="text-xs font-bold text-amber-900">Auto LeadFinder is Currently Disabled / Paused</h4>
-            <p className="text-[11px] text-amber-700 mt-0.5">
+            <h4 className="text-xs sm:text-sm font-bold text-amber-950">Auto LeadFinder is Currently Paused</h4>
+            <p className="text-xs text-amber-800 mt-0.5">
               Daily automated scraping has been paused for <strong>{userEmail || 'this user'}</strong>. No automated runs will execute until Daily Automation is enabled.
             </p>
           </div>
         </div>
       )}
 
-      {/* Filter Tabs Bar */}
-      <div className="flex items-center justify-between gap-3 border-b border-slate-200 pb-3 flex-wrap">
-        <div className="flex items-center gap-1.5 flex-wrap">
+      {/* Filter Tabs Bar (Matches Mail Sender Pill Navigation) */}
+      <div className="bg-white border border-slate-200/70 rounded-2xl p-2.5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-1 flex-wrap">
           {tabList.map((tab) => (
             <button
               key={tab.id}
+              type="button"
               onClick={() => setFilterStatus(tab.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
                 filterStatus === tab.id
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                  ? 'bg-blue-50 text-blue-700 border border-blue-200/80 ring-2 ring-blue-500/10'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
               }`}
             >
               {tab.label}
-              <span className="ml-1.5 text-[10px] opacity-75">
+              <span className="ml-1.5 text-[11px] opacity-75">
                 ({tab.count})
               </span>
             </button>
           ))}
         </div>
 
-        <span className="text-xs text-slate-400 font-medium">
+        <span className="text-xs text-slate-400 font-medium px-2">
           Showing {filteredSchedules.length} of {schedules.length} tasks
         </span>
       </div>
@@ -400,15 +413,15 @@ export default function ScheduledTasksMonitor({
       {/* Schedules List */}
       <div className="space-y-3">
         {isLoading ? (
-          <div className="bg-white border border-slate-200 rounded-3xl p-12 text-center">
-            <Loader2 className="w-6 h-6 animate-spin mx-auto text-teal-600 mb-2" />
-            <span className="text-xs text-slate-400 font-medium">Loading live schedule queue...</span>
+          <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-slate-200 shadow-2xs gap-3">
+            <div className="w-9 h-9 border-3 border-blue-500 border-t-transparent rounded-full animate-spin" />
+            <p className="text-sm font-medium text-slate-500">Loading live schedule queue...</p>
           </div>
         ) : filteredSchedules.length === 0 ? (
-          <div className="bg-white border border-slate-200 rounded-3xl p-12 text-center space-y-2">
-            <Calendar className="w-8 h-8 text-slate-300 mx-auto mb-1" />
-            <h4 className="text-sm font-bold text-slate-700">No Schedules Found</h4>
-            <p className="text-xs text-slate-400 max-w-sm mx-auto">
+          <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center space-y-2 shadow-2xs">
+            <Calendar className="w-10 h-10 text-slate-300 mx-auto mb-1" />
+            <h4 className="text-base font-bold text-slate-800">No Schedules Found</h4>
+            <p className="text-sm text-slate-400 max-w-sm mx-auto">
               There are currently no active or historical schedules matching this filter for {userEmail || 'this user'}.
             </p>
           </div>
@@ -417,7 +430,6 @@ export default function ScheduledTasksMonitor({
             const isCompleted = item.status === 'COMPLETED';
             const isRunning = item.status === 'RUNNING';
 
-            // Safe numeric leads received and target quota
             const receivedLeads = typeof item.leads_received === 'number' && !isNaN(item.leads_received) && item.leads_received > 0
               ? item.leads_received
               : 0;
@@ -425,7 +437,6 @@ export default function ScheduledTasksMonitor({
               ? item.target
               : 100;
 
-            // Exact calculated percentage (uncapped for label e.g., 104%, visually clamped to [0, 100]% for progress bar)
             const calculatedPercentage = typeof item.progress_percentage === 'number' && !isNaN(item.progress_percentage)
               ? item.progress_percentage
               : targetQuota > 0
@@ -438,27 +449,28 @@ export default function ScheduledTasksMonitor({
             return (
               <div
                 key={item.id}
-                className={`bg-white border rounded-3xl p-5 transition-all shadow-2xs hover:shadow-xs ${isRunning
-                  ? 'border-blue-300 ring-2 ring-blue-500/10'
-                  : item.is_upcoming
-                    ? 'border-slate-200/90'
-                    : 'border-slate-100 bg-slate-50/30'
-                  }`}
+                className={`bg-white border rounded-2xl p-5 transition-all shadow-2xs hover:shadow-xs ${
+                  isRunning
+                    ? 'border-blue-300 ring-2 ring-blue-500/10'
+                    : item.is_upcoming
+                      ? 'border-slate-200/80'
+                      : 'border-slate-200/60 bg-slate-50/30'
+                }`}
               >
                 {/* Header row with Day label & Title */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3 mb-3">
                   <div className="flex items-center gap-2.5">
                     {item.day_label ? (
-                      <span className="px-2.5 py-0.5 rounded-lg text-xs font-black bg-teal-50 text-teal-700 border border-teal-200">
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
                         {item.day_label}
                       </span>
                     ) : isRunning ? (
-                      <span className="px-2.5 py-0.5 rounded-lg text-xs font-extrabold bg-blue-50 text-blue-700 border border-blue-200 flex items-center gap-1.5 shadow-2xs">
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 flex items-center gap-1.5">
                         <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse" />
                         Active Run
                       </span>
                     ) : (
-                      <span className="px-2.5 py-0.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-600">
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600">
                         Past Run
                       </span>
                     )}
@@ -473,10 +485,9 @@ export default function ScheduledTasksMonitor({
 
                 {/* 4 Primary Details Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center text-xs">
-                  {/* Detail 1: Scheduled Execution Time (3 cols) */}
                   <div className="md:col-span-3 space-y-1 border-b md:border-b-0 md:border-r border-slate-100 pb-4 md:pb-0 md:pr-4">
-                    <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-teal-600" />
+                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-blue-600" />
                       {isRunning ? 'Execution Status' : item.is_upcoming ? 'Next Execution' : 'Execution Time'}
                     </span>
                     <p className="font-bold text-slate-900 text-xs flex items-center gap-1.5">
@@ -485,33 +496,31 @@ export default function ScheduledTasksMonitor({
                       )}
                       {isRunning && !item.day_label ? 'Currently Executing' : item.next_execution_time}
                     </p>
-                    <span className="text-[11px] text-teal-600 font-semibold block">
+                    <span className="text-[11px] text-blue-600 font-semibold block">
                       {isRunning && !item.day_label ? (item.next_execution_relative || 'Live Scraping Active') : item.next_execution_relative}
                     </span>
                   </div>
 
-                  {/* Detail 2: Area / Location (4 cols) */}
                   <div className="md:col-span-4 space-y-1 border-b md:border-b-0 md:border-r border-slate-100 pb-4 md:pb-0 md:pr-4">
-                    <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
                       <MapPin className="w-3.5 h-3.5 text-amber-500" />
                       Target Area
                     </span>
                     <p className="font-bold text-slate-800 text-xs truncate" title={item.area_name || item.city}>
                       {item.area_name || item.city}
                       {item.pincode && (
-                        <span className="ml-1.5 px-1.5 py-0.5 rounded-md text-[9px] bg-slate-100 text-slate-700 font-extrabold">
-                          📮 {item.pincode}
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded-md text-[10px] bg-slate-100 text-slate-700 font-bold">
+                          {item.pincode}
                         </span>
                       )}
                     </p>
-                    <p className="text-[10px] text-slate-400 truncate font-mono" title={cleanTargetArea}>
+                    <p className="text-[11px] text-slate-400 truncate font-mono" title={cleanTargetArea}>
                       {cleanTargetArea}
                     </p>
                   </div>
 
-                  {/* Detail 3: Status (2 cols) */}
                   <div className="md:col-span-2 space-y-1.5 border-b md:border-b-0 md:border-r border-slate-100 pb-4 md:pb-0 md:pr-4">
-                    <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
                       <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />
                       Status
                     </span>
@@ -520,10 +529,9 @@ export default function ScheduledTasksMonitor({
                     </div>
                   </div>
 
-                  {/* Detail 4: Leads Received vs Target (3 cols) */}
                   <div className="md:col-span-3 space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                      <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
                         <Target className="w-3.5 h-3.5 text-emerald-600" />
                         Leads Received
                       </span>
@@ -534,20 +542,19 @@ export default function ScheduledTasksMonitor({
 
                     <div className="flex items-baseline justify-between">
                       <div className="flex items-baseline gap-1">
-                        <span className={`text-2xl font-black ${isCompleted ? 'text-emerald-600' : isRunning ? 'text-blue-600' : 'text-slate-900'}`}>
+                        <span className={`text-xl font-bold tabular-nums ${isCompleted ? 'text-emerald-600' : isRunning ? 'text-blue-600' : 'text-slate-900'}`}>
                           {receivedLeads}
                         </span>
-                        <span className="text-xs font-bold text-slate-400">/ {targetQuota} leads</span>
+                        <span className="text-xs font-medium text-slate-400">/ {targetQuota} leads</span>
                       </div>
-                      <span className={`text-xs font-extrabold ${calculatedPercentage >= 100 ? 'text-emerald-600' : 'text-slate-500'}`}>
+                      <span className={`text-xs font-bold tabular-nums ${calculatedPercentage >= 100 ? 'text-emerald-600' : 'text-slate-500'}`}>
                         {calculatedPercentage}%
                       </span>
                     </div>
 
-                    {/* Progress Bar (capped visually at 100%) */}
-                    <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                    <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
                       <div
-                        className={`h-2 rounded-full transition-all duration-700 ${
+                        className={`h-1.5 rounded-full transition-all duration-700 ${
                           calculatedPercentage >= 100
                             ? 'bg-emerald-500'
                             : isRunning
@@ -570,62 +577,69 @@ export default function ScheduledTasksMonitor({
         )}
       </div>
 
-      {/* Confirmation Modal for Delete All Schedules */}
-      {showDeleteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-100 flex items-center justify-center shrink-0">
-                <AlertTriangle className="w-6 h-6 text-rose-600" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Delete All Schedules?</h3>
-                <p className="text-xs text-slate-500">
-                  User Context: <strong className="text-slate-700">{userEmail || 'selected user'}</strong>
-                </p>
-              </div>
-            </div>
-
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Are you sure you want to delete all schedules and execution runs for <strong className="text-slate-900">{userEmail || 'this user'}</strong>? This will clear scheduled tasks and historical run records for this user only.
+      {/* Native Modal Dialog for Delete All Schedules */}
+      <dialog
+        ref={deleteDialogRef}
+        aria-labelledby="monitor-delete-schedules-title"
+        closedby="any"
+        onClose={() => {
+          if (!isDeleting) setShowDeleteModal(false);
+        }}
+        className="m-auto bg-white rounded-3xl max-w-md w-[calc(100%-2rem)] p-6 shadow-2xl border border-slate-200/80 space-y-4 overscroll-contain backdrop:bg-slate-900/50 backdrop:backdrop-blur-xs backdrop:overflow-hidden backdrop:overscroll-contain"
+      >
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-100 flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-5 h-5 text-rose-600" />
+          </div>
+          <div>
+            <h1 id="monitor-delete-schedules-title" className="text-base font-bold text-slate-900">
+              Delete All Schedules?
+            </h1>
+            <p className="text-xs text-slate-500">
+              User Context: <strong className="text-slate-700">{userEmail || 'selected user'}</strong>
             </p>
-
-            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800 leading-normal">
-              ⚠️ <strong>Strict User Isolation:</strong> This action will NOT delete or affect schedules belonging to any other user.
-            </div>
-
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="button"
-                disabled={isDeleting}
-                onClick={() => setShowDeleteModal(false)}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-
-              <button
-                type="button"
-                disabled={isDeleting}
-                onClick={handleDeleteAllSchedules}
-                className="px-5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-xs transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50 active:scale-95"
-              >
-                {isDeleting ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Deleting...</span>
-                  </>
-                ) : (
-                  <>
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Yes, Delete All Schedules</span>
-                  </>
-                )}
-              </button>
-            </div>
           </div>
         </div>
-      )}
+
+        <p className="text-xs text-slate-600 leading-relaxed">
+          Are you sure you want to delete all schedules and execution runs for <strong className="text-slate-900">{userEmail || 'this user'}</strong>? This will clear scheduled tasks and historical run records for this user only.
+        </p>
+
+        <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800 leading-normal">
+          <strong>Strict User Isolation:</strong> This action will not delete or affect schedules belonging to any other user.
+        </div>
+
+        <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+          <button
+            type="button"
+            autoFocus
+            disabled={isDeleting}
+            onClick={() => setShowDeleteModal(false)}
+            className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 border border-slate-200 rounded-xl transition-colors cursor-pointer"
+          >
+            Cancel
+          </button>
+
+          <button
+            type="button"
+            disabled={isDeleting}
+            onClick={handleDeleteAllSchedules}
+            className="px-5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-xs transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50 active:scale-95"
+          >
+            {isDeleting ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Deleting...</span>
+              </>
+            ) : (
+              <>
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Yes, Delete All Schedules</span>
+              </>
+            )}
+          </button>
+        </div>
+      </dialog>
     </div>
   );
 }

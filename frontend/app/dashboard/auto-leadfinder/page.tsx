@@ -1,11 +1,10 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 import { useAuthStore } from '@/src/features/auth/store';
-import { PageHeader } from '@/src/components/common/PageHeader';
 import { toast } from 'sonner';
 
 import {
@@ -21,21 +20,19 @@ import {
   ShieldCheck,
   Check,
   TrendingUp,
-  Building2,
   Users,
-  ChevronRight,
   Timer,
   Search,
   Lock,
   Tag,
   Trash2,
   AlertTriangle,
-  Globe,
   Sparkles,
-  Layers,
   ChevronDown,
   Pencil,
-  X
+  X,
+  XCircle,
+  Filter
 } from 'lucide-react';
 import ScheduledTasksMonitor from '@/src/components/auto-leadfinder/ScheduledTasksMonitor';
 import { CascadingLocationSelector } from '@/src/components/auto-leadfinder/LocationSelector';
@@ -195,6 +192,20 @@ export default function AutoLeadFinderPage() {
   const [activeTab, setActiveTab] = useState<'overview' | 'tasks'>('overview');
   const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
+  const [historySearch, setHistorySearch] = useState<string>('');
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<'ALL' | 'COMPLETED' | 'RUNNING' | 'FAILED'>('ALL');
+  const [historyTriggerFilter, setHistoryTriggerFilter] = useState<'ALL' | 'SCHEDULED' | 'MANUAL'>('ALL');
+  const deleteDialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = deleteDialogRef.current;
+    if (!dialog) return;
+    if (showDeleteModal && !dialog.open) {
+      dialog.showModal();
+    } else if (!showDeleteModal && dialog.open) {
+      dialog.close();
+    }
+  }, [showDeleteModal]);
 
   // Synchronize form state with fetched settings (skip while editing or discovering)
   useEffect(() => {
@@ -253,7 +264,7 @@ export default function AutoLeadFinderPage() {
   if (profileLoading || !isAuthorized) {
     return (
       <div className="flex h-96 items-center justify-center">
-        <div className="w-8 h-8 rounded-full border-2 border-teal-600 border-t-transparent animate-spin" />
+        <div className="w-9 h-9 rounded-full border-3 border-blue-600 border-t-transparent animate-spin" />
       </div>
     );
   }
@@ -470,96 +481,149 @@ export default function AutoLeadFinderPage() {
   const isKeywordFixed = settingsResponse?.is_keyword_fixed === true;
   const activeKeyword = settingsResponse?.keyword || keywordInput || (isKutchUser ? 'Travel Agency' : 'Custom');
 
+  const filteredHistory = (historyResponse || []).filter((run: any) => {
+    if (historyStatusFilter !== 'ALL' && run.status !== historyStatusFilter) return false;
+    if (historyTriggerFilter !== 'ALL') {
+      const trigger = run.trigger_type === 'SCHEDULED' ? 'SCHEDULED' : 'MANUAL';
+      if (trigger !== historyTriggerFilter) return false;
+    }
+    if (historySearch.trim()) {
+      const q = historySearch.toLowerCase();
+      const locText = (run.localities_processed || [])
+        .map((l: any) => `${l.locality || ''} ${l.city || ''}`)
+        .join(' ')
+        .toLowerCase();
+      const statusText = (run.status || '').toLowerCase();
+      if (!locText.includes(q) && !statusText.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const formattedScheduleTime = (() => {
+    const [hh, mm] = (scheduleTime || '00:00').split(':').map(Number);
+    const ampm = hh >= 12 ? 'PM' : 'AM';
+    const h12 = hh % 12 || 12;
+    return `${String(h12).padStart(2, '0')}:${String(mm || 0).padStart(2, '0')} ${ampm} IST`;
+  })();
+
   return (
-    <div className="w-full space-y-5 pb-10 animate-in fade-in">
-      {/* Admin Context Switcher Banner (Compact) */}
-      {isAdmin && (
-        <div className="bg-slate-900 border border-teal-500/30 rounded-2xl p-3.5 shadow-xs text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-teal-500/20 border border-teal-400/30 flex items-center justify-center text-teal-300 shrink-0">
-              <Users className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] uppercase tracking-wider font-extrabold text-teal-400 bg-teal-500/10 px-2 py-0.5 rounded-full border border-teal-500/20">
-                  Admin Multi-Tenant Control
-                </span>
-                <span className="text-xs font-bold text-white">
-                  Managing: <strong className="text-teal-300">{settingsResponse?.user_name || effectiveEmail}</strong>
-                </span>
-              </div>
-            </div>
+    <div className="w-full space-y-5 pb-12 animate-in fade-in">
+      {/* TOP HEADER (Matches Leads Page & Mail Sender 1:1) */}
+      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center shrink-0">
+            <Compass className="w-4 h-4" />
           </div>
+          <div>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-lg lg:text-xl font-bold text-slate-900 tracking-tight">Auto LeadFinder</h1>
 
-          <div className="flex items-center gap-2 self-start sm:self-center">
-            <span className="text-xs text-slate-300 font-medium whitespace-nowrap">Switch User:</span>
-            <div className="relative min-w-[240px] sm:min-w-[280px]">
-              <select
-                value={effectiveEmail}
-                onChange={(e) => setSelectedUserEmail(e.target.value)}
-                className="w-full appearance-none pl-3 pr-8 py-1.5 rounded-xl bg-slate-800 border border-teal-500/40 text-xs font-bold text-white focus:outline-hidden focus:ring-2 focus:ring-teal-400 cursor-pointer"
-              >
-                {usersWithAccess.length > 0 ? (
-                  usersWithAccess.map((u: any) => (
-                    <option key={u.email} value={u.email} className="bg-slate-900 text-white">
-                      {u.full_name} ({u.email}) {u.is_kutch ? '★ Travel Agency (Fixed)' : `• ${u.keyword || 'Dynamic'}`}
-                    </option>
-                  ))
-                ) : (
-                  <>
-                    {userEmail && (
-                      <option value={userEmail} className="bg-slate-900 text-white">
-                        {userEmail} (Current User)
-                      </option>
+              {/* Admin User-Wise Selector Pill */}
+              {isAdmin && (
+                <div className="inline-flex items-center gap-1.5 bg-slate-50/80 hover:bg-slate-100 border border-slate-200/80 rounded-full px-3 py-1 text-xs font-semibold text-slate-700 transition-colors">
+                  <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <select
+                    value={effectiveEmail}
+                    onChange={(e) => setSelectedUserEmail(e.target.value)}
+                    aria-label="Select user context"
+                    className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none cursor-pointer pr-1 max-w-[200px]"
+                    title="Manage Auto LeadFinder user-wise"
+                  >
+                    {usersWithAccess.length > 0 ? (
+                      usersWithAccess.map((u: any) => (
+                        <option key={u.email} value={u.email}>
+                          {u.full_name} ({u.email})
+                        </option>
+                      ))
+                    ) : (
+                      <>
+                        {userEmail && (
+                          <option value={userEmail}>
+                            {userEmail} (My Account)
+                          </option>
+                        )}
+                        <option value={TARGET_EMAIL}>
+                          Vipul Shah ({TARGET_EMAIL})
+                        </option>
+                      </>
                     )}
-                    <option value={TARGET_EMAIL} className="bg-slate-900 text-white">
-                      Vipul Shah (kutchtourguide@gmail.com)
-                    </option>
-                  </>
-                )}
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-teal-300 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+                  </select>
+                </div>
+              )}
             </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {isKutchUser
+                ? 'Autonomous daily lead discovery systematically covering localities of Kutch for Travel Agency leads.'
+                : `Autonomous daily lead discovery for ${displayCity || 'your target city'} targeting ${activeKeyword} leads.`}
+            </p>
           </div>
         </div>
-      )}
 
-      {/* Header (Minimal & Compact) */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2 mb-0.5">
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-50 border border-teal-200 text-teal-700">
-              <Compass className="w-3.5 h-3.5 text-teal-600" />
-              Auto LeadFinder
-            </span>
-            <span className="text-xs text-slate-400 font-medium">
-              Autonomous Locality Discovery Engine
-            </span>
-          </div>
-          <PageHeader
-            title="Auto LeadFinder"
-            description={
-              isKutchUser
-                ? "Autonomous daily lead discovery system systematically covering localities of Kutch for Travel Agency leads."
-                : `Autonomous daily lead discovery system for ${displayCity || 'your city'} targeting ${activeKeyword} leads.`
-            }
-          />
-        </div>
-
-        <div className="flex items-center gap-2 self-start sm:self-center">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+          {/* Automation Status Toggle Pill */}
           <button
+            type="button"
+            onClick={() => handleToggleAutomation(!isActive)}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs font-semibold transition-all cursor-pointer ${
+              isActive
+                ? 'bg-emerald-50 border-emerald-200/80 text-emerald-700 hover:bg-emerald-100'
+                : 'bg-amber-50 border-amber-200/80 text-amber-700 hover:bg-amber-100'
+            }`}
+            title={isActive ? 'Click to pause daily automation' : 'Click to enable daily automation'}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                isActive ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+              }`}
+            />
+            <span>{isActive ? 'Automation Active' : 'Automation Paused'}</span>
+          </button>
+
+          {/* Configure / Edit Pill */}
+          {!isEditingConfig ? (
+            <button
+              type="button"
+              onClick={() => setIsEditingConfig(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-slate-50/80 text-slate-700 hover:text-slate-900 border border-slate-200/80 hover:bg-slate-100 transition-all cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5 text-slate-500" />
+              <span>Configure</span>
+            </button>
+          ) : (
+            settingsResponse?.is_configured && settingsResponse?.city && (
+              <button
+                type="button"
+                onClick={() => setIsEditingConfig(false)}
+                disabled={isDiscovering || isSaving}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-slate-50/80 text-slate-700 hover:text-slate-900 border border-slate-200/80 hover:bg-slate-100 transition-all cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-3.5 h-3.5 text-slate-500" />
+                <span>Cancel Edit</span>
+              </button>
+            )
+          )}
+
+          {/* Refresh Button */}
+          <button
+            type="button"
             onClick={handleRefreshAll}
-            className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-2xs transition-all cursor-pointer"
+            className="w-9 h-9 bg-slate-50/80 border border-slate-200/80 hover:bg-slate-100 rounded-full text-slate-600 hover:text-slate-900 transition-all flex items-center justify-center cursor-pointer"
             title="Refresh statistics"
+            aria-label="Refresh statistics"
           >
             <RotateCcw className={`w-3.5 h-3.5 ${refetchingSettings || refetchingHistory ? 'animate-spin' : ''}`} />
           </button>
 
+          {/* Primary Action Button */}
           <button
+            type="button"
             onClick={handleTriggerManualRun}
             disabled={isTriggeringRun || isRunning}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-white shadow-xs transition-all cursor-pointer active:scale-95 ${isRunning ? 'bg-amber-600 hover:bg-amber-700' : 'bg-teal-600 hover:bg-teal-700 disabled:opacity-50'
-              }`}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-white shadow-sm transition-all cursor-pointer active:scale-[0.98] ${
+              isRunning
+                ? 'bg-amber-600 hover:bg-amber-700'
+                : 'bg-blue-600 hover:bg-blue-700 disabled:opacity-50'
+            }`}
           >
             {isTriggeringRun || isRunning ? (
               <>
@@ -576,564 +640,101 @@ export default function AutoLeadFinderPage() {
         </div>
       </div>
 
-      {/* ========================================================================= */}
-      {/* 1. TOP PRIMARY CONFIGURATION CARD (All Primary Inputs Right at the Top) */}
-      {/* ========================================================================= */}
-      <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-2xs space-y-4">
-        {/* Card Header with Status & Automation Toggle */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-teal-50 border border-teal-100 flex items-center justify-center text-teal-600">
-              <Sliders className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">Search &amp; Scraping Preferences</h3>
-              <p className="text-[11px] text-slate-500">
-                Configure your target city, search keyword, and daily quota.
-              </p>
-            </div>
+      {/* DASHBOARD SUMMARY CARDS (Matches Leads Page 1:1) */}
+      <section aria-label="Auto LeadFinder summary" className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-2xs">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-semibold text-slate-500 truncate">Today&apos;s Collected</span>
+            <span className="w-2 h-2 rounded-full shrink-0 bg-blue-600" />
           </div>
-
-          <div className="flex items-center gap-2.5 flex-wrap">
-            {!isEditingConfig ? (
-              <button
-                type="button"
-                onClick={() => setIsEditingConfig(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-2xs transition-colors cursor-pointer"
-              >
-                <Pencil className="w-3.5 h-3.5 text-teal-400" />
-                <span>Edit Configuration</span>
-              </button>
-            ) : (
-              settingsResponse?.is_configured && settingsResponse?.city && (
-                <button
-                  type="button"
-                  onClick={() => setIsEditingConfig(false)}
-                  disabled={isDiscovering || isSaving}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  <span>Cancel Edit</span>
-                </button>
-              )
-            )}
-
-            {/* Master Toggle */}
-            <div className="flex items-center gap-2 bg-slate-50 border border-slate-200/80 px-3 py-1.5 rounded-xl text-xs">
-              <span className="text-[11px] font-semibold text-slate-600">Daily Automation:</span>
-              <button
-                type="button"
-                onClick={() => handleToggleAutomation(!isActive)}
-                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden ${isActive ? 'bg-teal-600' : 'bg-slate-300'
-                  }`}
-              >
-                <span
-                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${isActive ? 'translate-x-4' : 'translate-x-0'
-                    }`}
-                />
-              </button>
-              <span className={`text-[11px] font-bold ${isActive ? 'text-teal-700' : 'text-slate-400'}`}>
-                {isActive ? 'ENABLED' : 'PAUSED'}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Saved Configuration Summary View (when configured and not editing) */}
-        {!isEditingConfig && settingsResponse?.is_configured ? (
-          <div className={`grid grid-cols-1 sm:grid-cols-2 ${isEasyAdServerEnabled ? 'xl:grid-cols-5' : 'xl:grid-cols-4'} gap-3.5 pt-1`}>
-            {/* 1. Saved Location */}
-            <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/90 space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                  <MapPin className="w-3.5 h-3.5 text-teal-600" />
-                  Target Location
-                </span>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200">
-                  {discoveredAreas.length} Areas
-                </span>
-              </div>
-              <p className="text-sm font-extrabold text-slate-900 truncate" title={`${city}, ${state}, ${country}`}>
-                {city || displayCity || 'Not set'}
-              </p>
-              <p className="text-xs font-medium text-slate-500 truncate">
-                {[state, country].filter(Boolean).join(', ')}
-              </p>
-            </div>
-
-            {/* 2. Saved Keyword / Niche */}
-            <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/90 space-y-1.5">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                <Search className="w-3.5 h-3.5 text-teal-600" />
-                Keyword / Niche
-              </span>
-              <p className="text-sm font-extrabold text-slate-900 truncate" title={keywordInput || activeKeyword}>
-                {keywordInput || activeKeyword || 'Travel Agency'}
-              </p>
-              <p className="text-xs font-medium text-slate-500">
-                Active search query
-              </p>
-            </div>
-
-            {/* 3. Saved Daily Quota */}
-            <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/90 space-y-1.5">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                <TrendingUp className="w-3.5 h-3.5 text-teal-600" />
-                Daily Quota
-              </span>
-              <p className="text-sm font-extrabold text-slate-900">
-                {dailyLimit} leads / day
-              </p>
-              <p className="text-xs font-medium text-slate-500">
-                Minimum 100 unique leads/run
-              </p>
-            </div>
-
-            {/* 4. Saved Schedule Time */}
-            <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/90 space-y-1.5">
-              <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-teal-600" />
-                Schedule Time
-              </span>
-              <p className="text-sm font-extrabold text-slate-900">
-                {(() => {
-                  const [hh, mm] = (scheduleTime || '00:00').split(':').map(Number);
-                  const ampm = hh >= 12 ? 'PM' : 'AM';
-                  const h12 = hh % 12 || 12;
-                  return `${String(h12).padStart(2, '0')}:${String(mm || 0).padStart(2, '0')} ${ampm} IST`;
-                })()}
-              </p>
-              <p className="text-xs font-medium text-slate-500 truncate">
-                {isActive ? 'Daily background schedule active' : 'Schedule currently paused'}
-              </p>
-            </div>
-
-            {/* 5. Saved Auto Send to EAS (only when admin enabled) */}
-            {isEasyAdServerEnabled && (
-              <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/90 space-y-1.5">
-                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-teal-600" />
-                  Auto Send to EAS
-                </span>
-                <p className="text-sm font-extrabold text-slate-900">
-                  {autoSendEASMode === 'after_completion'
-                    ? 'After Completion'
-                    : autoSendEASMode === 'custom_time'
-                    ? `Custom (${autoSendEASTime} IST)`
-                    : 'Disabled'}
-                </p>
-                <p className="text-xs font-medium text-slate-500">
-                  {autoSendEASMode !== 'disabled' ? 'Automated EAS dispatch enabled' : 'Manual EAS dispatch only'}
-                </p>
-              </div>
-            )}
-          </div>
-        ) : (
-        /* Preferences Form: 4 Columns when EasyAdServer is enabled, 3 Columns when disabled */
-        <div className={`grid grid-cols-1 md:grid-cols-2 ${isEasyAdServerEnabled ? 'xl:grid-cols-4' : 'xl:grid-cols-3'} gap-4 items-stretch pt-1`}>
-          {/* ─────────────────────────────────────────────────────────── */}
-          {/* COLUMN 1 / PART 1: Location Selector                        */}
-          {/* ─────────────────────────────────────────────────────────── */}
-          <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/90 flex flex-col justify-between shadow-2xs space-y-4">
-            <div className="space-y-3.5">
-              <div className="flex items-center justify-between flex-wrap gap-1.5 border-b border-slate-200/70 pb-2.5">
-                <span className="text-xs font-bold text-slate-800 flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-teal-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow-2xs">1</span>
-                  <span className="text-sm font-extrabold text-slate-900">Location Selector</span>
-                </span>
-                <span className="text-[10px] font-medium text-slate-400">Cascading</span>
-              </div>
-
-              <CascadingLocationSelector
-                country={country}
-                countryCode={countryCode}
-                state={state}
-                stateCode={stateCode}
-                city={city}
-                disabled={isDiscovering}
-                layout="vertical"
-                onChange={(loc) => {
-                  setCountry(loc.country);
-                  setCountryCode(loc.countryCode);
-                  setState(loc.state);
-                  setStateCode(loc.stateCode);
-                  setCity(loc.city);
-                  if (loc.city !== city) {
-                    setDiscoveredAreas([]);
-                    setDiscoveredPincodes([]);
-                    setGeminiRawResponse('');
-                  }
-                  if (loc.country && loc.state && loc.city && loc.city.trim() && loc.city !== city) {
-                    void handleTriggerGeminiDiscovery(false, loc.city, loc.state, loc.country);
-                  }
-                }}
-              />
-            </div>
-
-            {/* Selected Location Pill / Loading Indicator */}
-            <div className="pt-2 border-t border-slate-200/60">
-              {isDiscovering ? (
-                <div className="flex items-center gap-2 text-[11px] font-bold text-teal-800 bg-teal-50 px-3 py-2 rounded-xl border border-teal-200 shadow-2xs animate-pulse">
-                  <Loader2 className="w-3.5 h-3.5 text-teal-600 animate-spin shrink-0" />
-                  <span className="truncate">
-                    {discoveryStatusText || `Discovering areas for ${city} via Place API...`}
-                  </span>
-                </div>
-              ) : city ? (
-                <div className="flex items-center gap-1.5 text-[11px] font-bold text-teal-800 bg-teal-50 px-3 py-1.5 rounded-xl border border-teal-200 shadow-2xs">
-                  <MapPin className="w-3.5 h-3.5 text-teal-600 shrink-0" />
-                  <span className="truncate">{city}, {state || 'Gujarat'}, {country || 'India'}</span>
-                </div>
-              ) : (
-                <div className="text-[11px] font-medium text-slate-400 bg-slate-100/80 px-3 py-1.5 rounded-xl border border-slate-200/60">
-                  Select Country, State &amp; City above
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* ─────────────────────────────────────────────────────────── */}
-          {/* COLUMN 2 / PART 2: What to Search (Keyword, Quota & Niches) */}
-          {/* ─────────────────────────────────────────────────────────── */}
-          <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/90 flex flex-col justify-between shadow-2xs space-y-4">
-            <div className="space-y-3.5">
-              <div className="flex items-center justify-between flex-wrap gap-1.5 border-b border-slate-200/70 pb-2.5">
-                <span className="text-xs font-bold text-slate-800 flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-teal-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow-2xs">2</span>
-                  <span className="text-sm font-extrabold text-slate-900">What to Search</span>
-                </span>
-                <span className="text-[10px] font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md border border-teal-200">
-                  ⚡ Min 100 leads
-                </span>
-              </div>
-
-              {/* Keyword Input */}
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                    <Tag className="w-3.5 h-3.5 text-teal-600" />
-                    <span>Industry Keyword / Niche</span>
-                  </label>
-                  {isKeywordFixed && (
-                    <span className="text-[10px] font-bold text-amber-700 flex items-center gap-0.5">
-                      <Lock className="w-2.5 h-2.5" /> Fixed
-                    </span>
-                  )}
-                </div>
-                <input
-                  type="text"
-                  disabled={isKeywordFixed}
-                  value={isKeywordFixed ? 'Travel Agency' : keywordInput}
-                  onChange={(e) => setKeywordInput(e.target.value)}
-                  placeholder="e.g. Bakery &amp; Cake Shops, Doctors..."
-                  className={`w-full px-3 py-2.5 rounded-xl border text-xs font-semibold transition-all ${isKeywordFixed
-                    ? 'border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed'
-                    : 'border-slate-200 bg-white text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500'
-                    }`}
-                />
-              </div>
-
-              {/* Daily Limit (Quota) */}
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700 block">
-                  Daily Limit (Quota)
-                </label>
-                <select
-                  value={dailyLimit}
-                  onChange={(e) => setDailyLimit(Math.max(Number(e.target.value), 100))}
-                  className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-xs font-semibold focus:outline-hidden focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 cursor-pointer"
-                >
-                  <option value={100}>100 leads (Minimum)</option>
-                  <option value={250}>250 leads</option>
-                  <option value={500}>500 leads</option>
-                  <option value={1000}>1000 leads</option>
-                </select>
-              </div>
-
-              {/* Quick Niches Chips for Normal Users */}
-              {!isKeywordFixed && (
-                <div className="space-y-1.5 pt-1">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                    Quick Niches:
-                  </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {NICHE_PRESETS.map((p) => (
-                      <button
-                        key={p}
-                        type="button"
-                        onClick={() => setKeywordInput(p)}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold border transition-all cursor-pointer ${keywordInput === p
-                          ? 'bg-teal-50 border-teal-300 text-teal-700 font-bold shadow-2xs'
-                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
-                          }`}
-                      >
-                        {p}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Quota Guarantee Notice */}
-            <div className="text-[10px] text-slate-500 bg-white px-3 py-2 rounded-xl border border-slate-200/80 leading-relaxed">
-              Every scheduled execution will scrape a minimum of <strong className="text-slate-800">100 unique leads</strong> according to your chosen quota.
-            </div>
-          </div>
-
-          {/* ─────────────────────────────────────────────────────────── */}
-          {/* COLUMN 3 / PART 3: Schedule Time (Round Analog Clock UI)    */}
-          {/* ─────────────────────────────────────────────────────────── */}
-          <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/90 flex flex-col justify-between shadow-2xs space-y-4">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between flex-wrap gap-1.5 border-b border-slate-200/70 pb-2.5">
-                <span className="text-xs font-bold text-slate-800 flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-teal-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow-2xs">3</span>
-                  <span className="text-sm font-extrabold text-slate-900">Schedule Time</span>
-                </span>
-                <span className="text-[10px] font-medium text-slate-500 bg-white px-2 py-0.5 rounded-md border border-slate-200">
-                  Runs in background
-                </span>
-              </div>
-
-              {/* Sleek Digital Time Picker */}
-              <TimePicker
-                value={scheduleTime}
-                onChange={(t) => setScheduleTime(t)}
-                label="Daily Execution Time"
-                showPresets={true}
-              />
-            </div>
-
-            {/* Schedule Notice & Save Button when EasyAdServer is disabled */}
-            <div className="pt-2 border-t border-slate-200/70 space-y-3">
-              <div className="text-[10px] text-slate-500 bg-white px-3 py-2 rounded-xl border border-slate-200/80 leading-relaxed">
-                Runs automatically every day at the selected <strong className="text-slate-800">IST</strong> time in the background.
-              </div>
-              {!isEasyAdServerEnabled && (
-                <button
-                  type="button"
-                  onClick={handleSaveSettings}
-                  disabled={isSaving}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white shadow-xs transition-all cursor-pointer disabled:opacity-50 active:scale-98"
-                >
-                  {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                  <span>Save Configuration &amp; Schedule</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* ─────────────────────────────────────────────────────────── */}
-          {/* COLUMN 4 / PART 4: Auto Send to EAS (Admin-Controlled)      */}
-          {/* ─────────────────────────────────────────────────────────── */}
-          {isEasyAdServerEnabled && (
-          <div className="p-4 bg-slate-50/80 rounded-2xl border border-slate-200/90 flex flex-col justify-between shadow-2xs space-y-4">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between flex-wrap gap-1.5 border-b border-slate-200/70 pb-2.5">
-                <span className="text-xs font-bold text-slate-800 flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-teal-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow-2xs">4</span>
-                  <span className="text-sm font-extrabold text-slate-900">Auto Send to EAS</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setAutoSendEASMode(autoSendEASMode === 'disabled' ? 'after_completion' : 'disabled')}
-                  className={`text-[10px] font-bold px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${autoSendEASMode !== 'disabled'
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-100'
-                    }`}
-                >
-                  {autoSendEASMode !== 'disabled' ? 'Enabled' : 'Disabled'}
-                </button>
-              </div>
-
-              <div className="space-y-2">
-                {/* Option 1: After Auto LeadFinder Completion */}
-                <label
-                  className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-all shadow-2xs ${autoSendEASMode === 'after_completion'
-                    ? 'bg-teal-50/60 border-teal-300 ring-1 ring-teal-500/20'
-                    : 'bg-white border-slate-200 hover:border-slate-300'
-                    }`}
-                >
-                  <input
-                    type="radio"
-                    name="autoSendEASMode"
-                    checked={autoSendEASMode === 'after_completion'}
-                    onChange={() => setAutoSendEASMode('after_completion')}
-                    className="mt-0.5 text-teal-600 focus:ring-teal-500 w-4 h-4 cursor-pointer"
-                  />
-                  <div className="text-[11px] leading-snug">
-                    <span className="font-bold text-slate-900 block">
-                      After Auto LeadFinder Completion
-                    </span>
-                    <span className="text-slate-500 text-[10px] block mt-0.5">
-                      Automatically runs Bulk AI Analysis on new leads, then sends eligible leads to EAS.
-                    </span>
-                  </div>
-                </label>
-
-                {/* Option 2: Custom Timing */}
-                <label
-                  className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-all shadow-2xs ${autoSendEASMode === 'custom_time'
-                    ? 'bg-teal-50/60 border-teal-300 ring-1 ring-teal-500/20'
-                    : 'bg-white border-slate-200 hover:border-slate-300'
-                    }`}
-                >
-                  <input
-                    type="radio"
-                    name="autoSendEASMode"
-                    checked={autoSendEASMode === 'custom_time'}
-                    onChange={() => setAutoSendEASMode('custom_time')}
-                    className="mt-0.5 text-teal-600 focus:ring-teal-500 w-4 h-4 cursor-pointer"
-                  />
-                  <div className="text-[11px] leading-snug">
-                    <span className="font-bold text-slate-900 block">
-                      Custom Timing
-                    </span>
-                    <span className="text-slate-500 text-[10px] block mt-0.5">
-                      Schedule a daily custom time to send eligible leads to EAS.
-                    </span>
-                  </div>
-                </label>
-              </div>
-
-              {autoSendEASMode === 'custom_time' && (
-                <div className="pt-1">
-                  <TimePicker
-                    value={autoSendEASTime}
-                    onChange={(t) => setAutoSendEASTime(t)}
-                    label="EAS Dispatch Time"
-                    showPresets={false}
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* Save Button */}
-            <div className="pt-2 border-t border-slate-200/70">
-              <button
-                type="button"
-                onClick={handleSaveSettings}
-                disabled={isSaving}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-xs font-bold bg-teal-600 hover:bg-teal-700 text-white shadow-xs transition-all cursor-pointer disabled:opacity-50 active:scale-98"
-              >
-                {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                <span>Save Configuration &amp; Schedule</span>
-              </button>
-            </div>
-          </div>
-          )}
-        </div>
-        )}
-      </div>
-
-      {/* ========================================================================= */}
-      {/* 2. MINIMAL 4-CARD KPI METRIC STRIP */}
-      {/* ========================================================================= */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        {/* Card 1: Today's Collected */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Today&apos;s Collected</span>
-            <div className="w-7 h-7 rounded-lg bg-teal-50 flex items-center justify-center text-teal-600">
-              <TrendingUp className="w-3.5 h-3.5" />
-            </div>
-          </div>
-          <div className="mt-2">
-            <div className="flex items-baseline gap-1">
-              <span className="text-xl font-black text-slate-900">{todayCollected}</span>
-              <span className="text-xs text-slate-400">/ {currentLimit}</span>
-            </div>
-            <div className="w-full bg-slate-100 rounded-full h-1.5 mt-2 overflow-hidden">
-              <div
-                className="bg-teal-600 h-1.5 rounded-full transition-all duration-500"
-                style={{ width: `${Math.min(100, (todayCollected / (currentLimit || 1)) * 100)}%` }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Card 2: Total Lifetime Leads */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Total Lifetime Leads</span>
-            <div className="w-7 h-7 rounded-lg bg-blue-50 flex items-center justify-center text-blue-600">
-              <Users className="w-3.5 h-3.5" />
-            </div>
-          </div>
-          <div className="mt-2">
-            <span className="text-xl font-black text-slate-900">{totalCollected}</span>
-            <span className="text-xs text-slate-400 ml-1">leads</span>
-            <p className="text-[10px] text-slate-400 mt-1 truncate">Synced with Leads</p>
-          </div>
-        </div>
-
-        {/* Card 3: Next in Queue */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Locality in Queue</span>
-            <div className="w-7 h-7 rounded-lg bg-amber-50 flex items-center justify-center text-amber-600">
-              <MapPin className="w-3.5 h-3.5" />
-            </div>
-          </div>
-          <div className="mt-2">
-            <span className="text-xs font-bold text-slate-900 block truncate" title={currentLocalityName}>
-              {discoveredAreas.length > 0 && discoveredAreas[currentAreaIndex]?.name
-                ? `${discoveredAreas[currentAreaIndex].name}`
-                : currentLocalityName}
+          <div className="mt-1 flex items-baseline gap-1.5">
+            <span className="text-lg font-bold tracking-tight text-slate-900 tabular-nums">
+              {loadingSettings ? '—' : todayCollected.toLocaleString()}
             </span>
-            <span className="text-[10px] text-teal-600 font-semibold block mt-0.5">
-              {discoveredAreas.length > 0 ? `${discoveredAreas.length} Areas Discovered` : `${totalLocalities} Localities`}
+            <span className="text-xs text-slate-400 tabular-nums">/ {currentLimit}</span>
+          </div>
+          <div className="w-full bg-slate-100 rounded-full h-1.5 mt-2 overflow-hidden">
+            <div
+              className="bg-blue-600 h-1.5 rounded-full transition-all duration-500"
+              style={{ width: `${Math.min(100, (todayCollected / (currentLimit || 1)) * 100)}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-2xs">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-semibold text-slate-500 truncate">Total Lifetime Leads</span>
+            <span className="w-2 h-2 rounded-full shrink-0 bg-indigo-500" />
+          </div>
+          <div className="mt-1 flex items-baseline gap-1.5">
+            <span className="text-lg font-bold tracking-tight text-slate-900 tabular-nums">
+              {loadingSettings ? '—' : totalCollected.toLocaleString()}
             </span>
+            <span className="text-xs text-slate-400">leads</span>
           </div>
+          <p className="text-[11px] text-slate-400 mt-1 truncate">Synced with Leads directory</p>
         </div>
 
-        {/* Card 4: Schedule Status */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Schedule Status</span>
-            <div className="w-7 h-7 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600">
-              <ShieldCheck className="w-3.5 h-3.5" />
-            </div>
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-2xs">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-semibold text-slate-500 truncate">Locality in Queue</span>
+            <span className="w-2 h-2 rounded-full shrink-0 bg-amber-500" />
           </div>
-          <div className="mt-2">
-            <div className="flex items-center gap-1.5">
-              <span className={`w-2 h-2 rounded-full ${isActive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`} />
-              <span className="text-xs font-bold text-slate-900">{isActive ? 'Active (Scheduled)' : 'Paused'}</span>
-            </div>
-            <p className="text-[10px] text-slate-400 mt-1 truncate">{nextRunTime}</p>
+          <div className="mt-1 text-sm font-bold text-slate-900 truncate" title={currentLocalityName}>
+            {discoveredAreas.length > 0 && discoveredAreas[currentAreaIndex]?.name
+              ? discoveredAreas[currentAreaIndex].name
+              : currentLocalityName}
           </div>
+          <p className="text-[11px] text-blue-600 font-medium mt-1 truncate">
+            {discoveredAreas.length > 0 ? `${discoveredAreas.length} areas discovered` : `${totalLocalities} localities`}
+          </p>
         </div>
-      </div>
 
-      {/* ========================================================================= */}
-      {/* 3. CLEAN TABS NAVIGATION */}
-      {/* ========================================================================= */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-2.5">
-        <button
-          type="button"
-          onClick={() => setActiveTab('overview')}
-          className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${activeTab === 'overview'
-            ? 'bg-slate-900 text-white shadow-xs'
-            : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-            }`}
-        >
-          <Compass className="w-3.5 h-3.5 text-teal-400" />
-          <span>Scraping Activity &amp; Discovered Areas</span>
-        </button>
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-2xs">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] font-semibold text-slate-500 truncate">Schedule Status</span>
+            <span className={`w-2 h-2 rounded-full shrink-0 ${isActive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`} />
+          </div>
+          <div className="mt-1 text-sm font-bold text-slate-900">
+            {isActive ? 'Active (Scheduled)' : 'Paused'}
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1 truncate">{nextRunTime}</p>
+        </div>
+      </section>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('tasks')}
-          className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${activeTab === 'tasks'
-            ? 'bg-slate-900 text-white shadow-xs'
-            : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+      {/* MINIMAL PILL NAVIGATION BAR (Matches Mail Sender 1:1) */}
+      <div className="bg-white border border-slate-200/70 rounded-2xl p-2.5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+          <button
+            type="button"
+            onClick={() => setActiveTab('overview')}
+            className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer select-none flex-none ${
+              activeTab === 'overview'
+                ? 'bg-blue-50 text-blue-700 border border-blue-200/80 ring-2 ring-blue-500/10'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
             }`}
-        >
-          <Timer className="w-3.5 h-3.5 text-teal-600" />
-          <span>Scheduled Tasks &amp; Execution Monitor</span>
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse ml-0.5" />
-        </button>
+          >
+            <Compass className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'overview' ? 'text-blue-600' : 'text-slate-400'}`} />
+            <span>Configuration &amp; Scraping Activity</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('tasks')}
+            className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer select-none flex-none ${
+              activeTab === 'tasks'
+                ? 'bg-blue-50 text-blue-700 border border-blue-200/80 ring-2 ring-blue-500/10'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
+            }`}
+          >
+            <Timer className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'tasks' ? 'text-blue-600' : 'text-slate-400'}`} />
+            <span>Scheduled Tasks &amp; Monitor</span>
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 ml-0.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              Live
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* ========================================================================= */}
@@ -1152,14 +753,414 @@ export default function AutoLeadFinderPage() {
       {/* ========================================================================= */}
       {activeTab === 'overview' && (
         <div className="space-y-5">
-          {/* Discovered Areas Status Bar (Clean & Compact) */}
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {/* CONFIGURATION CARD */}
+          <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-full bg-blue-50 border border-blue-100/80 flex items-center justify-center text-blue-600 shrink-0">
+                  <Sliders className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">Search &amp; Scraping Preferences</h2>
+                  <p className="text-xs text-slate-500">
+                    Configure your target city, search keyword, daily quota, and execution schedule.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                {!isEditingConfig ? (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingConfig(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-slate-50/80 hover:bg-slate-100 border border-slate-200/80 text-slate-700 transition-colors cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Edit Configuration</span>
+                  </button>
+                ) : (
+                  settingsResponse?.is_configured && settingsResponse?.city && (
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingConfig(false)}
+                      disabled={isDiscovering || isSaving}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Cancel Edit</span>
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+
+            {/* Saved Configuration Summary View */}
+            {!isEditingConfig && settingsResponse?.is_configured ? (
+              <div className={`grid grid-cols-1 sm:grid-cols-2 ${isEasyAdServerEnabled ? 'xl:grid-cols-5' : 'xl:grid-cols-4'} gap-3 pt-1`}>
+                <div className="p-4 bg-slate-50/70 rounded-2xl border border-slate-200/80 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-blue-600" />
+                      Target Location
+                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                      {discoveredAreas.length} Areas
+                    </span>
+                  </div>
+                  <p className="text-sm font-bold text-slate-900 truncate" title={`${city}, ${state}, ${country}`}>
+                    {city || displayCity || 'Not set'}
+                  </p>
+                  <p className="text-xs text-slate-500 truncate">
+                    {[state, country].filter(Boolean).join(', ')}
+                  </p>
+                </div>
+
+                <div className="p-4 bg-slate-50/70 rounded-2xl border border-slate-200/80 space-y-1.5">
+                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                    <Search className="w-3.5 h-3.5 text-blue-600" />
+                    Keyword / Niche
+                  </span>
+                  <p className="text-sm font-bold text-slate-900 truncate" title={keywordInput || activeKeyword}>
+                    {keywordInput || activeKeyword || 'Travel Agency'}
+                  </p>
+                  <p className="text-xs text-slate-500">Active search query</p>
+                </div>
+
+                <div className="p-4 bg-slate-50/70 rounded-2xl border border-slate-200/80 space-y-1.5">
+                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                    <TrendingUp className="w-3.5 h-3.5 text-blue-600" />
+                    Daily Quota
+                  </span>
+                  <p className="text-sm font-bold text-slate-900">
+                    {dailyLimit} leads / day
+                  </p>
+                  <p className="text-xs text-slate-500">Minimum 100 unique leads/run</p>
+                </div>
+
+                <div className="p-4 bg-slate-50/70 rounded-2xl border border-slate-200/80 space-y-1.5">
+                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-blue-600" />
+                    Schedule Time
+                  </span>
+                  <p className="text-sm font-bold text-slate-900">{formattedScheduleTime}</p>
+                  <p className="text-xs text-slate-500 truncate">
+                    {isActive ? 'Daily background schedule active' : 'Schedule currently paused'}
+                  </p>
+                </div>
+
+                {isEasyAdServerEnabled && (
+                  <div className="p-4 bg-slate-50/70 rounded-2xl border border-slate-200/80 space-y-1.5">
+                    <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                      Auto Send to EAS
+                    </span>
+                    <p className="text-sm font-bold text-slate-900">
+                      {autoSendEASMode === 'after_completion'
+                        ? 'After Completion'
+                        : autoSendEASMode === 'custom_time'
+                        ? `Custom (${autoSendEASTime} IST)`
+                        : 'Disabled'}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {autoSendEASMode !== 'disabled' ? 'Automated EAS dispatch enabled' : 'Manual EAS dispatch only'}
+                    </p>
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* Preferences Edit Form */
+              <div className={`grid grid-cols-1 md:grid-cols-2 ${isEasyAdServerEnabled ? 'xl:grid-cols-4' : 'xl:grid-cols-3'} gap-4 items-stretch pt-1`}>
+                {/* Part 1: Location Selector */}
+                <div className="p-4 bg-slate-50/70 rounded-2xl border border-slate-200/80 flex flex-col justify-between space-y-4">
+                  <div className="space-y-3.5">
+                    <div className="flex items-center justify-between flex-wrap gap-1.5 border-b border-slate-200/70 pb-2.5">
+                      <span className="text-xs font-bold text-slate-800 flex items-center gap-2">
+                        <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center">1</span>
+                        <span className="text-sm font-bold text-slate-900">Location Selector</span>
+                      </span>
+                      <span className="text-[10px] font-medium text-slate-400">Cascading</span>
+                    </div>
+
+                    <CascadingLocationSelector
+                      country={country}
+                      countryCode={countryCode}
+                      state={state}
+                      stateCode={stateCode}
+                      city={city}
+                      disabled={isDiscovering}
+                      layout="vertical"
+                      onChange={(loc) => {
+                        setCountry(loc.country);
+                        setCountryCode(loc.countryCode);
+                        setState(loc.state);
+                        setStateCode(loc.stateCode);
+                        setCity(loc.city);
+                        if (loc.city !== city) {
+                          setDiscoveredAreas([]);
+                          setDiscoveredPincodes([]);
+                          setGeminiRawResponse('');
+                        }
+                        if (loc.country && loc.state && loc.city && loc.city.trim() && loc.city !== city) {
+                          void handleTriggerGeminiDiscovery(false, loc.city, loc.state, loc.country);
+                        }
+                      }}
+                    />
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-200/60">
+                    {isDiscovering ? (
+                      <div className="flex items-center gap-2 text-[11px] font-semibold text-blue-800 bg-blue-50 px-3 py-2 rounded-xl border border-blue-200 animate-pulse">
+                        <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin shrink-0" />
+                        <span className="truncate">
+                          {discoveryStatusText || `Discovering areas for ${city} via Place API...`}
+                        </span>
+                      </div>
+                    ) : city ? (
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-800 bg-blue-50 px-3 py-1.5 rounded-xl border border-blue-200">
+                        <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                        <span className="truncate">{city}, {state || 'Gujarat'}, {country || 'India'}</span>
+                      </div>
+                    ) : (
+                      <div className="text-[11px] font-medium text-slate-400 bg-slate-100/80 px-3 py-1.5 rounded-xl border border-slate-200/60">
+                        Select Country, State &amp; City above
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Part 2: What to Search */}
+                <div className="p-4 bg-slate-50/70 rounded-2xl border border-slate-200/80 flex flex-col justify-between space-y-4">
+                  <div className="space-y-3.5">
+                    <div className="flex items-center justify-between flex-wrap gap-1.5 border-b border-slate-200/70 pb-2.5">
+                      <span className="text-xs font-bold text-slate-800 flex items-center gap-2">
+                        <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center">2</span>
+                        <span className="text-sm font-bold text-slate-900">What to Search</span>
+                      </span>
+                      <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
+                        Min 100 leads
+                      </span>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-semibold text-slate-600 uppercase flex items-center gap-1.5">
+                          <Tag className="w-3.5 h-3.5 text-blue-600" />
+                          <span>Industry Keyword / Niche</span>
+                        </label>
+                        {isKeywordFixed && (
+                          <span className="text-[10px] font-bold text-amber-700 flex items-center gap-0.5">
+                            <Lock className="w-2.5 h-2.5" /> Fixed
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        disabled={isKeywordFixed}
+                        value={isKeywordFixed ? 'Travel Agency' : keywordInput}
+                        onChange={(e) => setKeywordInput(e.target.value)}
+                        placeholder="e.g. Bakery &amp; Cake Shops, Doctors..."
+                        className={`w-full px-3 py-2 rounded-xl border text-xs font-medium transition-all outline-none ${
+                          isKeywordFixed
+                            ? 'border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed'
+                            : 'border-slate-200 bg-white text-slate-900 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500'
+                        }`}
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-xs font-semibold text-slate-600 uppercase block">
+                        Daily Limit (Quota)
+                      </label>
+                      <select
+                        value={dailyLimit}
+                        onChange={(e) => setDailyLimit(Math.max(Number(e.target.value), 100))}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-900 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer"
+                      >
+                        <option value={100}>100 leads (Minimum)</option>
+                        <option value={250}>250 leads</option>
+                        <option value={500}>500 leads</option>
+                        <option value={1000}>1000 leads</option>
+                      </select>
+                    </div>
+
+                    {!isKeywordFixed && (
+                      <div className="space-y-1.5 pt-1">
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                          Quick Niches:
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {NICHE_PRESETS.map((p) => (
+                            <button
+                              key={p}
+                              type="button"
+                              onClick={() => setKeywordInput(p)}
+                              className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border transition-all cursor-pointer ${
+                                keywordInput === p
+                                  ? 'bg-blue-50 border-blue-300 text-blue-700 font-bold'
+                                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                              }`}
+                            >
+                              {p}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="text-[11px] text-slate-500 bg-white px-3 py-2 rounded-xl border border-slate-200/80 leading-relaxed">
+                    Every scheduled execution will scrape a minimum of <strong className="text-slate-800">100 unique leads</strong> according to your chosen quota.
+                  </div>
+                </div>
+
+                {/* Part 3: Schedule Time */}
+                <div className="p-4 bg-slate-50/70 rounded-2xl border border-slate-200/80 flex flex-col justify-between space-y-4">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-1.5 border-b border-slate-200/70 pb-2.5">
+                      <span className="text-xs font-bold text-slate-800 flex items-center gap-2">
+                        <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center">3</span>
+                        <span className="text-sm font-bold text-slate-900">Schedule Time</span>
+                      </span>
+                      <span className="text-[10px] font-medium text-slate-500 bg-white px-2 py-0.5 rounded-full border border-slate-200">
+                        Runs in background
+                      </span>
+                    </div>
+
+                    <TimePicker
+                      value={scheduleTime}
+                      onChange={(t) => setScheduleTime(t)}
+                      label="Daily Execution Time"
+                      showPresets={true}
+                    />
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-200/70 space-y-3">
+                    <div className="text-[11px] text-slate-500 bg-white px-3 py-2 rounded-xl border border-slate-200/80 leading-relaxed">
+                      Runs automatically every day at the selected <strong className="text-slate-800">IST</strong> time in the background.
+                    </div>
+                    {!isEasyAdServerEnabled && (
+                      <button
+                        type="button"
+                        onClick={handleSaveSettings}
+                        disabled={isSaving}
+                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-all cursor-pointer disabled:opacity-50 active:scale-[0.98]"
+                      >
+                        {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                        <span>Save Configuration &amp; Schedule</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Part 4: Auto Send to EAS */}
+                {isEasyAdServerEnabled && (
+                  <div className="p-4 bg-slate-50/70 rounded-2xl border border-slate-200/80 flex flex-col justify-between space-y-4">
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between flex-wrap gap-1.5 border-b border-slate-200/70 pb-2.5">
+                        <span className="text-xs font-bold text-slate-800 flex items-center gap-2">
+                          <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center">4</span>
+                          <span className="text-sm font-bold text-slate-900">Auto Send to EAS</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setAutoSendEASMode(autoSendEASMode === 'disabled' ? 'after_completion' : 'disabled')}
+                          className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border transition-colors cursor-pointer ${
+                            autoSendEASMode !== 'disabled'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {autoSendEASMode !== 'disabled' ? 'Enabled' : 'Disabled'}
+                        </button>
+                      </div>
+
+                      <div className="space-y-2">
+                        <label
+                          className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-all ${
+                            autoSendEASMode === 'after_completion'
+                              ? 'bg-blue-50/60 border-blue-300 ring-1 ring-blue-500/20'
+                              : 'bg-white border-slate-200 hover:border-slate-300'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="autoSendEASMode"
+                            checked={autoSendEASMode === 'after_completion'}
+                            onChange={() => setAutoSendEASMode('after_completion')}
+                            className="mt-0.5 text-blue-600 focus:ring-blue-500 w-4 h-4 cursor-pointer"
+                          />
+                          <div className="text-[11px] leading-snug">
+                            <span className="font-bold text-slate-900 block">
+                              After Auto LeadFinder Completion
+                            </span>
+                            <span className="text-slate-500 text-[10px] block mt-0.5">
+                              Automatically runs Bulk AI Analysis on new leads, then sends eligible leads to EAS.
+                            </span>
+                          </div>
+                        </label>
+
+                        <label
+                          className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-all ${
+                            autoSendEASMode === 'custom_time'
+                              ? 'bg-blue-50/60 border-blue-300 ring-1 ring-blue-500/20'
+                              : 'bg-white border-slate-200 hover:border-slate-300'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="autoSendEASMode"
+                            checked={autoSendEASMode === 'custom_time'}
+                            onChange={() => setAutoSendEASMode('custom_time')}
+                            className="mt-0.5 text-blue-600 focus:ring-blue-500 w-4 h-4 cursor-pointer"
+                          />
+                          <div className="text-[11px] leading-snug">
+                            <span className="font-bold text-slate-900 block">Custom Timing</span>
+                            <span className="text-slate-500 text-[10px] block mt-0.5">
+                              Schedule a daily custom time to send eligible leads to EAS.
+                            </span>
+                          </div>
+                        </label>
+                      </div>
+
+                      {autoSendEASMode === 'custom_time' && (
+                        <div className="pt-1">
+                          <TimePicker
+                            value={autoSendEASTime}
+                            onChange={(t) => setAutoSendEASTime(t)}
+                            label="EAS Dispatch Time"
+                            showPresets={false}
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-200/70">
+                      <button
+                        type="button"
+                        onClick={handleSaveSettings}
+                        disabled={isSaving}
+                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-all cursor-pointer disabled:opacity-50 active:scale-[0.98]"
+                      >
+                        {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                        <span>Save Configuration &amp; Schedule</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+          {/* Discovered Areas Status Bar (Matches Leads Page & Mail Sender) */}
+          <div className="bg-white border border-slate-200/70 rounded-2xl p-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 flex-wrap">
-              <span className="text-xs font-bold text-slate-800">
-                Active Location: <strong className="text-teal-700">{displayCity || city || 'Pending'}</strong>, {state || ''}
+              <div className="w-8 h-8 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center shrink-0">
+                <MapPin className="w-4 h-4" />
+              </div>
+              <span className="text-xs font-semibold text-slate-700">
+                Active Location: <strong className="text-slate-900">{displayCity || city || 'Pending'}</strong>{state ? `, ${state}` : ''}
               </span>
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-50 border border-teal-200 text-teal-700">
-                📮 {discoveredAreas.length} Discovered Postal Areas
+              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 border border-blue-200/80 text-blue-700">
+                {discoveredAreas.length} Discovered Areas
               </span>
             </div>
 
@@ -1168,42 +1169,22 @@ export default function AutoLeadFinderPage() {
                 type="button"
                 onClick={() => handleTriggerGeminiDiscovery(true)}
                 disabled={isDiscovering || !country || !state || !city}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
-                title="Launch Playwright & force refresh areas from Place API"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-slate-50/80 hover:bg-slate-100 border border-slate-200/80 text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                title="Force refresh areas from Place API"
               >
-                <RotateCcw className={`w-3 h-3 ${isDiscovering ? 'animate-spin' : ''}`} />
-                <span>{isDiscovering ? 'Discovering via Place API...' : 'Re-Discover via Place API'}</span>
+                <RotateCcw className={`w-3.5 h-3.5 ${isDiscovering ? 'animate-spin' : ''}`} />
+                <span>{isDiscovering ? 'Discovering...' : 'Re-Discover Areas'}</span>
               </button>
 
               {discoveredAreas.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setShowAreasModal(!showAreasModal)}
-                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-teal-50 hover:bg-teal-100/70 border border-teal-200 text-teal-700 transition-colors cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-blue-50 hover:bg-blue-100/80 border border-blue-200/80 text-blue-700 transition-colors cursor-pointer"
                 >
                   {showAreasModal ? 'Hide Areas' : `View ${discoveredAreas.length} Areas`}
                 </button>
               )}
-              {/* 
-              {geminiRawResponse && (
-                <button
-                  type="button"
-                  onClick={() => setShowRawResponseModal(!showRawResponseModal)}
-                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100/70 border border-indigo-200 text-indigo-700 transition-colors cursor-pointer"
-                >
-                  {showRawResponseModal ? 'Hide Place API Response' : 'View Place API Response'}
-                </button>
-              )} */}
-              {/* 
-              {isKutchUser && (
-                <button
-                  type="button"
-                  onClick={() => setShowCatalog(!showCatalog)}
-                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 transition-colors cursor-pointer"
-                >
-                  {showCatalog ? 'Hide Kutch List' : `Kutch Catalog (${kutchCatalog.length || 38})`}
-                </button>
-              )} */}
             </div>
           </div>
 
@@ -1224,28 +1205,32 @@ export default function AutoLeadFinderPage() {
             </div>
           )}
 
-          {/* Collapsible Discovered Areas Grid (Compact) */}
+          {/* Collapsible Discovered Areas Grid */}
           {showAreasModal && discoveredAreas.length > 0 && (
-            <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-3 animate-in fade-in">
-              <h4 className="text-xs font-bold text-slate-800">
-                Discovered Postal Localities for {displayCity || city}
-              </h4>
+            <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-3 animate-in fade-in">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                  Discovered Postal Localities for {displayCity || city}
+                </h3>
+                <span className="text-xs text-slate-500">{discoveredAreas.length} total</span>
+              </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 max-h-60 overflow-y-auto pr-1">
                 {discoveredAreas.map((area: any, idx: number) => {
                   const isCurrent = idx === currentAreaIndex;
                   return (
                     <div
                       key={idx}
-                      className={`p-2 rounded-xl border text-[11px] flex items-center justify-between gap-1.5 ${isCurrent
-                        ? 'bg-teal-50 border-teal-300 ring-1 ring-teal-500/20'
-                        : 'bg-slate-50/50 border-slate-200/70'
-                        }`}
+                      className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-1.5 ${
+                        isCurrent
+                          ? 'bg-blue-50 border-blue-300 ring-1 ring-blue-500/20'
+                          : 'bg-slate-50/70 border-slate-200/70'
+                      }`}
                     >
                       <span className="font-semibold text-slate-800 truncate" title={area.name}>
                         {area.name}
                       </span>
                       {area.pincode && (
-                        <span className="text-[9px] font-mono text-slate-400 shrink-0">
+                        <span className="text-[10px] font-mono text-slate-400 shrink-0">
                           {area.pincode}
                         </span>
                       )}
@@ -1256,25 +1241,26 @@ export default function AutoLeadFinderPage() {
             </div>
           )}
 
-          {/* Collapsible Kutch Localities Catalog (for Kutch Tour Guide) */}
+          {/* Collapsible Kutch Localities Catalog */}
           {showCatalog && isKutchUser && (
-            <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-3 animate-in fade-in">
-              <h4 className="text-xs font-bold text-slate-800">
+            <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-3 animate-in fade-in">
+              <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
                 Kutch Reference Locality Index ({kutchCatalog.length || 38} Localities)
-              </h4>
+              </h3>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-60 overflow-y-auto pr-1">
                 {kutchCatalog.map((loc: any, idx: number) => {
                   const isCurrent = idx === currentLocalityIndex;
                   return (
                     <div
                       key={idx}
-                      className={`p-2 rounded-xl border text-[11px] flex items-center justify-between gap-1.5 ${isCurrent ? 'bg-teal-50 border-teal-300 ring-1 ring-teal-500/20' : 'bg-slate-50/50 border-slate-200/70'
-                        }`}
+                      className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-1.5 ${
+                        isCurrent ? 'bg-blue-50 border-blue-300 ring-1 ring-blue-500/20' : 'bg-slate-50/70 border-slate-200/70'
+                      }`}
                     >
                       <span className="font-semibold text-slate-800 truncate" title={`${loc.locality}, ${loc.city}`}>
                         {loc.locality}
                       </span>
-                      <span className="text-[9px] text-slate-400 shrink-0">#{idx + 1}</span>
+                      <span className="text-[10px] text-slate-400 shrink-0">#{idx + 1}</span>
                     </div>
                   );
                 })}
@@ -1282,33 +1268,78 @@ export default function AutoLeadFinderPage() {
             </div>
           )}
 
-          {/* Recent Scraping Activity Table (Minimal & Clean) */}
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-2xs space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600">
+          {/* RECENT SCRAPING HISTORY (Matches Leads Page Filter Bar + Data Table) */}
+          <div className="space-y-3">
+            {/* Filter & Action Toolbar */}
+            <div className="bg-white border border-slate-200/70 rounded-2xl p-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-full bg-blue-50 border border-blue-100/80 flex items-center justify-center text-blue-600 shrink-0">
                   <Calendar className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">Recent Scraping History</h3>
-                  <p className="text-[11px] text-slate-500">
+                  <h2 className="text-sm font-bold text-slate-900">Recent Scraping History</h2>
+                  <p className="text-xs text-slate-500">
                     Execution logs for <strong className="text-slate-700">{effectiveEmail}</strong>
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 self-start sm:self-center">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Search Input */}
+                <div className="relative flex-1 sm:flex-initial min-w-[180px]">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={historySearch}
+                    onChange={(e) => setHistorySearch(e.target.value)}
+                    placeholder="Filter by locality..."
+                    aria-label="Filter scraping history by locality"
+                    className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-full text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all"
+                  />
+                </div>
+
+                {/* Status Filter */}
+                <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-full px-3 py-1.5 text-xs font-semibold text-slate-700">
+                  <Filter className="w-3 h-3 text-slate-400 shrink-0" />
+                  <select
+                    value={historyStatusFilter}
+                    onChange={(e) => setHistoryStatusFilter(e.target.value as any)}
+                    aria-label="Filter by run status"
+                    className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none cursor-pointer"
+                  >
+                    <option value="ALL">All Statuses</option>
+                    <option value="COMPLETED">Completed</option>
+                    <option value="RUNNING">Running</option>
+                    <option value="FAILED">Failed</option>
+                  </select>
+                </div>
+
+                {/* Trigger Filter */}
+                <div className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-full px-3 py-1.5 text-xs font-semibold text-slate-700">
+                  <select
+                    value={historyTriggerFilter}
+                    onChange={(e) => setHistoryTriggerFilter(e.target.value as any)}
+                    aria-label="Filter by trigger type"
+                    className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none cursor-pointer"
+                  >
+                    <option value="ALL">All Triggers</option>
+                    <option value="SCHEDULED">Scheduled</option>
+                    <option value="MANUAL">Manual</option>
+                  </select>
+                </div>
+
                 <button
+                  type="button"
                   onClick={() => refetchHistory()}
-                  className="text-xs font-semibold text-teal-600 hover:text-teal-700 transition-colors cursor-pointer"
+                  className="px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-50/80 hover:bg-slate-100 border border-slate-200/80 text-slate-700 transition-colors cursor-pointer"
                 >
-                  Refresh History
+                  Refresh
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setShowDeleteModal(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 transition-colors cursor-pointer shadow-2xs"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 transition-colors cursor-pointer"
                   title="Delete all schedules for this user"
                 >
                   <Trash2 className="w-3.5 h-3.5 text-rose-600" />
@@ -1317,157 +1348,259 @@ export default function AutoLeadFinderPage() {
               </div>
             </div>
 
-            <div className="overflow-x-auto rounded-xl border border-slate-100">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50/80 text-slate-500 font-semibold border-b border-slate-100">
-                  <tr>
-                    <th className="py-2.5 px-3.5">Date &amp; Time (IST)</th>
-                    <th className="py-2.5 px-3.5">Trigger</th>
-                    <th className="py-2.5 px-3.5">Status</th>
-                    <th className="py-2.5 px-3.5">Localities</th>
-                    <th className="py-2.5 px-3.5">Leads Collected</th>
-                    <th className="py-2.5 px-3.5">Duplicates</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {loadingHistory ? (
-                    <tr>
-                      <td colSpan={6} className="py-8 text-center text-slate-400">
-                        <Loader2 className="w-5 h-5 animate-spin mx-auto mb-1 text-teal-600" />
-                        <span>Loading activity...</span>
-                      </td>
-                    </tr>
-                  ) : !historyResponse || historyResponse.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="py-8 text-center text-slate-400">
-                        <Compass className="w-7 h-7 mx-auto mb-1 text-slate-300" />
-                        <p className="font-semibold text-slate-600 text-xs">No Scraping Runs Recorded Yet</p>
-                        <p className="text-[11px] text-slate-400">
-                          Automated runs trigger at 12:00 AM IST or click &quot;Run Scraping Now&quot; above.
-                        </p>
-                      </td>
-                    </tr>
-                  ) : (
-                    historyResponse.map((run: any) => {
-                      const startedAt = run.started_at ? new Date(run.started_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '-';
-                      const isSuccess = run.status === 'COMPLETED';
-                      const isRunActive = run.status === 'RUNNING';
-
-                      return (
-                        <tr key={run._id} className="hover:bg-slate-50/50 transition-colors">
-                          <td className="py-2.5 px-3.5 font-medium text-slate-800">
-                            {startedAt}
-                          </td>
-                          <td className="py-2.5 px-3.5">
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${run.trigger_type === 'SCHEDULED'
-                              ? 'bg-purple-50 text-purple-700 border border-purple-200'
-                              : 'bg-blue-50 text-blue-700 border border-blue-200'
-                              }`}>
-                              {run.trigger_type === 'SCHEDULED' ? 'Scheduled' : 'Manual'}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-3.5">
-                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${isSuccess
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : isRunActive
-                                ? 'bg-amber-50 text-amber-700 border border-amber-200 animate-pulse'
-                                : 'bg-rose-50 text-rose-700 border border-rose-200'
-                              }`}>
-                              {isSuccess && <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
-                              {isRunActive && <Loader2 className="w-3 h-3 animate-spin text-amber-600" />}
-                              <span>{run.status}</span>
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-3.5">
-                            <div className="flex flex-wrap gap-1 max-w-xs">
-                              {run.localities_processed && run.localities_processed.length > 0 ? (
-                                run.localities_processed.slice(0, 3).map((l: any, i: number) => (
-                                  <span
-                                    key={i}
-                                    className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-medium"
-                                  >
-                                    {l.locality || l.city}
-                                  </span>
-                                ))
-                              ) : (
-                                <span className="text-slate-400 text-[10px]">-</span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-3.5 font-bold text-slate-900">
-                            <span className="text-teal-600 font-extrabold">{run.total_collected || 0}</span>
-                            <span className="text-slate-400 font-normal"> / {run.daily_limit_target || 100}</span>
-                          </td>
-                          <td className="py-2.5 px-3.5 text-slate-500">
-                            {run.duplicates_filtered || 0}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Confirmation Modal for Delete All Schedules */}
-      {showDeleteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4 animate-in zoom-in-95">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-100 flex items-center justify-center shrink-0">
-                <AlertTriangle className="w-6 h-6 text-rose-600" />
+            {/* Loading / Empty / Table States (Matching Leads Page) */}
+            {loadingHistory ? (
+              <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-slate-200 shadow-2xs gap-3">
+                <div className="w-9 h-9 border-3 border-blue-500 border-t-transparent rounded-full animate-spin" />
+                <p className="text-sm font-medium text-slate-500">Loading scraping history...</p>
               </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Delete All Schedules?</h3>
-                <p className="text-xs text-slate-500">
-                  Target: <strong className="text-slate-700">{effectiveEmail}</strong>
+            ) : filteredHistory.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-16 bg-white rounded-2xl border border-slate-200 shadow-2xs text-center px-4">
+                <Compass className="w-11 h-11 text-slate-300 mb-3" />
+                <h3 className="text-base font-bold text-slate-800">
+                  {historyResponse && historyResponse.length > 0 ? 'No matching runs found' : 'No scraping runs recorded yet'}
+                </h3>
+                <p className="text-sm text-slate-400 mt-1 max-w-sm">
+                  {historyResponse && historyResponse.length > 0
+                    ? 'Try adjusting your search or status filters.'
+                    : 'Automated runs trigger at your scheduled IST time, or click "Run Scraping Now" above.'}
                 </p>
-              </div>
-            </div>
-
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Are you sure you want to delete all schedules and execution runs for <strong className="text-slate-900">{effectiveEmail}</strong>? This will clear scheduled tasks and historical run records for this user only.
-            </p>
-
-            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800 leading-normal">
-              ⚠️ <strong>Strict User Isolation:</strong> This action will NOT delete or affect schedules belonging to any other user.
-            </div>
-
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="button"
-                disabled={isDeleting}
-                onClick={() => setShowDeleteModal(false)}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-
-              <button
-                type="button"
-                disabled={isDeleting}
-                onClick={handleDeleteAllSchedules}
-                className="px-5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-xs transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50 active:scale-95"
-              >
-                {isDeleting ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Deleting...</span>
-                  </>
-                ) : (
-                  <>
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Yes, Delete All Schedules</span>
-                  </>
+                {(historySearch || historyStatusFilter !== 'ALL' || historyTriggerFilter !== 'ALL') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHistorySearch('');
+                      setHistoryStatusFilter('ALL');
+                      setHistoryTriggerFilter('ALL');
+                    }}
+                    className="mt-4 px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Clear Filters
+                  </button>
                 )}
-              </button>
-            </div>
+              </div>
+            ) : (
+              <>
+                {/* Desktop & Tablet Table (1:1 with Leads Page) */}
+                <div className="hidden md:block bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-visible">
+                  <div tabIndex={0} role="region" aria-label="Recent scraping history table" className="w-full focus:outline-none">
+                    <table className="w-full text-left border-separate border-spacing-0">
+                      <thead className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                        <tr>
+                          <th className="px-4 py-3 border-b border-slate-200 rounded-tl-2xl">Date &amp; Time (IST)</th>
+                          <th className="px-4 py-3 border-b border-slate-200">Trigger</th>
+                          <th className="px-4 py-3 border-b border-slate-200">Status</th>
+                          <th className="px-4 py-3 border-b border-slate-200">Localities</th>
+                          <th className="px-4 py-3 border-b border-slate-200">Leads Collected</th>
+                          <th className="px-4 py-3 border-b border-slate-200 rounded-tr-2xl text-right">Duplicates</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 bg-white text-xs">
+                        {filteredHistory.map((run: any) => {
+                          const startedAt = run.started_at
+                            ? new Date(run.started_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })
+                            : '-';
+                          const isSuccess = run.status === 'COMPLETED';
+                          const isRunActive = run.status === 'RUNNING';
+
+                          return (
+                            <tr key={run._id} className="hover:bg-slate-50/70 transition-colors">
+                              <td className="px-4 py-3.5 font-semibold text-slate-800 whitespace-nowrap">
+                                {startedAt}
+                              </td>
+                              <td className="px-4 py-3.5">
+                                <span
+                                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                                    run.trigger_type === 'SCHEDULED'
+                                      ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                      : 'bg-blue-50 text-blue-700 border-blue-200'
+                                  }`}
+                                >
+                                  {run.trigger_type === 'SCHEDULED' ? 'Scheduled' : 'Manual'}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3.5">
+                                <span
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                                    isSuccess
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : isRunActive
+                                        ? 'bg-amber-50 text-amber-700 border-amber-200 animate-pulse'
+                                        : 'bg-rose-50 text-rose-700 border-rose-200'
+                                  }`}
+                                >
+                                  {isSuccess && <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
+                                  {isRunActive && <Loader2 className="w-3 h-3 animate-spin text-amber-600" />}
+                                  {!isSuccess && !isRunActive && <XCircle className="w-3 h-3 text-rose-600" />}
+                                  <span>{run.status}</span>
+                                </span>
+                              </td>
+                              <td className="px-4 py-3.5">
+                                <div className="flex flex-wrap gap-1 max-w-xs">
+                                  {run.localities_processed && run.localities_processed.length > 0 ? (
+                                    run.localities_processed.slice(0, 3).map((l: any, i: number) => (
+                                      <span
+                                        key={i}
+                                        className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-medium"
+                                      >
+                                        {l.locality || l.city}
+                                      </span>
+                                    ))
+                                  ) : (
+                                    <span className="text-slate-400 text-[11px]">—</span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="px-4 py-3.5 font-bold text-slate-900 tabular-nums">
+                                <span className="text-blue-600 font-extrabold">{run.total_collected || 0}</span>
+                                <span className="text-slate-400 font-normal"> / {run.daily_limit_target || 100}</span>
+                              </td>
+                              <td className="px-4 py-3.5 text-right text-slate-500 tabular-nums">
+                                {run.duplicates_filtered || 0}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Mobile Card List (Responsive counterpart matching Leads Page) */}
+                <div className="md:hidden space-y-2.5">
+                  {filteredHistory.map((run: any) => {
+                    const startedAt = run.started_at
+                      ? new Date(run.started_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })
+                      : '-';
+                    const isSuccess = run.status === 'COMPLETED';
+                    const isRunActive = run.status === 'RUNNING';
+
+                    return (
+                      <div
+                        key={run._id}
+                        className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-2xs space-y-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-900">{startedAt}</span>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                              isSuccess
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : isRunActive
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200 animate-pulse'
+                                  : 'bg-rose-50 text-rose-700 border-rose-200'
+                            }`}
+                          >
+                            {isSuccess && <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
+                            {isRunActive && <Loader2 className="w-3 h-3 animate-spin text-amber-600" />}
+                            {!isSuccess && !isRunActive && <XCircle className="w-3 h-3 text-rose-600" />}
+                            <span>{run.status}</span>
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between text-xs">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                              run.trigger_type === 'SCHEDULED'
+                                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                : 'bg-blue-50 text-blue-700 border-blue-200'
+                            }`}
+                          >
+                            {run.trigger_type === 'SCHEDULED' ? 'Scheduled' : 'Manual'}
+                          </span>
+                          <div className="font-bold text-slate-900 tabular-nums">
+                            <span className="text-blue-600">{run.total_collected || 0}</span>
+                            <span className="text-slate-400 font-normal"> / {run.daily_limit_target || 100} leads</span>
+                            <span className="text-slate-400 font-normal ml-2">({run.duplicates_filtered || 0} dup)</span>
+                          </div>
+                        </div>
+
+                        {run.localities_processed && run.localities_processed.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-1 border-t border-slate-100">
+                            {run.localities_processed.slice(0, 3).map((l: any, i: number) => (
+                              <span
+                                key={i}
+                                className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-medium"
+                              >
+                                {l.locality || l.city}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
+
+      {/* Native Modal Dialog for Delete All Schedules */}
+      <dialog
+        ref={deleteDialogRef}
+        aria-labelledby="delete-schedules-title"
+        closedby="any"
+        onClose={() => {
+          if (!isDeleting) setShowDeleteModal(false);
+        }}
+        className="m-auto bg-white rounded-3xl max-w-md w-[calc(100%-2rem)] p-6 shadow-2xl border border-slate-200/80 space-y-4 overscroll-contain backdrop:bg-slate-900/50 backdrop:backdrop-blur-xs backdrop:overflow-hidden backdrop:overscroll-contain"
+      >
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-100 flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-5 h-5 text-rose-600" />
+          </div>
+          <div>
+            <h1 id="delete-schedules-title" className="text-base font-bold text-slate-900">
+              Delete All Schedules?
+            </h1>
+            <p className="text-xs text-slate-500">
+              Target: <strong className="text-slate-700">{effectiveEmail}</strong>
+            </p>
+          </div>
+        </div>
+
+        <p className="text-xs text-slate-600 leading-relaxed">
+          Are you sure you want to delete all schedules and execution runs for <strong className="text-slate-900">{effectiveEmail}</strong>? This will clear scheduled tasks and historical run records for this user only.
+        </p>
+
+        <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800 leading-normal">
+          <strong>Strict User Isolation:</strong> This action will not delete or affect schedules belonging to any other user.
+        </div>
+
+        <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+          <button
+            type="button"
+            autoFocus
+            disabled={isDeleting}
+            onClick={() => setShowDeleteModal(false)}
+            className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 border border-slate-200 rounded-xl transition-colors cursor-pointer"
+          >
+            Cancel
+          </button>
+
+          <button
+            type="button"
+            disabled={isDeleting}
+            onClick={handleDeleteAllSchedules}
+            className="px-5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-xs transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50 active:scale-95"
+          >
+            {isDeleting ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Deleting...</span>
+              </>
+            ) : (
+              <>
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Yes, Delete All Schedules</span>
+              </>
+            )}
+          </button>
+        </div>
+      </dialog>
     </div>
   );
 }

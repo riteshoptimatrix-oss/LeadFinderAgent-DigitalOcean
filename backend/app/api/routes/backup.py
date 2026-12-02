@@ -5,13 +5,13 @@ One-click MongoDB export/import for critical collections.
 import json
 import os
 import logging
-from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import datetime, timedelta
+from fastapi import APIRouter, Depends, HTTPException, Body
 from fastapi.responses import JSONResponse
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from bson import ObjectId, json_util
 from app.db.database import get_db
-from app.api.dependencies import get_current_superuser
+from app.api.dependencies import get_current_superuser, get_current_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -181,3 +181,119 @@ async def list_backups(current_user=Depends(get_current_superuser)):
         logger.error(f"Failed to list backups: {e}")
 
     return {"status": "success", "backups": backups, "total": len(backups)}
+
+
+def _prune_old_backups(retention_days: int, max_backups: int) -> int:
+    _ensure_backup_dir()
+    files = [
+        f for f in sorted(os.listdir(BACKUP_DIR), reverse=True)
+        if f.endswith(".json") and f.startswith("backup_")
+    ]
+    cutoff = datetime.utcnow() - timedelta(days=retention_days)
+    deleted = 0
+    for idx, fname in enumerate(files):
+        fpath = os.path.join(BACKUP_DIR, fname)
+        try:
+            mtime = datetime.utcfromtimestamp(os.path.getmtime(fpath))
+            if idx >= max_backups or mtime < cutoff:
+                os.remove(fpath)
+                deleted += 1
+        except Exception as e:
+            logger.warning(f"Failed to prune backup {fname}: {e}")
+    return deleted
+
+
+@router.get("/retention")
+async def get_backup_retention(
+    db: AsyncIOMotorDatabase = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Get workspace backup retention policy (readable by authenticated users)."""
+    doc = await db.workspace_settings.find_one({"key": "backup_retention"})
+    retention_days = int((doc or {}).get("retention_days", 30))
+    max_backups = int((doc or {}).get("max_backups", 10))
+
+    _ensure_backup_dir()
+    files = [
+        f for f in sorted(os.listdir(BACKUP_DIR), reverse=True)
+        if f.endswith(".json") and f.startswith("backup_")
+    ]
+
+    return {
+        "retention_days": retention_days,
+        "max_backups": max_backups,
+        "backup_count": len(files),
+        "updated_at": (doc or {}).get("updated_at"),
+        "updated_by": (doc or {}).get("updated_by"),
+    }
+
+
+@router.put("/retention")
+async def update_backup_retention(
+    payload: dict = Body(...),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+    current_user=Depends(get_current_superuser),
+):
+    """Update workspace backup retention policy (Admin/Superuser only)."""
+    retention_days = int(payload.get("retention_days", 30))
+    max_backups = int(payload.get("max_backups", 10))
+
+    if retention_days < 1 or retention_days > 365:
+        raise HTTPException(status_code=400, detail="Retention days must be between 1 and 365")
+    if max_backups < 1 or max_backups > 100:
+        raise HTTPException(status_code=400, detail="Max backups must be between 1 and 100")
+
+    now = datetime.utcnow()
+    await db.workspace_settings.update_one(
+        {"key": "backup_retention"},
+        {
+            "$set": {
+                "key": "backup_retention",
+                "retention_days": retention_days,
+                "max_backups": max_backups,
+                "updated_at": now,
+                "updated_by": getattr(current_user, "email", str(current_user.id)),
+            }
+        },
+        upsert=True,
+    )
+
+    await db.system_audit_logs.insert_one({
+        "action": "Backup Retention Policy Updated",
+        "user_id": str(current_user.id),
+        "user_email": getattr(current_user, "email", None),
+        "details": {"retention_days": retention_days, "max_backups": max_backups},
+        "created_at": now,
+    })
+
+    return {
+        "message": "Backup retention policy updated",
+        "retention_days": retention_days,
+        "max_backups": max_backups,
+    }
+
+
+@router.post("/cleanup")
+async def run_backup_cleanup(
+    db: AsyncIOMotorDatabase = Depends(get_db),
+    current_user=Depends(get_current_superuser),
+):
+    """Prune backup archives exceeding the configured retention policy (Admin/Superuser only)."""
+    doc = await db.workspace_settings.find_one({"key": "backup_retention"})
+    retention_days = int((doc or {}).get("retention_days", 30))
+    max_backups = int((doc or {}).get("max_backups", 10))
+
+    deleted = _prune_old_backups(retention_days, max_backups)
+
+    await db.system_audit_logs.insert_one({
+        "action": "Backup Retention Cleanup",
+        "user_id": str(current_user.id),
+        "user_email": getattr(current_user, "email", None),
+        "details": {"deleted_count": deleted, "retention_days": retention_days, "max_backups": max_backups},
+        "created_at": datetime.utcnow(),
+    })
+
+    return {
+        "message": f"Cleanup complete. Removed {deleted} expired backup(s).",
+        "deleted_count": deleted,
+    }

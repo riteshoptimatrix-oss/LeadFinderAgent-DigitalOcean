@@ -140,20 +140,68 @@ async def export_user_data(
     
     return Response(content=json.dumps(leads, default=str), media_type="application/json")
 
+@router.get("/me/deletion-preview")
+async def get_deletion_preview(
+    current_user: UserInDB = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Return dependency counts and eligibility before account deletion."""
+    user_id = current_user.id
+    role_val = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
+    is_admin = bool(getattr(current_user, "is_superuser", False) or role_val.upper() == "ADMIN")
+    is_demo = bool(getattr(current_user, "is_demo", False))
+
+    leads_count = await db["leads"].count_documents({"user_id": user_id})
+    search_jobs_count = await db["search_jobs"].count_documents({"user_id": user_id})
+    campaigns_count = await db["email_ai_campaigns"].count_documents({"user_id": user_id})
+
+    return {
+        "is_admin": is_admin,
+        "is_demo": is_demo,
+        "can_self_delete": not is_admin and not is_demo,
+        "dependencies": {
+            "leads": leads_count,
+            "search_jobs": search_jobs_count,
+            "campaigns": campaigns_count,
+        },
+    }
+
+
 @router.delete("/me")
 async def delete_user_account(
+    request: Request,
     current_user: UserInDB = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db)
 ):
     if getattr(current_user, "is_demo", False):
         raise HTTPException(status_code=403, detail="Account deletion is disabled for the demo account.")
 
+    role_val = current_user.role.value if hasattr(current_user.role, "value") else str(current_user.role)
+    if getattr(current_user, "is_superuser", False) or role_val.upper() == "ADMIN":
+        raise HTTPException(
+            status_code=403,
+            detail="Administrator accounts cannot be self-deleted. Transfer admin ownership first.",
+        )
+
     user_id = current_user.id
+    ip_address = request.client.host if request.client else "Unknown"
+    await log_audit_action(
+        db=db,
+        user_id=user_id,
+        action="Account Deleted",
+        ip_address=ip_address,
+        details={"email": current_user.email},
+    )
+
     await db["leads"].delete_many({"user_id": user_id})
     await db["search_jobs"].delete_many({"user_id": user_id})
+    await db["user_settings"].delete_many({"user_id": user_id})
+    await db["email_ai_smtp"].delete_many({"user_id": user_id})
+    await db["whatsapp_ai_config"].delete_many({"user_id": user_id})
+    await db["auto_leadfinder_settings"].delete_many({"user_id": user_id})
     await db["users"].delete_one({"_id": ObjectId(user_id)})
     
-    return {"message": "Account and all associated data deleted successfully."}
+    return {"message": "Account and associated personal credentials deleted successfully."}
 
 @router.get("/me/security-logs")
 async def get_security_logs(

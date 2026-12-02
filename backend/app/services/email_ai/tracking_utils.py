@@ -192,7 +192,7 @@ def wrap_links_for_click_tracking(html: str, tracking_id: str, base_url: Optiona
         lower_url = orig_url.lower()
         if lower_url.startswith(("mailto:", "tel:", "sms:", "javascript:", "data:")):
             return match.group(0)
-        if "/tracking/click/" in lower_url:
+        if "/tracking/click/" in lower_url or "/tracking/unsubscribe/" in lower_url:
             return match.group(0)
         if not is_safe_redirect_url(orig_url):
             return match.group(0)

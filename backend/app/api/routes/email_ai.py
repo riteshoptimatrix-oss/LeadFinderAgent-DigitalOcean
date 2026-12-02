@@ -241,6 +241,20 @@ async def create_smtp_profile(
         
     result = await db["email_ai_smtp"].insert_one(new_profile)
     created = await db["email_ai_smtp"].find_one({"_id": result.inserted_id})
+    from app.services.email_ai.deliverability import record_email_audit_log
+    await record_email_audit_log(
+        db,
+        user_id=str(current_user.id),
+        action="SMTP_PROFILE_CREATED",
+        resource_type="smtp_profile",
+        resource_id=str(result.inserted_id),
+        details={
+            "host": new_profile.get("host"),
+            "port": new_profile.get("port"),
+            "from_email": new_profile.get("from_email"),
+        },
+        performed_by=str(current_user.email or current_user.id),
+    )
     return serialize_doc(created)
 
 @router.delete("/smtp/{id}")
@@ -262,6 +276,16 @@ async def delete_smtp_profile(
     )
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="SMTP profile not found or permission denied")
+    from app.services.email_ai.deliverability import record_email_audit_log
+    await record_email_audit_log(
+        db,
+        user_id=str(current_user.id),
+        action="SMTP_PROFILE_DELETED",
+        resource_type="smtp_profile",
+        resource_id=id,
+        details={},
+        performed_by=str(current_user.email or current_user.id),
+    )
     return {"message": "Deleted"}
 
 @router.put("/smtp/{id}", response_model=Dict[Any, Any])
@@ -311,6 +335,20 @@ async def update_smtp_profile(
     )
     if not res:
         raise HTTPException(status_code=404, detail="SMTP profile not found or permission denied")
+    from app.services.email_ai.deliverability import record_email_audit_log, redact_secrets
+    await record_email_audit_log(
+        db,
+        user_id=str(current_user.id),
+        action="SMTP_PROFILE_UPDATED",
+        resource_type="smtp_profile",
+        resource_id=id,
+        details=redact_secrets({
+            "fields_updated": list(update_data.keys()),
+            "host": res.get("host"),
+            "from_email": res.get("from_email"),
+        }),
+        performed_by=str(current_user.email or current_user.id),
+    )
     return serialize_doc(res)
 
 def _run_smtp_verification_sync(
@@ -1174,6 +1212,21 @@ async def create_campaign(
 
     created = await db["email_ai_campaigns"].find_one({"_id": result.inserted_id})
 
+    from app.services.email_ai.deliverability import record_email_audit_log
+    await record_email_audit_log(
+        db,
+        user_id=str(current_user.id),
+        action="CAMPAIGN_CREATED",
+        resource_type="campaign",
+        resource_id=str(result.inserted_id),
+        details={
+            "name": campaign.info.name,
+            "leads_count": len(campaign.target_leads),
+            "schedule_mode": getattr(campaign.schedule, "type", None),
+        },
+        performed_by=str(current_user.email or current_user.id),
+    )
+
     duration = (datetime.now(timezone.utc) - start).total_seconds()
     logger.info(
         f"[EmailAI] create_campaign SUCCESS: campaign_id={result.inserted_id}, user={current_user.email}, "
@@ -1196,6 +1249,11 @@ async def control_campaign(
         "resume": "RUNNING",
         "cancel": "CANCELLED"
     }
+    audit_action_map = {
+        "pause": "CAMPAIGN_PAUSED",
+        "resume": "CAMPAIGN_RESUMED",
+        "cancel": "CAMPAIGN_CANCELLED",
+    }
 
     try:
         oid = ObjectId(campaign_id)
@@ -1214,6 +1272,7 @@ async def control_campaign(
 
     # Cancelling also finalizes any outstanding Pending/Waiting jobs so the
     # campaign does not remain open indefinitely.
+    cancelled_jobs = 0
     if action == "cancel":
         cancel_result = await db["email_ai_queue"].update_many(
             {"campaign_id": campaign_id, "status": {"$in": ["Pending", "Waiting"]}},
@@ -1222,7 +1281,22 @@ async def control_campaign(
                 "$push": {"logs": "Status changed to Cancelled: campaign cancelled"}
             }
         )
-        logger.info(f"[EmailAI] control_campaign cancel: finalized {cancel_result.modified_count} pending job(s) for campaign {campaign_id}")
+        cancelled_jobs = cancel_result.modified_count
+        logger.info(f"[EmailAI] control_campaign cancel: finalized {cancelled_jobs} pending job(s) for campaign {campaign_id}")
+
+    from app.services.email_ai.deliverability import record_email_audit_log
+    await record_email_audit_log(
+        db,
+        user_id=str(current_user.id),
+        action=audit_action_map[action],
+        resource_type="campaign",
+        resource_id=campaign_id,
+        details={
+            "new_status": status_map[action],
+            "cancelled_jobs": cancelled_jobs if action == "cancel" else None,
+        },
+        performed_by=str(current_user.email or current_user.id),
+    )
 
     return {"message": f"Campaign {action}ed successfully"}
 

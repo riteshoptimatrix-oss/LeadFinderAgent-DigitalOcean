@@ -477,6 +477,55 @@ async def unsubscribe_confirm(tracking_id: str, request: Request, db=Depends(get
                 },
             },
         )
+        uid_str = str(doc.get("user_id") or "")
+        if uid_str and email_addr:
+            try:
+                await db["email_ai_suppression"].update_one(
+                    {"user_id": uid_str, "email": email_addr},
+                    {
+                        "$set": {
+                            "user_id": uid_str,
+                            "email": email_addr,
+                            "reason": "unsubscribe",
+                            "notes": f"Unsubscribed via link (campaign {doc.get('campaign_id') or 'N/A'})",
+                            "source": "unsubscribe_link",
+                            "is_active": True,
+                            "updated_at": now,
+                        },
+                        "$setOnInsert": {"created_at": now},
+                    },
+                    upsert=True,
+                )
+            except Exception as sup_err:
+                logger.warning(f"[Tracking] Failed to sync unsubscribe suppression for {email_addr}: {sup_err}")
+
+            try:
+                from app.services.email_ai.deliverability import record_email_audit_log, record_email_event
+
+                await record_email_event(
+                    db,
+                    user_id=uid_str,
+                    event_type="unsubscribed",
+                    campaign_id=doc.get("campaign_id"),
+                    lead_id=doc.get("lead_id"),
+                    recipient_email=email_addr,
+                    tracking_id=tracking_id,
+                    dedupe_key=f"unsub:{tracking_id}",
+                    details={"ip": ip},
+                    timestamp=now,
+                )
+                await record_email_audit_log(
+                    db,
+                    user_id=uid_str,
+                    action="RECIPIENT_UNSUBSCRIBED",
+                    resource_type="suppression",
+                    resource_id=email_addr,
+                    details={"campaign_id": doc.get("campaign_id"), "tracking_id": tracking_id},
+                    performed_by=email_addr,
+                )
+            except Exception as ev_err:
+                logger.warning(f"[Tracking] Failed to record unsubscribe event/audit for {email_addr}: {ev_err}")
+
         await _broadcast_tracking_event(
             {
                 "type": "email_unsubscribed",

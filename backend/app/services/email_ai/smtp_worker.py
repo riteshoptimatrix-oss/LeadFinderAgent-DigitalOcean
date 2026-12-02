@@ -12,7 +12,7 @@ import socket
 import ssl
 import traceback
 from datetime import datetime, timezone, timedelta
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 import uuid
 from bson import ObjectId
 
@@ -211,13 +211,25 @@ class EmailAIQueueWorker:
     async def _activate_campaign(self, campaign_id: str):
         """Transition a QUEUED campaign to RUNNING."""
         now = datetime.now(timezone.utc)
-        result = await self.db["email_ai_campaigns"].update_one(
+        updated = await self.db["email_ai_campaigns"].find_one_and_update(
             {"_id": ObjectId(campaign_id), "status": "QUEUED"},
-            {"$set": {"status": "RUNNING", "started_at": now, "updated_at": now}}
+            {"$set": {"status": "RUNNING", "started_at": now, "updated_at": now}},
+            return_document=True,
         )
-        if result.modified_count > 0:
+        if updated:
             logger.info(f"[EmailAI-CampaignWorker] Campaign {campaign_id} status set to RUNNING.")
             await self._broadcast_campaign_event(campaign_id, "RUNNING", {"message": "Campaign started"})
+            uid_str = str(updated.get("user_id") or "")
+            if uid_str:
+                await record_email_audit_log(
+                    self.db,
+                    user_id=uid_str,
+                    action="CAMPAIGN_STARTED",
+                    resource_type="campaign",
+                    resource_id=str(campaign_id),
+                    details={"name": updated.get("name") or (updated.get("info") or {}).get("name")},
+                    performed_by="campaign_worker",
+                )
 
     # =========================================================
     # SMTP WORKER (Executes Queue)
@@ -385,12 +397,34 @@ class EmailAIQueueWorker:
             public_base = get_tracking_base_url()
             unsub_url = build_unsubscribe_url(tracking_id, base_url=public_base)
             if body_text:
-                body_text = body_text.replace("{{unsub_url}}", unsub_url)
+                if "{{unsub_url}}" in body_text:
+                    body_text = body_text.replace("{{unsub_url}}", unsub_url)
+                elif "/tracking/unsubscribe/" not in body_text.lower() and "unsubscribe" not in body_text.lower():
+                    body_text = (
+                        f"{body_text.rstrip()}\n\n"
+                        f"---\nDon't want to receive future emails? Unsubscribe: {unsub_url}"
+                    )
             tracking_cfg = campaign.get("tracking") or {}
             open_tracking = tracking_cfg.get("open_tracking", True)
             click_tracking = tracking_cfg.get("click_tracking", True)
 
             if body_html:
+                html_lower = body_html.lower()
+                if (
+                    "{{unsub_url}}" not in html_lower
+                    and "/tracking/unsubscribe/" not in html_lower
+                ):
+                    unsub_footer = (
+                        '<div style="margin-top:24px;padding-top:12px;border-top:1px solid #e2e8f0;'
+                        'font-size:12px;line-height:1.5;color:#64748b;font-family:sans-serif;">'
+                        'Don\'t want to receive future emails? '
+                        '<a href="{{unsub_url}}" style="color:#475569;text-decoration:underline;">Unsubscribe here</a>.'
+                        '</div>'
+                    )
+                    if "</body>" in html_lower:
+                        body_html = re.sub(r"</body>", f"{unsub_footer}</body>", body_html, count=1, flags=re.IGNORECASE)
+                    else:
+                        body_html = f"{body_html}{unsub_footer}"
                 body_html = apply_email_tracking(
                     body_html,
                     tracking_id,
@@ -452,6 +486,41 @@ class EmailAIQueueWorker:
                     job_id, campaign_id, lead_id, start_time, "Failed",
                     "No active SMTP configuration or password found for this user. Please enter your SMTP App Password in Settings > Email Automation."
                 )
+                return
+
+            # 3b. Enforce configured hard hourly/daily sending limits before SMTP delivery
+            throttle_info = await self._check_sending_limits(uid_str, campaign, smtp_profile)
+            if throttle_info is not None:
+                next_run, defer_reason, limit_scope, hourly_sent, daily_sent = throttle_info
+                now_defer = datetime.now(timezone.utc)
+                await self.db["email_ai_queue"].update_one(
+                    {"_id": job_id},
+                    {
+                        "$set": {
+                            "status": "Waiting",
+                            "next_run": next_run,
+                            "updated_at": now_defer,
+                        },
+                        "$push": {"logs": defer_reason},
+                    },
+                )
+                await record_email_audit_log(
+                    self.db,
+                    user_id=uid_str,
+                    action="RATE_LIMIT_THROTTLED",
+                    resource_type="campaign",
+                    resource_id=str(campaign_id),
+                    details={
+                        "lead_id": str(lead_id),
+                        "limit_scope": limit_scope,
+                        "hourly_sent": hourly_sent,
+                        "daily_sent": daily_sent,
+                        "next_run": next_run.isoformat(),
+                        "reason": redact_secrets(defer_reason),
+                    },
+                    performed_by="smtp_worker",
+                )
+                logger.info(f"[EmailAI-SmtpWorker] Throttled job {job_id}: {defer_reason}")
                 return
 
             # 4. Connect & Send
@@ -585,9 +654,14 @@ class EmailAIQueueWorker:
                 failed_jobs = await self.db["email_ai_queue"].find(query).limit(50).to_list(50)
 
                 for job in failed_jobs:
-                    campaign = await self.db["email_ai_campaigns"].find_one({"_id": ObjectId(job["campaign_id"])}, {"status": 1, "rules": 1})
+                    campaign = await self.db["email_ai_campaigns"].find_one(
+                        {"_id": ObjectId(job["campaign_id"])},
+                        {"status": 1, "rules": 1, "user_id": 1},
+                    )
                     if not campaign or campaign.get("status") != "RUNNING":
                         continue
+
+                    uid_for_audit = str(job.get("user_id") or campaign.get("user_id") or "")
 
                     # Do not retry on permanent errors (hard bounces, policy rejections, missing data)
                     err = job.get("error_message", "")
@@ -601,6 +675,21 @@ class EmailAIQueueWorker:
                                 "$push": {"logs": f"Permanent error ({classification['queue_status']}): retries disabled."},
                             }
                         )
+                        if uid_for_audit:
+                            await record_email_audit_log(
+                                self.db,
+                                user_id=uid_for_audit,
+                                action="RETRY_DISABLED_PERMANENT_ERROR",
+                                resource_type="queue_job",
+                                resource_id=str(job["_id"]),
+                                details={
+                                    "campaign_id": str(job.get("campaign_id")),
+                                    "lead_id": str(job.get("lead_id")),
+                                    "queue_status": classification["queue_status"],
+                                    "error": redact_secrets(err),
+                                },
+                                performed_by="retry_worker",
+                            )
                         continue
 
                     # Calculate exponential backoff (e.g. 5m, 15m, 45m)
@@ -622,6 +711,22 @@ class EmailAIQueueWorker:
                             "$push": {"logs": f"Retry {current_retry} scheduled for {next_run.isoformat()}"}
                         }
                     )
+                    if uid_for_audit:
+                        await record_email_audit_log(
+                            self.db,
+                            user_id=uid_for_audit,
+                            action="RETRY_SCHEDULED",
+                            resource_type="queue_job",
+                            resource_id=str(job["_id"]),
+                            details={
+                                "campaign_id": str(job.get("campaign_id")),
+                                "lead_id": str(job.get("lead_id")),
+                                "retry_attempt": current_retry,
+                                "delay_seconds": delay_seconds,
+                                "next_run": next_run.isoformat(),
+                            },
+                            performed_by="retry_worker",
+                        )
                     logger.info(f"[EmailAI-RetryWorker] Scheduled retry {current_retry} for job {job['_id']} at {next_run}")
 
                 await asyncio.sleep(10)
@@ -1112,6 +1217,85 @@ class EmailAIQueueWorker:
 
         await self._broadcast_status(campaign_id, lead_id, status, safe_error, email=email)
         await self._check_campaign_completion(campaign_id)
+
+    async def _check_sending_limits(
+        self,
+        uid_str: str,
+        campaign: Dict[str, Any],
+        smtp_profile: Dict[str, Any],
+    ) -> Optional[Tuple[datetime, str, str, int, int]]:
+        """Enforce hard hourly and daily sending limits against dated accepted_by_provider events.
+
+        Returns ``(next_run, reason, scope, hourly_sent, daily_sent)`` when deferred, else ``None``.
+        """
+        if not uid_str:
+            return None
+
+        rules = campaign.get("rules") or {}
+        try:
+            campaign_daily = int(rules.get("max_per_day") or 0)
+        except (TypeError, ValueError):
+            campaign_daily = 0
+        try:
+            campaign_hourly = int(rules.get("max_per_hour") or 0)
+        except (TypeError, ValueError):
+            campaign_hourly = 0
+        try:
+            profile_daily = int(smtp_profile.get("daily_limit") or 0)
+        except (TypeError, ValueError):
+            profile_daily = 0
+        try:
+            profile_hourly = int(smtp_profile.get("hourly_limit") or 0)
+        except (TypeError, ValueError):
+            profile_hourly = 0
+
+        user_conds: List[Dict[str, Any]] = [{"user_id": uid_str}]
+        if ObjectId.is_valid(uid_str):
+            user_conds.append({"user_id": ObjectId(uid_str)})
+        user_settings = await self.db["settings"].find_one({"$or": user_conds}, {"daily_limit": 1})
+        try:
+            settings_daily = int((user_settings or {}).get("daily_limit") or 0)
+        except (TypeError, ValueError):
+            settings_daily = 0
+
+        positive_daily_caps = [c for c in (campaign_daily, profile_daily, settings_daily) if c > 0]
+        daily_cap = min(positive_daily_caps) if positive_daily_caps else 0
+        positive_hourly_caps = [c for c in (campaign_hourly, profile_hourly) if c > 0]
+        hourly_cap = min(positive_hourly_caps) if positive_hourly_caps else 0
+
+        if daily_cap <= 0 and hourly_cap <= 0:
+            return None
+
+        now = datetime.now(timezone.utc)
+        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        one_hour_ago = now - timedelta(hours=1)
+
+        hourly_sent = 0
+        daily_sent = 0
+
+        if hourly_cap > 0:
+            hourly_sent = await self.db["email_events"].count_documents({
+                "user_id": uid_str,
+                "event_type": "accepted_by_provider",
+                "timestamp": {"$gte": one_hour_ago},
+            })
+            if hourly_sent >= hourly_cap:
+                next_run = now + timedelta(minutes=10)
+                reason = f"Deferred: hourly sending limit reached ({hourly_sent}/{hourly_cap} sent in the last hour)."
+                return (next_run, reason, "hourly", hourly_sent, daily_sent)
+
+        if daily_cap > 0:
+            daily_sent = await self.db["email_events"].count_documents({
+                "user_id": uid_str,
+                "event_type": "accepted_by_provider",
+                "timestamp": {"$gte": today_start},
+            })
+            if daily_sent >= daily_cap:
+                next_run = today_start + timedelta(days=1, minutes=5)
+                reason = f"Deferred: daily sending limit reached ({daily_sent}/{daily_cap} sent today UTC)."
+                return (next_run, reason, "daily", hourly_sent, daily_sent)
+
+        return None
 
     async def _apply_campaign_throttle(self, campaign_id: str, delay_seconds: float):
         """Pushes the next_run time of all Pending jobs in this campaign to throttle sending rate."""

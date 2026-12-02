@@ -155,7 +155,7 @@ class _FakeCollection:
         target = await self.find_one(query)
         if target is None:
             if not upsert:
-                return type("Res", (), {"modified_count": 0})()
+                return type("Res", (), {"modified_count": 0, "matched_count": 0})()
             target = {"_id": ObjectId()}
             for k, v in query.items():
                 if not k.startswith("$"):
@@ -167,7 +167,24 @@ class _FakeCollection:
             target[k] = v
         for k, v in update.get("$inc", {}).items():
             target[k] = (target.get(k) or 0) + v
-        return type("Res", (), {"modified_count": 1})()
+        for k, v in update.get("$push", {}).items():
+            arr = target.setdefault(k, [])
+            items = v["$each"] if isinstance(v, dict) and "$each" in v else [v]
+            arr.extend(items)
+        return type("Res", (), {"modified_count": 1, "matched_count": 1})()
+
+    async def update_many(self, query, update):
+        count = 0
+        for d in self.docs:
+            if self._matches(d, query):
+                for k, v in update.get("$set", {}).items():
+                    d[k] = v
+                for k, v in update.get("$push", {}).items():
+                    arr = d.setdefault(k, [])
+                    items = v["$each"] if isinstance(v, dict) and "$each" in v else [v]
+                    arr.extend(items)
+                count += 1
+        return type("Res", (), {"modified_count": count, "matched_count": count})()
 
     async def delete_one(self, query):
         for idx, d in enumerate(self.docs):
@@ -410,3 +427,184 @@ def test_parse_generated_email_template_and_optiai_routes():
         )
         assert blank_edit_resp.status_code == 200
         assert blank_edit_resp.json()["subject"] == "Partnering with {{business_name}}"
+
+
+def test_sending_limits_defer_and_audit():
+    import asyncio
+    from app.services.email_ai.smtp_worker import EmailAIQueueWorker
+
+    async def _run():
+        uid = str(ObjectId())
+        fake_db = _FakeDB()
+        fake_db["settings"].docs.append({"user_id": uid, "daily_limit": 2})
+
+        now = datetime.now(timezone.utc)
+        for idx in range(2):
+            fake_db["email_events"].docs.append({
+                "_id": ObjectId(),
+                "user_id": uid,
+                "event_type": "accepted_by_provider",
+                "timestamp": now,
+                "dedupe_key": f"sent_{idx}",
+            })
+
+        worker = EmailAIQueueWorker(db=fake_db)
+        # 1. Daily limit exceeded (2/2)
+        daily_res = await worker._check_sending_limits(uid, {"rules": {"max_per_day": 100}}, {"daily_limit": 500})
+        assert daily_res is not None
+        assert daily_res[2] == "daily"
+        assert daily_res[4] == 2
+
+        # 2. Hourly limit exceeded (2/2 within last hour while daily cap is higher)
+        fake_db["settings"].docs[0]["daily_limit"] = 50
+        hourly_res = await worker._check_sending_limits(uid, {"rules": {"max_per_hour": 2}}, {"daily_limit": 50})
+        assert hourly_res is not None
+        assert hourly_res[2] == "hourly"
+        assert hourly_res[3] == 2
+
+        # 3. End-to-end _process_job deferral records audit log and resets job to Waiting without sending
+        camp_id = ObjectId()
+        lead_id = ObjectId()
+        tpl_id = ObjectId()
+        smtp_id = ObjectId()
+        job_id = ObjectId()
+        fake_db["email_ai_campaigns"].docs.append({
+            "_id": camp_id,
+            "user_id": uid,
+            "status": "RUNNING",
+            "template_id": str(tpl_id),
+            "smtp_id": str(smtp_id),
+            "rules": {"max_per_hour": 2, "delay_seconds": 1},
+            "info": {"name": "Limit Test"},
+        })
+        fake_db["leads"].docs.append({"_id": lead_id, "email": "prospect@example.com", "business_name": "Prospect Co"})
+        fake_db["email_ai_templates"].docs.append({
+            "_id": tpl_id,
+            "subject": "Hi",
+            "body_html": "<p>Hello</p>",
+            "body_text": "Hello",
+        })
+        fake_db["email_ai_smtp"].docs.append({
+            "_id": smtp_id,
+            "user_id": uid,
+            "is_active": True,
+            "host": "smtp.example.com",
+            "port": 587,
+            "username": "sender@example.com",
+            "password": "encrypted-or-secret-value",
+        })
+        fake_db["email_ai_queue"].docs.append({
+            "_id": job_id,
+            "user_id": uid,
+            "campaign_id": str(camp_id),
+            "lead_id": str(lead_id),
+            "template_id": str(tpl_id),
+            "smtp_id": str(smtp_id),
+            "status": "Pending",
+            "logs": [],
+        })
+
+        await worker._process_job(fake_db["email_ai_queue"].docs[0])
+        updated_job = fake_db["email_ai_queue"].docs[0]
+        assert updated_job["status"] == "Waiting"
+        assert updated_job.get("next_run") is not None
+        assert any(a["action"] == "RATE_LIMIT_THROTTLED" for a in fake_db["email_ai_audit_logs"].docs)
+
+    asyncio.run(_run())
+
+
+def test_campaign_lifecycle_and_unsubscribe_audit_sync():
+    from app.api.routes import tracking as tracking_routes
+
+    uid = ObjectId()
+    fake_db = _FakeDB()
+    lead_id = ObjectId()
+    tpl_id = ObjectId()
+    smtp_id = ObjectId()
+
+    fake_db["email_ai_templates"].docs.append({
+        "_id": tpl_id,
+        "user_id": str(uid),
+        "is_active": True,
+        "subject": "Hello",
+        "body_html": "<p>Test</p>",
+    })
+    fake_db["email_ai_smtp"].docs.append({
+        "_id": smtp_id,
+        "user_id": str(uid),
+        "is_active": True,
+        "host": "smtp.example.com",
+        "from_email": "sender@example.com",
+    })
+    fake_db["email_tracking"].docs.append({
+        "_id": ObjectId(),
+        "tracking_id": "unsub_trk_1",
+        "user_id": str(uid),
+        "campaign_id": "camp_x",
+        "lead_id": str(lead_id),
+        "recipient_email": "optout@example.com",
+        "unsubscribed": False,
+    })
+
+    app = FastAPI()
+    app.include_router(email_ai_routes.router, prefix="/api/v1/email-ai")
+    app.include_router(tracking_routes.router, prefix="/api/v1/tracking")
+
+    async def _override_user():
+        return UserInDB(
+            _id=str(uid),
+            email="owner@acme.com",
+            full_name="Owner",
+            hashed_password="x",
+            role="USER",
+            is_active=True,
+            email_automation_access=True,
+        )
+
+    async def _override_db():
+        return fake_db
+
+    app.dependency_overrides[require_email_automation_access] = _override_user
+    app.dependency_overrides[get_db] = _override_db
+    client = TestClient(app)
+
+    create_resp = client.post(
+        "/api/v1/email-ai/campaigns",
+        json={
+            "info": {"name": "Q2 Verified Outreach"},
+            "target_leads": [str(lead_id)],
+            "template_id": str(tpl_id),
+            "smtp_id": str(smtp_id),
+            "rules": {},
+            "tracking": {},
+            "schedule": {},
+        },
+    )
+    assert create_resp.status_code == 200
+    camp_id = create_resp.json()["_id"]
+
+    assert client.post(f"/api/v1/email-ai/campaigns/{camp_id}/pause").status_code == 200
+    assert client.post(f"/api/v1/email-ai/campaigns/{camp_id}/resume").status_code == 200
+    assert client.post(f"/api/v1/email-ai/campaigns/{camp_id}/cancel").status_code == 200
+
+    unsub_resp = client.post("/api/v1/tracking/unsubscribe/unsub_trk_1")
+    assert unsub_resp.status_code == 200
+
+    # Verify suppression + event + audit logs synced
+    sup_resp = client.get("/api/v1/email-ai/suppression").json()
+    assert any(s["email"] == "optout@example.com" and s["reason"] == "unsubscribe" for s in sup_resp["data"])
+    assert any(e["event_type"] == "unsubscribed" and e["recipient_email"] == "optout@example.com" for e in fake_db["email_events"].docs)
+
+    actions = {a["action"] for a in client.get("/api/v1/email-ai/audit-logs").json()["data"]}
+    assert {"CAMPAIGN_CREATED", "CAMPAIGN_PAUSED", "CAMPAIGN_RESUMED", "CAMPAIGN_CANCELLED", "RECIPIENT_UNSUBSCRIBED"}.issubset(actions)
+
+
+def test_unsubscribe_links_stay_direct_under_click_tracking():
+    from app.services.email_ai.tracking_utils import apply_email_tracking
+
+    tid = "0123456789abcdef0123456789abcdef"
+    html = '<p><a href="{{unsub_url}}">Unsubscribe</a> <a href="https://example.com/offer">Offer</a></p>'
+    rendered = apply_email_tracking(html, tid, open_tracking=True, click_tracking=True)
+    assert f"/tracking/unsubscribe/{tid}" in rendered
+    assert f"/tracking/click/{tid}?url=https%3A%2F%2Fexample.com%2Foffer" in rendered
+    assert "%2Ftracking%2Funsubscribe" not in rendered

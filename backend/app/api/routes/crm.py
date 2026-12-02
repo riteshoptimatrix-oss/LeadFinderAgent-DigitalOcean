@@ -289,3 +289,168 @@ async def update_task_status(
         await db.crm_activities.insert_one(activity)
         
     return {"message": "Task status updated", "new_status": status}
+
+
+# -----------------
+# Workspace CRM & Scoring Configuration
+# -----------------
+
+ENRICHMENT_STAGES = ["Discovered", "Enriched"]
+DEFAULT_SALES_STAGES = ["Qualified", "Contacted", "Meeting Scheduled", "Won", "Lost"]
+DEFAULT_SCORING_FACTORS = [
+    {"key": "contact_info", "label": "Contact Availability (Phone & Email)", "weight": 35},
+    {"key": "website_reachability", "label": "Website & Domain Reachability", "weight": 25},
+    {"key": "ai_relevance", "label": "AI Business Relevance", "weight": 25},
+    {"key": "completeness", "label": "Profile Completeness", "weight": 15},
+]
+
+
+@router.get("/workspace-settings")
+async def get_crm_workspace_settings(
+    db: AsyncIOMotorDatabase = Depends(get_db),
+    current_user: UserResponse = Depends(get_current_user),
+):
+    doc = await db.workspace_settings.find_one({"key": "crm_config"})
+    sales_stages = (doc or {}).get("sales_stages") or DEFAULT_SALES_STAGES
+
+    # Aggregate existing lead counts per pipeline_stage so deletion/migration is transparent
+    agg_cursor = db.leads.aggregate([
+        {"$match": {"pipeline_stage": {"$exists": True, "$ne": None}}},
+        {"$group": {"_id": "$pipeline_stage", "count": {"$sum": 1}}},
+    ])
+    stage_counts: dict[str, int] = {}
+    async for row in agg_cursor:
+        if row.get("_id"):
+            stage_counts[str(row["_id"])] = int(row.get("count", 0))
+
+    return {
+        "enrichment_stages": ENRICHMENT_STAGES,
+        "sales_stages": sales_stages,
+        "lead_score_threshold": int((doc or {}).get("lead_score_threshold", 70)),
+        "auto_assignment": bool((doc or {}).get("auto_assignment", True)),
+        "won_definition": (doc or {}).get(
+            "won_definition",
+            "A lead is marked Won when a commercial agreement or paid engagement is confirmed by the account owner.",
+        ),
+        "stage_change_roles": (doc or {}).get("stage_change_roles", ["ADMIN", "MANAGER", "USER"]),
+        "scoring_factors": (doc or {}).get("scoring_factors", DEFAULT_SCORING_FACTORS),
+        "stage_counts": stage_counts,
+        "updated_at": (doc or {}).get("updated_at"),
+        "updated_by": (doc or {}).get("updated_by"),
+    }
+
+
+@router.put("/workspace-settings")
+async def update_crm_workspace_settings(
+    payload: dict = Body(...),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+    current_user: UserResponse = Depends(get_current_user),
+):
+    if not _is_admin(current_user):
+        raise HTTPException(status_code=403, detail="Only administrators can update workspace CRM settings")
+
+    existing = await db.workspace_settings.find_one({"key": "crm_config"})
+    old_stages: List[str] = (existing or {}).get("sales_stages") or DEFAULT_SALES_STAGES
+
+    new_stages_raw = payload.get("sales_stages", old_stages)
+    if not isinstance(new_stages_raw, list) or len(new_stages_raw) == 0:
+        raise HTTPException(status_code=400, detail="Sales pipeline must have at least one stage")
+
+    # Clean, deduplicate, and prevent mixing enrichment stages into commercial sales stages
+    enrichment_lower = {s.lower() for s in ENRICHMENT_STAGES}
+    cleaned_stages: List[str] = []
+    seen_lower: set[str] = set()
+    for s in new_stages_raw:
+        name = str(s).strip()
+        if not name:
+            continue
+        low = name.lower()
+        if low in enrichment_lower:
+            raise HTTPException(
+                status_code=400,
+                detail=f"'{name}' is a data-enrichment stage and cannot be mixed into the commercial sales pipeline",
+            )
+        if low in seen_lower:
+            raise HTTPException(status_code=400, detail=f"Duplicate sales stage: '{name}'")
+        seen_lower.add(low)
+        cleaned_stages.append(name)
+
+    if len(cleaned_stages) == 0:
+        raise HTTPException(status_code=400, detail="Sales pipeline must have at least one valid stage")
+
+    threshold = int(payload.get("lead_score_threshold", 70))
+    if threshold < 0 or threshold > 100:
+        raise HTTPException(status_code=400, detail="Lead score threshold must be between 0 and 100")
+
+    stage_migrations: dict = payload.get("stage_migrations") or {}
+    removed_stages = [s for s in old_stages if s not in cleaned_stages]
+    migrated_summary: dict[str, dict] = {}
+
+    for removed in removed_stages:
+        existing_count = await db.leads.count_documents({"pipeline_stage": removed})
+        if existing_count > 0:
+            target = str(stage_migrations.get(removed, "")).strip()
+            if not target or target not in cleaned_stages:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Cannot delete stage '{removed}' with {existing_count} existing lead(s) without a valid migration target stage",
+                )
+            res = await db.leads.update_many(
+                {"pipeline_stage": removed},
+                {"$set": {"pipeline_stage": target}},
+            )
+            migrated_summary[removed] = {"target": target, "migrated_count": res.modified_count}
+
+    won_definition = str(
+        payload.get(
+            "won_definition",
+            (existing or {}).get(
+                "won_definition",
+                "A lead is marked Won when a commercial agreement or paid engagement is confirmed by the account owner.",
+            ),
+        )
+    ).strip()
+
+    stage_change_roles = payload.get(
+        "stage_change_roles",
+        (existing or {}).get("stage_change_roles", ["ADMIN", "MANAGER", "USER"]),
+    )
+    auto_assignment = bool(payload.get("auto_assignment", (existing or {}).get("auto_assignment", True)))
+
+    now = datetime.utcnow()
+    update_doc = {
+        "key": "crm_config",
+        "sales_stages": cleaned_stages,
+        "lead_score_threshold": threshold,
+        "auto_assignment": auto_assignment,
+        "won_definition": won_definition,
+        "stage_change_roles": stage_change_roles,
+        "scoring_factors": DEFAULT_SCORING_FACTORS,
+        "updated_at": now,
+        "updated_by": getattr(current_user, "email", str(current_user.id)),
+    }
+    await db.workspace_settings.update_one(
+        {"key": "crm_config"},
+        {"$set": update_doc},
+        upsert=True,
+    )
+
+    # Record audit log for stage changes / migrations / threshold updates
+    await db.system_audit_logs.insert_one({
+        "action": "CRM Workspace Settings Updated",
+        "user_id": str(current_user.id),
+        "user_email": getattr(current_user, "email", None),
+        "details": {
+            "sales_stages": cleaned_stages,
+            "lead_score_threshold": threshold,
+            "migrated_stages": migrated_summary,
+        },
+        "created_at": now,
+    })
+
+    return {
+        "message": "Workspace CRM settings updated",
+        "sales_stages": cleaned_stages,
+        "lead_score_threshold": threshold,
+        "migrated_stages": migrated_summary,
+    }

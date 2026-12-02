@@ -14,7 +14,11 @@ import {
   ShieldAlert,
   Rocket,
   CheckCircle2,
-  Lock
+  Lock,
+  Mail,
+  Plus,
+  Settings2,
+  ArrowRight
 } from 'lucide-react';
 import { toast } from 'sonner';
 import EmailLeadsSelection from '@/src/components/email-ai/EmailLeadsSelection';
@@ -28,6 +32,7 @@ import EmailErrorCenter from '@/src/components/email-ai/EmailErrorCenter';
 import EmailErrorBoundary from '@/src/components/email-ai/EmailErrorBoundary';
 import EmailTrackingDashboard from '@/src/components/email-ai/EmailTrackingDashboard';
 import EmailTestingPanel from '@/src/components/email-ai/EmailTestingPanel';
+import GuidedCampaignStepper, { WorkflowTabId } from '@/src/components/email-ai/GuidedCampaignStepper';
 import { PageHeader } from '@/src/components/common/PageHeader';
 import { cn } from '@/src/lib/utils';
 import { Eye, FlaskConical, Users } from 'lucide-react';
@@ -127,8 +132,8 @@ export default function EmailAIPage() {
 
     if (leadCount === 0) {
       if (notify) {
-        toast.error('Step 1 Required: Select Targeted Leads', {
-          description: 'You must select at least one targeted lead before choosing an email template.'
+        toast.info('Start with Step 1: Choose Recipients', {
+          description: 'Select at least one business contact before preparing your email message.'
         });
       }
       return { allowed: false, redirectTab: 'leads' };
@@ -142,8 +147,8 @@ export default function EmailAIPage() {
     const templateId = typeof window !== 'undefined' ? localStorage.getItem('email_selected_template') : null;
     if (!templateId) {
       if (notify) {
-        toast.error('Step 2 Required: Select Email Template', {
-          description: 'You must choose or build an email template before entering the Campaign Wizard.'
+        toast.info('Complete Step 2: Prepare Your Message', {
+          description: 'Choose or create an email template before reviewing and launching your campaign.'
         });
       }
       return { allowed: false, redirectTab: 'templates' };
@@ -266,6 +271,10 @@ export default function EmailAIPage() {
   // Sync tab with URL
   useEffect(() => {
     const tabParam = searchParams.get('tab') as Tab;
+    if (tabParam === 'smtp') {
+      router.replace('/dashboard/settings?tab=email');
+      return;
+    }
     if (tabParam && VALID_TABS.includes(tabParam)) {
       const check = validateNavigation(tabParam, false);
       if (check.allowed) {
@@ -274,7 +283,7 @@ export default function EmailAIPage() {
         setActiveTab(check.redirectTab);
       }
     }
-  }, [searchParams]);
+  }, [searchParams, router]);
 
   // Handle cross-component tab change events
   useEffect(() => {
@@ -283,11 +292,15 @@ export default function EmailAIPage() {
       if (!detail) return;
       const requested = String(detail);
 
+      if (requested === 'smtp' || requested === 'senders') {
+        router.push('/dashboard/settings?tab=email');
+        return;
+      }
+
       let mapped: string = requested;
       if (requested === 'wizard' || requested === 'campaign') mapped = 'campaigns';
       if (requested === 'analytics' || requested === 'overview') mapped = 'dashboard';
       if (requested === 'select-leads') mapped = 'leads';
-      if (requested === 'senders') mapped = 'smtp';
 
       if (VALID_TABS.includes(mapped as Tab)) {
         refreshWorkflowState();
@@ -302,25 +315,27 @@ export default function EmailAIPage() {
 
     window.addEventListener('change-tab', handleTabChange);
     return () => window.removeEventListener('change-tab', handleTabChange);
-  }, [refreshWorkflowState]);
+  }, [refreshWorkflowState, router]);
 
   const activeSenders = Array.isArray(smtpProfiles)
     ? smtpProfiles.filter((s: any) => s.is_active !== false)
     : [];
   const hasActiveSender = activeSenders.length > 0;
+  const hasActiveCampaign =
+    typeof window !== 'undefined' && Boolean(localStorage.getItem('email_active_campaign'));
 
-  // Tabs configured with distinct names alongside icons
-  const tabs = [
-    { id: 'dashboard' as Tab, label: 'Analytics', icon: BarChart3 },
-    { id: 'live' as Tab, label: 'Live Dispatch', icon: Activity, badge: 'Live' },
-    { id: 'tracking' as Tab, label: 'Email Tracking', icon: Eye },
+  const nextWorkflowStep: WorkflowTabId =
+    selectedLeadsCount === 0 ? 'leads' : !selectedTemplateId ? 'templates' : 'campaigns';
+
+  // Streamlined top navigation (SMTP configuration lives in Settings -> Mail Sender)
+  const tabs: Array<{ id: Tab; label: string; icon: any; badge?: string; isWorkflowGroup?: boolean }> = [
+    { id: 'dashboard', label: 'Analytics', icon: BarChart3 },
+    { id: nextWorkflowStep, label: 'Campaign Setup', icon: Rocket, isWorkflowGroup: true },
+    { id: 'live', label: 'Live Dispatch', icon: Activity, badge: 'Live' },
+    { id: 'tracking', label: 'Email Tracking', icon: Eye },
     ...(canAccessEmailTesting ? [{ id: 'testing' as Tab, label: 'Email Testing', icon: FlaskConical }] : []),
-    { id: 'leads' as Tab, label: 'Target Leads', icon: ListTodo },
-    { id: 'templates' as Tab, label: 'Templates', icon: Sparkles },
-    { id: 'campaigns' as Tab, label: 'Campaign Wizard', icon: Rocket },
-    { id: 'history' as Tab, label: 'History', icon: History },
-    { id: 'smtp' as Tab, label: 'SMTP Senders', icon: Server },
-    { id: 'errors' as Tab, label: 'Deliverability', icon: ShieldAlert },
+    { id: 'history', label: 'History', icon: History },
+    { id: 'errors', label: 'Deliverability', icon: ShieldAlert },
   ];
 
   // Access restricted view
@@ -347,195 +362,176 @@ export default function EmailAIPage() {
   const isWorkflowTab = WORKFLOW_TAB_IDS.includes(activeTab);
 
   return (
-    <div className="w-full flex flex-col pb-12">
+    <div className="w-full space-y-5 pb-12">
 
-      {/* Page Header */}
-      <div className="flex-none mb-5">
-        <PageHeader
-          breadcrumbs={[{ label: 'Outbound AI', href: '#' }, { label: 'Mail Sender' }]}
-          title="Mail Sender"
-          description="Cold email engine with AI-personalized copy, SMTP rotation, and real-time dispatch tracking."
-        />
+      {/* TOP HEADER (Matches Leads Page minimal card header) */}
+      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center shrink-0">
+            <Mail className="w-4 h-4" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-lg lg:text-xl font-bold text-slate-900 tracking-tight">Mail Sender</h1>
+
+              {/* Admin User-Wise Selector Pill */}
+              {isAdmin && (
+                <div className="inline-flex items-center gap-1.5 bg-slate-50/80 hover:bg-slate-100 border border-slate-200/80 rounded-full px-3 py-1 text-xs font-semibold text-slate-700 transition-colors">
+                  <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <select
+                    value={selectedUserId}
+                    onChange={(e) => setSelectedUserId(e.target.value)}
+                    className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none cursor-pointer pr-1 max-w-[180px]"
+                    title="View Mail Sender user-wise (no combined admin stats)"
+                  >
+                    <option value="">
+                      {userProfile?.email ? `${userProfile.email} (My Account)` : 'My Account'}
+                    </option>
+                    {usersList
+                      .filter((u: any) => {
+                        const uid = String(u._id || u.id || '');
+                        const myId = String(userProfile?.id || userProfile?._id || '');
+                        return uid && uid !== myId;
+                      })
+                      .map((u: any) => {
+                        const uid = String(u._id || u.id);
+                        const label = u.full_name ? `${u.full_name} (${u.email})` : u.email;
+                        return (
+                          <option key={uid} value={uid}>
+                            {label}
+                          </option>
+                        );
+                      })}
+                  </select>
+                </div>
+              )}
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Reliable email outreach with verified sender readiness, event-level telemetry, and campaign controls.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+          <button
+            type="button"
+            onClick={() => router.push('/dashboard/settings?tab=email')}
+            className={cn(
+              'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs font-semibold transition-all cursor-pointer',
+              hasActiveSender
+                ? 'bg-emerald-50 border-emerald-200/80 text-emerald-700 hover:bg-emerald-100'
+                : 'bg-amber-50 border-amber-200/80 text-amber-700 hover:bg-amber-100'
+            )}
+            title="Configure Mail Sender in Settings"
+          >
+            <span
+              className={cn(
+                'w-1.5 h-1.5 rounded-full',
+                hasActiveSender ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+              )}
+            />
+            {hasActiveSender
+              ? `${activeSenders.length} Active Sender${activeSenders.length > 1 ? 's' : ''}`
+              : 'Setup Required'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => router.push('/dashboard/settings?tab=email')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-slate-50/80 text-slate-700 hover:text-slate-900 border border-slate-200/80 hover:bg-slate-100 transition-all cursor-pointer"
+            title="DNS & Sender Settings"
+          >
+            <Settings2 className="w-3.5 h-3.5 text-slate-500" />
+            <span>Sender Settings</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleTabClick('leads')}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm transition-all cursor-pointer active:scale-[0.98]"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>New Campaign</span>
+          </button>
+        </div>
       </div>
 
-      {/* ── Tab Bar + Status Pill (Icons and Names displayed together) ── */}
-      <div className="border-b border-slate-200 mb-6 pb-2">
-        <div className="flex items-center justify-between flex-wrap gap-3">
-
-          {/* Navigation Tabs with Visible Icon and Name */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-            {tabs.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => handleTabClick(tab.id)}
-                  className={cn(
-                    'relative flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer select-none',
-                    isActive
-                      ? 'text-blue-600 bg-blue-50/80 border border-blue-200 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 border border-transparent'
-                  )}
-                >
-                  <Icon className={cn('w-4 h-4 shrink-0', isActive ? 'text-blue-600' : 'text-slate-400')} />
-                  <span>{tab.label}</span>
-
-                  {/* Live status badge */}
-                  {'badge' in tab && tab.badge === 'Live' && (
-                    <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 ml-0.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                      Live
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Status Pill & Admin User-Wise Selector */}
-          <div className="flex items-center gap-2 shrink-0">
-            {isAdmin && (
-              <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-full px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs">
-                <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                <select
-                  value={selectedUserId}
-                  onChange={(e) => setSelectedUserId(e.target.value)}
-                  className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none cursor-pointer pr-1 max-w-[180px]"
-                  title="View Mail Sender user-wise (no combined admin stats)"
-                >
-                  <option value="">
-                    {userProfile?.email ? `${userProfile.email} (My Account)` : 'My Account'}
-                  </option>
-                  {usersList
-                    .filter((u: any) => {
-                      const uid = String(u._id || u.id || '');
-                      const myId = String(userProfile?.id || userProfile?._id || '');
-                      return uid && uid !== myId;
-                    })
-                    .map((u: any) => {
-                      const uid = String(u._id || u.id);
-                      const label = u.full_name ? `${u.full_name} (${u.email})` : u.email;
-                      return (
-                        <option key={uid} value={uid}>
-                          {label}
-                        </option>
-                      );
-                    })}
-                </select>
-              </div>
-            )}
-
-            <button
-              onClick={() => setActiveTab('smtp')}
-              className={cn(
-                'flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold transition-colors duration-150 shrink-0 cursor-pointer',
-                hasActiveSender
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
-                  : 'bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100'
-              )}
-              title="Manage SMTP senders"
-            >
-              <span
+      {/* MINIMAL PILL NAVIGATION BAR */}
+      <div className="bg-white border border-slate-200/70 rounded-2xl p-2.5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = tab.isWorkflowGroup
+              ? activeTab === 'leads' || activeTab === 'templates' || activeTab === 'campaigns'
+              : activeTab === tab.id;
+            return (
+              <button
+                key={tab.label}
+                onClick={() => handleTabClick(tab.id)}
                 className={cn(
-                  'w-1.5 h-1.5 rounded-full',
-                  hasActiveSender ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'
+                  'relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer select-none flex-none',
+                  isActive
+                    ? 'bg-blue-50 text-blue-700 border border-blue-200/80 ring-2 ring-blue-500/10'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
                 )}
-              />
-              {hasActiveSender
-                ? `${activeSenders.length} Active Sender${activeSenders.length > 1 ? 's' : ''}`
-                : 'Setup Required'}
+              >
+                <Icon className={cn('w-3.5 h-3.5 shrink-0', isActive ? 'text-blue-600' : 'text-slate-400')} />
+                <span>{tab.label}</span>
+
+                {'badge' in tab && tab.badge === 'Live' && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 ml-0.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    Live
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* FRIENDLY ONBOARDING BANNER WHEN NO SMTP SENDER IS ACTIVE */}
+      {!hasActiveSender && activeTab === 'dashboard' && (
+        <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="w-9 h-9 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <Server className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="text-xs sm:text-sm font-bold text-amber-950">Sender setup required before launching campaigns</p>
+              <p className="text-xs text-amber-800 mt-0.5">
+                Configure an active SMTP sender and verify your domain&apos;s SPF, DKIM, and DMARC records for reliable inbox delivery.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => router.push('/dashboard/settings?tab=email')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition-all cursor-pointer"
+            >
+              <span>Configure SMTP</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* ── Mandatory Workflow Progress Rail (Step 1 → Step 2 → Step 3 → Step 4) ── */}
-      {isWorkflowTab && (
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 mb-6 animate-in fade-in duration-150">
-          <div className="flex items-center justify-between flex-wrap gap-3">
-            <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar">
-              {WORKFLOW_STEPS.map((step, idx) => {
-                const isActive = step.id === activeTab;
-                const isStep1Done = selectedLeadsCount > 0;
-                const isStep2Done = isStep1Done && Boolean(selectedTemplateId);
-                const isStep3Done = isStep2Done && Boolean(typeof window !== 'undefined' && localStorage.getItem('email_active_campaign'));
-
-                // Sequential Lock rules
-                const isLocked =
-                  step.id === 'templates' ? !isStep1Done :
-                  step.id === 'campaigns' ? !isStep2Done :
-                  step.id === 'live' ? !isStep2Done : false;
-
-                const isCompleted =
-                  step.id === 'leads' ? isStep1Done :
-                  step.id === 'templates' ? isStep2Done :
-                  step.id === 'campaigns' ? isStep3Done : false;
-
-                return (
-                  <div key={step.id} className="flex items-center">
-                    <button
-                      onClick={() => handleTabClick(step.id)}
-                      className={cn(
-                        'flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all duration-150 cursor-pointer',
-                        isActive
-                          ? 'bg-blue-600 text-white shadow-xs'
-                          : isCompleted
-                          ? 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200'
-                          : isLocked
-                          ? 'bg-slate-100 text-slate-400 hover:bg-slate-200/80 cursor-not-allowed border border-slate-200'
-                          : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-                      )}
-                      title={isLocked ? 'This step is locked. Complete the previous steps first.' : step.label}
-                    >
-                      <span
-                        className={cn(
-                          'flex items-center justify-center w-4 h-4 rounded-full text-[10px] font-bold shrink-0',
-                          isActive
-                            ? 'bg-white/20 text-white'
-                            : isCompleted
-                            ? 'bg-emerald-600 text-white'
-                            : isLocked
-                            ? 'bg-slate-200 text-slate-500'
-                            : 'bg-slate-100 text-slate-600'
-                        )}
-                      >
-                        {isCompleted && !isActive ? (
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                        ) : isLocked ? (
-                          <Lock className="w-2.5 h-2.5" />
-                        ) : (
-                          step.stepNum
-                        )}
-                      </span>
-                      <span>{step.label}</span>
-                    </button>
-
-                    {idx < WORKFLOW_STEPS.length - 1 && (
-                      <div
-                        className={cn(
-                          'w-6 sm:w-10 h-0.5 mx-1 transition-colors duration-150',
-                          isCompleted ? 'bg-emerald-400' : 'bg-slate-200'
-                        )}
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Live workflow indicator */}
-            <div className="text-[11px] font-semibold text-slate-500 flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-              <span>
-                {activeTab === 'leads' && (selectedLeadsCount > 0 ? `${selectedLeadsCount.toLocaleString()} leads selected` : 'Step 1: Select leads to begin')}
-                {activeTab === 'templates' && (selectedTemplateId ? 'Step 2: Template selected' : 'Step 2: Choose a template')}
-                {activeTab === 'campaigns' && 'Step 3: Configure Campaign Wizard'}
-                {activeTab === 'live' && 'Step 4: Campaign Live Dispatch'}
-              </span>
-            </div>
-          </div>
-        </div>
+      {/* ── Guided 3-Step Campaign Setup (Visible on Analytics & Workflow Steps) ── */}
+      {(activeTab === 'dashboard' || activeTab === 'leads' || activeTab === 'templates' || activeTab === 'campaigns') && (
+        <GuidedCampaignStepper
+          activeStep={
+            activeTab === 'leads' || activeTab === 'templates' || activeTab === 'campaigns'
+              ? activeTab
+              : null
+          }
+          selectedLeadsCount={selectedLeadsCount}
+          selectedTemplateId={selectedTemplateId}
+          hasActiveCampaign={hasActiveCampaign}
+          hasActiveSender={hasActiveSender}
+          onSelectStep={(step) => handleTabClick(step)}
+          onConfigureSender={() => router.push('/dashboard/settings?tab=email')}
+        />
       )}
 
       {/* ── Main Content Area ── */}

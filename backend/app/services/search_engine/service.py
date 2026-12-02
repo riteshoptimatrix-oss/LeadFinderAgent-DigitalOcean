@@ -252,6 +252,7 @@ class SearchService:
                                 target_cap=target_cap,
                                 provider=active_provider,
                                 requested_provider=requested_provider,
+                                keyword=keyword,
                             )
 
                             if status == "DUPLICATE":

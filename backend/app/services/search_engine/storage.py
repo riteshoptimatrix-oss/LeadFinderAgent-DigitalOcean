@@ -158,7 +158,7 @@ class Storage:
         else:
             return "Small Cap"
 
-    async def save_lead(self, job_id: str, raw_data: dict, area: str = None, city: str = None, state: str = None, country: str = None, user_id: str = None, target_cap: str = "ALL", provider: str = "Google Maps", requested_provider: str = None) -> str:
+    async def save_lead(self, job_id: str, raw_data: dict, area: str = None, city: str = None, state: str = None, country: str = None, user_id: str = None, target_cap: str = "ALL", provider: str = "Google Maps", requested_provider: str = None, keyword: str = None) -> str:
         """
         Saves an extracted business lead to the database.
         Returns one of: "INSERTED", "DUPLICATE", "REJECTED_CAP", "REJECTED_TOLL_FREE", "ERROR".
@@ -236,6 +236,17 @@ class Storage:
                 (provider and "auto" in provider.lower())
             )
 
+            raw_category = (data.get("category") or "").strip()
+            clean_keyword = (keyword or data.get("search_keyword") or "").strip()
+            formatted_keyword = (
+                clean_keyword.title() if clean_keyword.islower() else clean_keyword
+            ) if clean_keyword else ""
+            effective_category = (
+                formatted_keyword
+                if formatted_keyword
+                else (raw_category if raw_category and raw_category.upper() != "UNCATEGORIZED" else None)
+            )
+
             # Map the parsed data to the Lead model schema
             lead_doc = {
                 "source_job_id": job_id,
@@ -246,7 +257,9 @@ class Storage:
                 "company_name": name,
                 "business_name": name,
                 "google_maps_url": data.get("url"),
-                "category": data.get("category"),
+                "category": effective_category,
+                "google_category": raw_category or None,
+                "search_keyword": clean_keyword or None,
                 "rating": data.get("rating"),
                 "reviews_count": data.get("reviews_count"),
                 "business_cap": business_cap,
@@ -281,8 +294,21 @@ class Storage:
                 query_to_run = {"$or": dup_conditions}
 
             # Fast deduplication check using covered projection (_id only)
-            existing = await db["leads"].find_one(query_to_run, projection={"_id": 1})
+            existing = await db["leads"].find_one(
+                query_to_run,
+                projection={"_id": 1, "category": 1, "search_keyword": 1},
+            )
             if existing:
+                # Heal legacy/uncategorized duplicate lead if we now have a search keyword/category
+                existing_cat = str(existing.get("category") or "").strip()
+                heal_fields = {}
+                if effective_category and (not existing_cat or existing_cat.upper() == "UNCATEGORIZED"):
+                    heal_fields["category"] = effective_category
+                if clean_keyword and not existing.get("search_keyword"):
+                    heal_fields["search_keyword"] = clean_keyword
+                if heal_fields:
+                    heal_fields["updated_at"] = datetime.now(timezone.utc)
+                    await db["leads"].update_one({"_id": existing["_id"]}, {"$set": heal_fields})
                 return "DUPLICATE"
 
             insert_res = await db["leads"].insert_one(lead_doc)

@@ -1,31 +1,68 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
-import { Mail, CheckCircle2, XCircle, Clock, Activity, Calendar, Eye, MousePointerClick, MessageSquareReply, PauseCircle, ArrowRight } from 'lucide-react';
-import { cn } from '@/src/lib/utils';
+import {
+  Mail,
+  CheckCircle2,
+  XCircle,
+  Clock,
+  Activity,
+  Calendar,
+  Eye,
+  MousePointerClick,
+  MessageSquareReply,
+  PauseCircle,
+  ArrowRight,
+  Info,
+  ShieldAlert,
+  Ban,
+  Send,
+} from 'lucide-react';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+} from 'recharts';
+
+const RANGE_OPTIONS = [
+  { label: '7D', days: 7 },
+  { label: '14D', days: 14 },
+  { label: '30D', days: 30 },
+  { label: '90D', days: 90 },
+];
 
 export default function EmailAnalyticsDashboard({ targetUserId }: { targetUserId?: string }) {
   const queryClient = useQueryClient();
+  const [days, setDays] = useState<number>(14);
+
   const { data: analytics, isLoading } = useQuery({
-    queryKey: ['email-ai-analytics', targetUserId || 'self'],
+    queryKey: ['email-ai-analytics', days, targetUserId || 'self'],
     queryFn: async () => {
       const res = await api.get('/email-ai/analytics', {
-        params: targetUserId ? { target_user_id: targetUserId } : undefined
+        params: {
+          days,
+          ...(targetUserId ? { target_user_id: targetUserId } : {}),
+        },
       });
       return res.data;
     },
-    refetchInterval: 4000 // Update every 4s for real-time live telemetry
+    refetchInterval: 6000,
   });
 
   const { data: trackingStats } = useQuery({
     queryKey: ['email-tracking-stats', targetUserId || 'self'],
     queryFn: async () => {
       const res = await api.get('/tracking/stats', {
-        params: targetUserId ? { target_user_id: targetUserId } : undefined
+        params: targetUserId ? { target_user_id: targetUserId } : undefined,
       });
       return res.data;
     },
-    refetchInterval: 10000
+    refetchInterval: 10000,
   });
 
   useEffect(() => {
@@ -39,187 +76,332 @@ export default function EmailAnalyticsDashboard({ targetUserId }: { targetUserId
 
   if (isLoading || !analytics) {
     return (
-      <div className="animate-pulse space-y-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="h-44 bg-slate-100 rounded-3xl border border-slate-200"></div>
-          <div className="h-44 bg-slate-100 rounded-3xl border border-slate-200"></div>
+      <div className="animate-pulse space-y-5">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="h-36 bg-slate-100 rounded-2xl border border-slate-200" />
+          <div className="h-36 bg-slate-100 rounded-2xl border border-slate-200" />
+          <div className="h-36 bg-slate-100 rounded-2xl border border-slate-200" />
         </div>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="h-24 bg-slate-100 rounded-2xl border border-slate-200"></div>
-          <div className="h-24 bg-slate-100 rounded-2xl border border-slate-200"></div>
-          <div className="h-24 bg-slate-100 rounded-2xl border border-slate-200"></div>
-          <div className="h-24 bg-slate-100 rounded-2xl border border-slate-200"></div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="h-24 bg-slate-100 rounded-2xl border border-slate-200" />
+          <div className="h-24 bg-slate-100 rounded-2xl border border-slate-200" />
+          <div className="h-24 bg-slate-100 rounded-2xl border border-slate-200" />
+          <div className="h-24 bg-slate-100 rounded-2xl border border-slate-200" />
         </div>
-        <div className="h-72 bg-slate-100 rounded-3xl border border-slate-200"></div>
+        <div className="h-72 bg-slate-100 rounded-2xl border border-slate-200" />
       </div>
     );
   }
 
-  const successRate = analytics?.success_rate != null ? Number(analytics.success_rate) : 0;
-  const avgSendTime = analytics?.avg_send_time != null ? Number(analytics.avg_send_time) : 0;
-  const totalSent = analytics?.total_sent != null ? Number(analytics.total_sent) : 0;
-  const totalFailed = analytics?.total_failed != null ? Number(analytics.total_failed) : 0;
+  const totalAttempted = Number(analytics.total_attempted ?? 0);
+  const acceptedByProvider = Number(analytics.accepted_by_provider ?? analytics.total_sent ?? 0);
+  const confirmedDelivered = Number(analytics.delivered ?? 0);
+  const deliveryConfirmed = Boolean(analytics.delivery_confirmation_supported);
+  const pendingCount = Number(analytics.pending ?? 0);
+  const totalBounced = Number(analytics.bounced ?? 0);
+  const hardBounced = Number(analytics.hard_bounced ?? 0);
+  const softBounced = Number(analytics.soft_bounced ?? 0);
+  const rejectedCount = Number(analytics.rejected ?? 0);
+  const failedCount = Number(analytics.failed ?? 0);
+
+  const acceptanceRate = Number(analytics.acceptance_rate ?? analytics.success_rate ?? 0);
+  const deliveryRate = analytics.delivery_rate != null ? Number(analytics.delivery_rate) : null;
+  const bounceRate = Number(analytics.bounce_rate ?? 0);
+  const avgSendTime = Number(analytics.avg_send_time ?? 0);
+  const definitions = analytics.definitions || {};
+  const trends: Array<any> = Array.isArray(analytics.daily_trends) ? analytics.daily_trends : [];
+  const hasTrendActivity = trends.some(
+    (d) => (d.accepted || 0) + (d.delivered || 0) + (d.bounced || 0) + (d.rejected || 0) + (d.failed || 0) > 0
+  );
 
   return (
-    <div className="space-y-6">
-      {/* Top Main Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm flex items-center justify-between overflow-hidden relative">
-          <div className="absolute right-0 top-0 w-32 h-32 bg-gradient-to-br from-indigo-50 to-indigo-100 rounded-full blur-3xl -mr-10 -mt-10"></div>
-          <div>
-            <div className="text-slate-400 font-bold uppercase tracking-wider text-xs mb-2">Total Emails Sent</div>
-            <div className="text-5xl font-black text-slate-900 tracking-tight">{totalSent.toLocaleString()}</div>
-            <div className={cn("mt-2 text-xs font-semibold flex items-center gap-1.5", totalSent > 0 ? "text-emerald-600" : "text-slate-400")}>
-              <CheckCircle2 className="w-4 h-4" /> {totalSent > 0 ? "Successfully Delivered & Inboxed" : "No campaign emails dispatched yet"}
+    <div className="space-y-5">
+      {/* Date Range Filter Bar */}
+      <div className="bg-white border border-slate-200/70 rounded-2xl px-5 py-3.5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900">Deliverability &amp; Event Telemetry</h3>
+          <p className="text-xs text-slate-500">
+            All rates and charts reflect persisted database events for the selected {days}-day window (UTC).
+          </p>
+        </div>
+        <div className="inline-flex items-center gap-1 bg-slate-50 p-1 rounded-full border border-slate-200/80">
+          {RANGE_OPTIONS.map((opt) => (
+            <button
+              key={opt.days}
+              type="button"
+              onClick={() => setDays(opt.days)}
+              className={`px-3 py-1 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                days === opt.days
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Primary KPI Cards with Documented Denominators */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {/* Card 1: Attempted & Accepted by Provider */}
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col justify-between gap-3">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+              Accepted by SMTP Relay
+              <span title={definitions.acceptance_rate || 'Emails accepted by the configured SMTP server (250 OK).'}>
+                <Info className="w-3.5 h-3.5 text-slate-400 cursor-help" />
+              </span>
+            </span>
+            <div className="w-8 h-8 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center">
+              <Send className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="p-4 bg-indigo-50 rounded-2xl">
-            <Mail className="w-10 h-10 text-indigo-600" />
+          <div>
+            <div className="text-3xl font-black text-slate-900 tracking-tight">
+              {acceptedByProvider.toLocaleString()}
+            </div>
+            <div className="mt-1.5 text-xs text-slate-500">
+              Out of <span className="font-semibold text-slate-700">{totalAttempted.toLocaleString()}</span> eligible attempts ({acceptanceRate.toFixed(1)}% relay acceptance)
+            </div>
           </div>
         </div>
 
-        <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm flex items-center justify-between relative overflow-hidden text-slate-900">
-          <div className="absolute right-0 top-0 w-32 h-32 bg-gradient-to-br from-blue-50 to-indigo-50 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
-          <div>
-            <div className="text-slate-400 font-bold uppercase tracking-wider text-xs mb-2">Delivery Success Rate</div>
-            <div className="text-5xl font-black text-slate-900 tracking-tight">{successRate.toFixed(1)}%</div>
-            <div className="mt-2 text-xs text-slate-500 font-medium">
-              {totalSent + totalFailed > 0 ? `Out of ${(totalSent + totalFailed).toLocaleString()} total processed` : 'No dispatches recorded'}
+        {/* Card 2: Confirmed Delivery Rate (never conflates SMTP acceptance with inbox delivery) */}
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col justify-between gap-3">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+              Confirmed Delivery Rate
+              <span title={definitions.delivery_rate}>
+                <Info className="w-3.5 h-3.5 text-slate-400 cursor-help" />
+              </span>
+            </span>
+            <div className="w-8 h-8 rounded-full bg-emerald-50 text-emerald-600 border border-emerald-100/80 flex items-center justify-center">
+              <CheckCircle2 className="w-3.5 h-3.5" />
             </div>
           </div>
+          <div>
+            {deliveryConfirmed && deliveryRate !== null ? (
+              <>
+                <div className="text-3xl font-black text-slate-900 tracking-tight">{deliveryRate.toFixed(1)}%</div>
+                <div className="mt-1.5 text-xs text-slate-500">
+                  {confirmedDelivered.toLocaleString()} confirmed / {totalAttempted.toLocaleString()} eligible attempts
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center gap-2">
+                  <span className="text-2xl font-black text-slate-800 tracking-tight">SMTP Only</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200/80">
+                    Webhook Needed
+                  </span>
+                </div>
+                <div className="mt-1.5 text-xs text-slate-500">
+                  Relay acceptance ({acceptanceRate.toFixed(1)}%) confirmed; inbox delivery requires ESP webhook.
+                </div>
+              </>
+            )}
+          </div>
+        </div>
 
-          <div className="relative">
-            <svg className="w-24 h-24 transform -rotate-90">
-              <circle className="text-slate-100" strokeWidth="8" stroke="currentColor" fill="transparent" r="40" cx="48" cy="48" />
-              <circle
-                className="text-indigo-600 transition-all duration-1000"
-                strokeWidth="8"
-                strokeDasharray={40 * 2 * Math.PI}
-                strokeDashoffset={40 * 2 * Math.PI - (Math.min(100, Math.max(0, successRate)) / 100) * 40 * 2 * Math.PI}
-                strokeLinecap="round"
-                stroke="currentColor"
-                fill="transparent"
-                r="40"
-                cx="48"
-                cy="48"
-              />
-            </svg>
-            <div className="absolute inset-0 flex items-center justify-center text-xs font-black text-slate-900">
-              {Math.round(successRate)}%
+        {/* Card 3: Bounce & Rejection Rate */}
+        <div className="bg-white p-5 rounded-2xl border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col justify-between gap-3">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+              Bounce Rate
+              <span title={definitions.bounce_rate}>
+                <Info className="w-3.5 h-3.5 text-slate-400 cursor-help" />
+              </span>
+            </span>
+            <div className="w-8 h-8 rounded-full bg-rose-50 text-rose-600 border border-rose-100/80 flex items-center justify-center">
+              <ShieldAlert className="w-3.5 h-3.5" />
+            </div>
+          </div>
+          <div>
+            <div className="text-3xl font-black text-slate-900 tracking-tight">{bounceRate.toFixed(1)}%</div>
+            <div className="mt-1.5 text-xs text-slate-500">
+              {totalBounced.toLocaleString()} bounced ({hardBounced} hard, {softBounced} soft) · {rejectedCount} rejected · {failedCount} failed
             </div>
           </div>
         </div>
       </div>
 
-      {/* Grid Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow">
-          <div className="flex items-center gap-2 text-slate-500 mb-2 font-semibold text-xs uppercase">
-            <Calendar className="w-4 h-4 text-blue-500" /> Today
+      {/* Granular Event Breakdown Grid */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+        <div className="bg-white p-4 rounded-2xl border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+          <div className="flex items-center gap-1.5 text-slate-500 text-[11px] font-bold uppercase">
+            <Calendar className="w-3.5 h-3.5 text-blue-500" /> Today
           </div>
-          <div className="text-2xl font-black text-slate-900">{analytics.messages_sent_today ?? 0}</div>
-          <div className="text-[11px] text-slate-400 mt-1">Real-time daily count</div>
+          <div className="text-xl font-black text-slate-900 mt-1">{analytics.messages_sent_today ?? 0}</div>
+          <div className="text-[11px] text-slate-400">Accepted today</div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow">
-          <div className="flex items-center gap-2 text-slate-500 mb-2 font-semibold text-xs uppercase">
-            <Activity className="w-4 h-4 text-indigo-500" /> This Week
+        <div className="bg-white p-4 rounded-2xl border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+          <div className="flex items-center gap-1.5 text-slate-500 text-[11px] font-bold uppercase">
+            <Activity className="w-3.5 h-3.5 text-indigo-500" /> Pending
           </div>
-          <div className="text-2xl font-black text-slate-900">{analytics.messages_sent_week ?? 0}</div>
-          <div className="text-[11px] text-slate-400 mt-1">Rolling 7-day volume</div>
+          <div className="text-xl font-black text-slate-900 mt-1">{pendingCount}</div>
+          <div className="text-[11px] text-slate-400">Queued / Sending</div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow">
-          <div className="flex items-center gap-2 text-rose-500 mb-2 font-semibold text-xs uppercase">
-            <XCircle className="w-4 h-4" /> Failures / Bounces
+        <div className="bg-white p-4 rounded-2xl border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+          <div className="flex items-center gap-1.5 text-rose-600 text-[11px] font-bold uppercase">
+            <XCircle className="w-3.5 h-3.5" /> Bounced
           </div>
-          <div className="text-2xl font-black text-slate-900">{totalFailed}</div>
-          <div className="text-[11px] text-slate-400 mt-1">Captured in Error Center</div>
+          <div className="text-xl font-black text-slate-900 mt-1">{totalBounced}</div>
+          <div className="text-[11px] text-slate-400">{hardBounced} hard / {softBounced} soft</div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow">
-          <div className="flex items-center gap-2 text-emerald-500 mb-2 font-semibold text-xs uppercase">
-            <Clock className="w-4 h-4" /> Avg Send Pacing
+        <div className="bg-white p-4 rounded-2xl border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+          <div className="flex items-center gap-1.5 text-amber-600 text-[11px] font-bold uppercase">
+            <Ban className="w-3.5 h-3.5" /> Rejected
           </div>
-          <div className="text-2xl font-black text-slate-900">{avgSendTime.toFixed(1)}s</div>
-          <div className="text-[11px] text-slate-400 mt-1">Human jitter delay</div>
+          <div className="text-xl font-black text-slate-900 mt-1">{rejectedCount}</div>
+          <div className="text-[11px] text-slate-400">Auth / policy block</div>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+          <div className="flex items-center gap-1.5 text-slate-600 text-[11px] font-bold uppercase">
+            <ShieldAlert className="w-3.5 h-3.5 text-rose-500" /> Failed
+          </div>
+          <div className="text-xl font-black text-slate-900 mt-1">{failedCount}</div>
+          <div className="text-[11px] text-slate-400">Network / config</div>
+        </div>
+
+        <div className="bg-white p-4 rounded-2xl border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+          <div className="flex items-center gap-1.5 text-emerald-600 text-[11px] font-bold uppercase">
+            <Clock className="w-3.5 h-3.5" /> Avg Pacing
+          </div>
+          <div className="text-xl font-black text-slate-900 mt-1">{avgSendTime.toFixed(1)}s</div>
+          <div className="text-[11px] text-slate-400">Per-message duration</div>
         </div>
       </div>
 
-      {/* E-Mail Tracker (Live) */}
-      <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm relative overflow-hidden">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+      {/* Dated Event Trend Chart */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Dated Dispatch &amp; Failure Trends ({days} Days)</h3>
+            <p className="text-xs text-slate-500">
+              Daily breakdown of SMTP accepted, confirmed delivered, bounced, rejected, and failed events.
+            </p>
+          </div>
+        </div>
+
+        {hasTrendActivity ? (
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={trends} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+                <XAxis
+                  dataKey="date"
+                  tick={{ fontSize: 11, fill: '#64748b' }}
+                  tickFormatter={(val: string) => val.slice(5)}
+                />
+                <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} />
+                <Tooltip
+                  contentStyle={{
+                    borderRadius: '12px',
+                    border: '1px solid #e2e8f0',
+                    fontSize: '12px',
+                  }}
+                />
+                <Legend wrapperStyle={{ fontSize: '12px' }} />
+                <Bar dataKey="accepted" name="Accepted" fill="#2563eb" radius={[4, 4, 0, 0]} />
+                {deliveryConfirmed && (
+                  <Bar dataKey="delivered" name="Delivered" fill="#10b981" radius={[4, 4, 0, 0]} />
+                )}
+                <Bar dataKey="bounced" name="Bounced" fill="#f43f5e" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="rejected" name="Rejected" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="failed" name="Failed" fill="#64748b" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        ) : (
+          <div className="h-44 rounded-xl bg-slate-50/70 border border-slate-200/70 flex flex-col items-center justify-center text-center px-4">
+            <Mail className="w-6 h-6 text-slate-400 mb-2" />
+            <p className="text-xs font-bold text-slate-700">No dated email events in the last {days} days</p>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Launch a campaign or expand the date range to view real dispatch telemetry.
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* E-Mail Engagement Tracker (Live) */}
+      <div className="bg-white p-5 rounded-2xl border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-indigo-50 rounded-xl border border-indigo-100">
-              <Mail className="w-5 h-5 text-indigo-600" />
+            <div className="w-9 h-9 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center shrink-0">
+              <Mail className="w-4 h-4" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="font-bold text-slate-900 text-base">E-Mail Tracker</h3>
+                <h3 className="font-bold text-slate-900 text-sm">Recipient Engagement Tracker</h3>
                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                   Live
                 </span>
               </div>
-              <p className="text-xs text-slate-400 mt-0.5">Real-time recipient engagement, opens, link clicks, and IMAP reply detection</p>
+              <p className="text-xs text-slate-500 mt-0.5">Opens (pixel estimate), link clicks, IMAP replies, and opt-outs</p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => window.dispatchEvent(new CustomEvent('change-tab', { detail: 'tracking' }))}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white transition-all cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white transition-all cursor-pointer shrink-0"
           >
             Open Full Email Tracking
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1.5">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/70">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
               <Eye className="w-4 h-4 text-emerald-600" /> Opened (Est.)
             </div>
             <div className="text-2xl font-black text-slate-900">
-              {(trackingStats?.total_opened ?? 0).toLocaleString()}
+              {(trackingStats?.total_opened ?? analytics.opened ?? 0).toLocaleString()}
             </div>
             <div className="text-[11px] text-emerald-600 font-semibold mt-0.5">
-              {trackingStats?.open_rate ?? 0}% open rate
+              {trackingStats?.open_rate ?? analytics.open_rate ?? 0}% open rate
             </div>
           </div>
 
-          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1.5">
+          <div className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/70">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
               <MousePointerClick className="w-4 h-4 text-blue-600" /> Link Clicks
             </div>
             <div className="text-2xl font-black text-slate-900">
-              {(trackingStats?.total_clicked ?? 0).toLocaleString()}
+              {(trackingStats?.total_clicked ?? analytics.clicked ?? 0).toLocaleString()}
             </div>
             <div className="text-[11px] text-blue-600 font-semibold mt-0.5">
               {trackingStats?.click_rate ?? 0}% click rate
             </div>
           </div>
 
-          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1.5">
-              <MessageSquareReply className="w-4 h-4 text-purple-600" /> Replies
+          <div className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/70">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
+              <MessageSquareReply className="w-4 h-4 text-indigo-600" /> Replies
             </div>
             <div className="text-2xl font-black text-slate-900">
-              {(trackingStats?.total_replied ?? 0).toLocaleString()}
+              {(trackingStats?.total_replied ?? analytics.replied ?? 0).toLocaleString()}
             </div>
-            <div className="text-[11px] text-purple-600 font-semibold mt-0.5">
-              {trackingStats?.reply_rate ?? 0}% reply rate
+            <div className="text-[11px] text-indigo-600 font-semibold mt-0.5">
+              {trackingStats?.reply_rate ?? analytics.reply_rate ?? 0}% reply rate
             </div>
           </div>
 
-          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1.5">
-              <PauseCircle className="w-4 h-4 text-amber-600" /> Follow-ups Paused
+          <div className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/70">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
+              <PauseCircle className="w-4 h-4 text-amber-600" /> Unsubscribed / Paused
             </div>
             <div className="text-2xl font-black text-slate-900">
-              {(trackingStats?.followups_paused ?? 0).toLocaleString()}
+              {(trackingStats?.followups_paused ?? analytics.unsubscribed ?? 0).toLocaleString()}
             </div>
             <div className="text-[11px] text-slate-500 mt-0.5">
-              Auto-paused on reply
+              Suppressed from follow-ups
             </div>
           </div>
         </div>

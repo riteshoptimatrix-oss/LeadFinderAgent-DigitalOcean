@@ -803,12 +803,14 @@ class AIAnalysisWorker:
                     cpu_usage = 0.0
                     memory_usage = 0.0
                 queue_size = max(0, int(total or 0) - int(completed_jobs or 0))
+                target_lead_ids = [str(lid) for lid in ([lead_id] + (job.get("linked_lead_ids") or [])) if lid]
                 payload = {
                     "type": event_type,
                     "event_type": legacy_type or event_type,
                     "queue_id": queue_id,
                     "job_id": str(job_id),
                     "lead_id": lead_id,
+                    "lead_ids": target_lead_ids,
                     "user_id": effective_user_id,
                     "assigned_to": assigned_to,
                     "assigned_user_email": assigned_user_email,
@@ -842,18 +844,22 @@ class AIAnalysisWorker:
                 # Persist live progress into MongoDB so leads table and drawer always share truth
                 try:
                     lead_status_label = "Completed" if status == "success" else ("Failed" if status == "failed" else "Running")
-                    target_lead_ids = [lead_id] + (job.get("linked_lead_ids") or [])
                     target_oids = [to_object_id(lid) for lid in target_lead_ids if lid]
+                    now_ts = datetime.now(timezone.utc)
                     if target_oids:
+                        set_fields = {
+                            "ai_analysis.progress": progress,
+                            "ai_analysis.stage": stage,
+                            "ai_analysis.analysis_status": lead_status_label,
+                            "ai_analysis.status": lead_status_label,
+                            "ai_analysis.updated_at": now_ts,
+                            "updated_at": now_ts,
+                        }
+                        if status == "running":
+                            set_fields["ai_analysis.error_message"] = None
                         await db["leads"].update_many(
                             {"_id": {"$in": target_oids}},
-                            {"$set": {
-                                "ai_analysis.progress": progress,
-                                "ai_analysis.stage": stage,
-                                "ai_analysis.analysis_status": lead_status_label,
-                                "ai_analysis.status": lead_status_label,
-                                "updated_at": datetime.now(timezone.utc),
-                            }}
+                            {"$set": set_fields},
                         )
                     await db["ai_analysis_jobs"].update_one(
                         {"_id": job_id},

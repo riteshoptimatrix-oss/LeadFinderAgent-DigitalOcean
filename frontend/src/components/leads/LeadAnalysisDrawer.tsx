@@ -284,7 +284,13 @@ export default function LeadAnalysisDrawer({
   if (!isOpen) return null;
 
   const displayName = lead?.name || lead?.business_name || 'Business Details';
-  const category = (lead?.category || 'REAL ESTATE').toUpperCase();
+  const rawCat = typeof lead?.category === 'string' ? lead.category.trim() : '';
+  const category = (
+    (rawCat && rawCat.toUpperCase() !== 'UNCATEGORIZED' ? rawCat : '') ||
+    lead?.search_keyword ||
+    lead?.keyword ||
+    'UNCATEGORIZED'
+  ).toUpperCase();
   const website = lead?.website || '';
   const aiScore = lead?.ai_score ?? ai.overall_score ?? ai.overall_ai_score ?? null;
   const leadScore = lead?.lead_score ?? 65;

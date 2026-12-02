@@ -244,13 +244,24 @@ export default function LeadDetailsPage() {
   // Active Main Tab
   const [activeTab, setActiveTab] = useState<"overview" | "audits" | "tech" | "crm" | "contacts">("overview");
   // Active Audit Subtab
-  const [auditSubTab, setAuditSubTab] = useState<"performance" | "security" | "seo" | "uiux" | "glossary">("performance");
+  const [auditSubTab, setAuditSubTab] = useState<"performance" | "security" | "seo" | "uiux">("performance");
+  const [glossaryOpen, setGlossaryOpen] = useState(false);
   // Recommendation priority filter
   const [recFilter, setRecFilter] = useState<string>("all");
 
   const [noteContent, setNoteContent] = useState("");
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [activeQueueId, setActiveQueueId] = useState<string | null>(null);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [duplicateDismissed, setDuplicateDismissed] = useState(false);
+  const [showStickyBar, setShowStickyBar] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setShowStickyBar(window.scrollY > 220);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   // Live WebSocket progress tracking
   const [liveProgress, setLiveProgress] = useState<{
@@ -423,6 +434,16 @@ export default function LeadDetailsPage() {
     onError: () => toast.error("Failed to update pipeline stage"),
   });
 
+  const lifecycleMutation = useMutation({
+    mutationFn: async (payload: { lifecycle_status?: string; verify_now?: boolean }) =>
+      api.patch(`/leads/${leadId}/lifecycle`, payload),
+    onSuccess: () => {
+      toast.success("Lead status & verification updated");
+      queryClient.invalidateQueries({ queryKey: ["lead", leadId] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.detail || "Failed to update lead status"),
+  });
+
   const noteMutation = useMutation({
     mutationFn: async (content: string) =>
       api.post(`/crm/activities`, { lead_id: leadId, activity_type: "Note Added", description: content }),
@@ -583,11 +604,41 @@ ${issues || "No critical issues detected."}
   const aiPhones = uniquePhones(asArray(aiMeta.phones));
   const aiAddresses = unique(asArray(aiMeta.addresses));
 
+  const isIndianPhone = (val: string): boolean => {
+    const compact = val.trim().replace(/[\s\-().]/g, "");
+    if (compact.startsWith("+")) return compact.startsWith("+91");
+    if (compact.startsWith("00")) return compact.startsWith("0091");
+    const digits = compact.replace(/\D/g, "");
+    if (digits.length === 12 && digits.startsWith("91") && /[6-9]/.test(digits[2])) return true;
+    if (digits.length === 11 && digits.startsWith("0") && /[6-9]/.test(digits[1])) return true;
+    if (digits.length === 10 && /[6-9]/.test(digits[0])) return true;
+    return false;
+  };
+
   const primaryEmail = asOptionalString(aiEmails[0] || cd.primary_email || profile.email);
-  const primaryPhone = asOptionalString(aiPhones[0] || cd.primary_phone || profile.phone);
   const allEmails = uniqueEmails([primaryEmail, ...aiEmails, ...asArray(cd.all_emails), ...asArray(cd.secondary_emails)]);
-  const allPhones = uniquePhones([primaryPhone, ...aiPhones, ...asArray(cd.secondary_phones)]);
-  const whatsapp = uniquePhones([...aiPhones, ...asArray(cd.whatsapp_numbers), primaryPhone]);
+  const allPhonesRaw = uniquePhones([
+    asOptionalString(profile.primary_phone),
+    asOptionalString(profile.phone),
+    asOptionalString(cd.primary_phone),
+    ...aiPhones,
+    ...asArray(cd.secondary_phones),
+  ]);
+  const allPhones = [
+    ...allPhonesRaw.filter(isIndianPhone),
+    ...allPhonesRaw.filter((p) => !isIndianPhone(p)),
+  ];
+  const primaryPhone = asOptionalString(allPhones[0]);
+  const whatsappRaw = uniquePhones([
+    primaryPhone,
+    asOptionalString(profile.whatsapp_number),
+    ...asArray(cd.whatsapp_numbers),
+    ...aiPhones,
+  ]);
+  const whatsapp = [
+    ...whatsappRaw.filter(isIndianPhone),
+    ...whatsappRaw.filter((p) => !isIndianPhone(p)),
+  ];
   const address = asOptionalString(aiAddresses[0] || cd.office_address || profile.address);
   const mapsUrl = asOptionalString(aiMeta.google_maps || cd.google_maps || profile.google_maps_url || profile.source_url);
 
@@ -617,7 +668,45 @@ ${issues || "No critical issues detected."}
   const overallGrade = getScoreGrade(overallScoreVal);
 
   return (
-    <div className="min-h-screen bg-slate-50/60 pb-16 pt-4 text-slate-800">
+    <div className="w-full space-y-5 pb-20 md:pb-12 text-slate-800">
+      {/* ── Sticky Mini Header on Scroll (Option 13-A) ── */}
+      {showStickyBar && (
+        <div className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-4 py-2.5 -mx-4 sm:-mx-6 shadow-2xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <Link
+              href={returnUrl}
+              className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 shrink-0"
+              title="Back to Leads"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </Link>
+            <span className="font-bold text-sm text-slate-900 truncate">{profile.name || "Untitled Lead"}</span>
+            <select
+              aria-label="Quick update lead status"
+              value={String((lead as AnyRecord)?.lifecycle_status || "discovered")}
+              onChange={(e) => lifecycleMutation.mutate({ lifecycle_status: e.target.value })}
+              className="hidden sm:block px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 capitalize cursor-pointer"
+            >
+              <option value="discovered">Discovered</option>
+              <option value="enriched">Enriched</option>
+              <option value="qualified">Qualified</option>
+              <option value="contacted">Contacted</option>
+              <option value="excluded">Excluded</option>
+            </select>
+          </div>
+          {isProfessional && (
+            <button
+              onClick={() => singleAnalysisMutation.mutate()}
+              disabled={singleAnalysisMutation.isPending}
+              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-60"
+            >
+              {singleAnalysisMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+              <span>{isAnalyzed ? "Re-run AI Analysis" : "Run AI Analysis"}</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* ── Active Live Analysis Drawer ── */}
       {activeQueueId && (
         <LeadAnalysisDrawer
@@ -634,27 +723,27 @@ ${issues || "No critical issues detected."}
         />
       )}
 
-      <div className="w-full space-y-6 pb-12">
+      <div className="w-full space-y-6">
         {/* ── Breadcrumb & Back Row ── */}
         <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
           <div className="flex items-center gap-2">
             <Link
               href={returnUrl}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-bold text-slate-700 shadow-sm transition hover:bg-slate-50 hover:text-blue-600"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3.5 py-2 text-[13px] font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 hover:text-blue-600"
             >
               <ArrowLeft className="w-3.5 h-3.5" /> Back to Leads
             </Link>
             <ChevronRight className="w-3.5 h-3.5 text-slate-300" />
             <span className="text-slate-400">Lead Detail</span>
             <ChevronRight className="w-3.5 h-3.5 text-slate-300" />
-            <span className="font-bold text-slate-800 truncate max-w-[220px]">{profile.name}</span>
+            <span className="font-semibold text-slate-800 truncate max-w-[220px]">{profile.name}</span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <span className="hidden sm:inline-block text-[11px] font-mono text-slate-400">ID: {leadId.slice(-8)}</span>
             <button
               onClick={() => refreshLeadQueries(leadId)}
-              className="p-1.5 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg text-slate-500 transition shadow-sm"
+              className="p-2 bg-white border border-slate-200/80 hover:bg-slate-50 rounded-xl text-slate-500 transition shadow-2xs cursor-pointer"
               title="Refresh lead data"
             >
               <RefreshCw className="w-3.5 h-3.5" />
@@ -662,18 +751,47 @@ ${issues || "No critical issues detected."}
           </div>
         </div>
 
-        {/* ── 1. COMMAND HERO HEADER ── */}
-        <div className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-7 shadow-[0_8px_30px_rgb(0,0,0,0.02)] space-y-6">
-          <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
+        {/* ── Actionable Duplicate Warning Banner (Option 11-A) ── */}
+        {Boolean((lead as AnyRecord)?.is_duplicate) && !duplicateDismissed && (
+          <div className="bg-amber-50/90 border border-amber-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs text-amber-900">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                <strong>Possible duplicate record</strong> (matched by {String((lead as AnyRecord)?.duplicate_reason || "contact details")}). Review before outreach.
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {Boolean((lead as AnyRecord)?.duplicate_of) && (
+                <Link
+                  href={`/dashboard/leads/detail?id=${String((lead as AnyRecord)?.duplicate_of)}`}
+                  className="px-3 py-1 rounded-lg bg-white border border-amber-300 text-xs font-semibold text-amber-800 hover:bg-amber-100/60 transition"
+                >
+                  View Original
+                </Link>
+              )}
+              <button
+                type="button"
+                onClick={() => setDuplicateDismissed(true)}
+                className="px-3 py-1 rounded-lg text-xs font-semibold text-amber-800 hover:bg-amber-100 transition cursor-pointer"
+              >
+                Keep Anyway
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ── 1. MINIMALISTIC HERO HEADER ── */}
+        <div className="bg-white rounded-2xl border border-slate-200/70 p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-5">
+          <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5">
             {/* Identity & Badges */}
-            <div className="flex items-start gap-4 sm:gap-5 min-w-0">
-              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-br from-indigo-500 via-violet-600 to-blue-600 text-white font-black text-2xl sm:text-3xl flex items-center justify-center shrink-0 shadow-md shadow-indigo-100 ring-4 ring-indigo-50">
+            <div className="flex items-start gap-4 min-w-0">
+              <div className="w-14 h-14 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 font-bold text-xl flex items-center justify-center shrink-0">
                 {(profile.name || "L").charAt(0).toUpperCase()}
               </div>
 
               <div className="min-w-0 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight break-words">
+                  <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight break-words">
                     {profile.name || "Untitled Lead"}
                   </h1>
 
@@ -715,9 +833,9 @@ ${issues || "No critical issues detected."}
 
                 {/* Subtitle Chips */}
                 <div className="flex flex-wrap items-center gap-y-2 gap-x-4 text-xs font-medium text-slate-500">
-                  {profile.category && (
+                  {(profile.category || (lead as AnyRecord)?.search_keyword || (lead as AnyRecord)?.keyword) && (
                     <span className="inline-flex items-center gap-1.5 bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg">
-                      <Building2 className="w-3.5 h-3.5 text-slate-500" /> {profile.category}
+                      <Building2 className="w-3.5 h-3.5 text-slate-500" /> {profile.category || String((lead as AnyRecord)?.search_keyword || (lead as AnyRecord)?.keyword)}
                     </span>
                   )}
 
@@ -745,14 +863,13 @@ ${issues || "No critical issues detected."}
               </div>
             </div>
 
-            {/* Header Actions Toolbar */}
-            <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto justify-end border-t lg:border-t-0 pt-4 lg:pt-0">
-              {/* Analyze / Re-analyze Button */}
+            {/* Minimal Header Actions Toolbar (Option 2-A) */}
+            <div className="flex items-center gap-2.5 w-full lg:w-auto justify-end border-t lg:border-t-0 pt-4 lg:pt-0 relative">
               {isProfessional ? (
                 <button
                   onClick={() => singleAnalysisMutation.mutate()}
                   disabled={singleAnalysisMutation.isPending}
-                  className="px-4 py-2.5 bg-gradient-to-r from-violet-600 via-indigo-600 to-blue-600 hover:from-violet-700 hover:to-indigo-700 text-white rounded-xl text-xs sm:text-sm font-bold shadow-md shadow-indigo-100 transition-all flex items-center gap-2 disabled:opacity-60 cursor-pointer"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[13.5px] font-semibold shadow-xs transition-all flex items-center gap-2 disabled:opacity-60 cursor-pointer"
                 >
                   {singleAnalysisMutation.isPending ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -767,64 +884,123 @@ ${issues || "No critical issues detected."}
                 </span>
               )}
 
-              {/* Copy Pitch / Audit Summary */}
-              <button
-                onClick={handleCopyPitchSummary}
-                className="px-3.5 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl text-xs sm:text-sm font-bold text-slate-700 transition shadow-sm flex items-center gap-1.5"
-                title="Copy client-ready pitch & audit summary"
-              >
-                <Share2 className="w-3.5 h-3.5 text-slate-500" />
-                <span className="hidden sm:inline">Copy Pitch</span>
-              </button>
-
-              {/* Quick Contact: Call */}
-              {primaryPhone && (
-                <a
-                  href={`tel:${primaryPhone}`}
-                  className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 rounded-xl transition shadow-sm"
-                  title={`Call ${primaryPhone}`}
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-expanded={headerMenuOpen}
+                  onClick={() => setHeaderMenuOpen((v) => !v)}
+                  className="px-3.5 py-2 bg-white border border-slate-200/80 hover:bg-slate-50 rounded-xl text-[13px] font-semibold text-slate-700 transition shadow-2xs flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Phone className="w-4 h-4" />
-                </a>
-              )}
+                  <span>Contact &amp; More</span>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                </button>
+                {headerMenuOpen && (
+                  <div className="absolute right-0 top-full mt-1.5 w-52 bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 z-30 space-y-0.5 text-xs">
+                    {primaryPhone && (
+                      <a
+                        href={`tel:${primaryPhone}`}
+                        onClick={() => setHeaderMenuOpen(false)}
+                        className="flex items-center gap-2 px-3 py-2 rounded-lg text-slate-700 hover:bg-slate-50 font-medium"
+                      >
+                        <Phone className="w-3.5 h-3.5 text-emerald-600" /> Call {primaryPhone}
+                      </a>
+                    )}
+                    {whatsapp[0] && (
+                      <a
+                        href={`https://wa.me/${whatsapp[0].replace(/[^0-9]/g, "")}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={() => setHeaderMenuOpen(false)}
+                        className="flex items-center gap-2 px-3 py-2 rounded-lg text-slate-700 hover:bg-slate-50 font-medium"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5 text-emerald-600" /> Chat on WhatsApp
+                      </a>
+                    )}
+                    {primaryEmail && (
+                      <a
+                        href={`mailto:${primaryEmail}`}
+                        onClick={() => setHeaderMenuOpen(false)}
+                        className="flex items-center gap-2 px-3 py-2 rounded-lg text-slate-700 hover:bg-slate-50 font-medium"
+                      >
+                        <Mail className="w-3.5 h-3.5 text-blue-600" /> Send Email
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        handleCopyPitchSummary();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-slate-700 hover:bg-slate-50 font-medium cursor-pointer text-left"
+                    >
+                      <Share2 className="w-3.5 h-3.5 text-slate-500" /> Copy Sales Pitch
+                    </button>
+                    <div className="border-t border-slate-100 my-1" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        setDeleteConfirmOpen(true);
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-rose-600 hover:bg-rose-50 font-semibold cursor-pointer text-left"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete Lead
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
 
-              {/* Quick Contact: WhatsApp */}
-              {whatsapp[0] && (
-                <a
-                  href={`https://wa.me/${whatsapp[0].replace(/[^0-9]/g, "")}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 rounded-xl transition shadow-sm"
-                  title="Chat on WhatsApp"
+          {/* Compact 1-Line Summary Strip (Option 4-A) */}
+          <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <span className="text-slate-400 font-medium">Stage:</span>
+                <select
+                  aria-label="Lead lifecycle status"
+                  value={String((lead as AnyRecord)?.lifecycle_status || "discovered")}
+                  onChange={(e) => lifecycleMutation.mutate({ lifecycle_status: e.target.value })}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 capitalize cursor-pointer"
                 >
-                  <MessageCircle className="w-4 h-4" />
-                </a>
-              )}
-
-              {/* Quick Contact: Email */}
-              {primaryEmail && (
-                <a
-                  href={`mailto:${primaryEmail}`}
-                  className="p-2.5 bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 rounded-xl transition shadow-sm"
-                  title={`Email ${primaryEmail}`}
+                  <option value="discovered">Discovered</option>
+                  <option value="enriched">Enriched</option>
+                  <option value="qualified">Qualified</option>
+                  <option value="contacted">Contacted</option>
+                  <option value="excluded">Excluded</option>
+                </select>
+              </div>
+              <span className="text-slate-200 hidden sm:inline">|</span>
+              <div className="text-slate-600">
+                <span className="text-slate-400">Source:</span>{" "}
+                <strong className="font-semibold text-slate-800">
+                  {String((lead as AnyRecord)?.source === "google_maps" ? "Google Maps" : ((lead as AnyRecord)?.is_auto_lead ? "Auto LeadFinder" : ((lead as AnyRecord)?.source || "Search")))}
+                </strong>
+              </div>
+              <span className="text-slate-200 hidden sm:inline">|</span>
+              <div className="flex items-center gap-1.5 text-slate-600">
+                <span className="text-slate-400">Verified:</span>
+                <span className={(lead as AnyRecord)?.last_verified_at ? "text-emerald-700 font-semibold" : "text-slate-500"}>
+                  {(lead as AnyRecord)?.last_verified_at ? new Date(String((lead as AnyRecord)?.last_verified_at)).toLocaleDateString() : "Not yet"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => lifecycleMutation.mutate({ verify_now: true })}
+                  disabled={lifecycleMutation.isPending}
+                  className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer ml-1"
                 >
-                  <Mail className="w-4 h-4" />
-                </a>
-              )}
+                  Mark Verified
+                </button>
+              </div>
+            </div>
 
-              {/* Delete Lead */}
-              <button
-                onClick={() => {
-                  if (confirm("Are you sure you want to permanently delete this lead?")) {
-                    deleteMutation.mutate();
-                  }
-                }}
-                disabled={deleteMutation.isPending}
-                className="p-2.5 bg-red-50 border border-red-200 text-red-600 hover:bg-red-100 rounded-xl transition shadow-sm"
-                title="Delete lead record"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
+            <div className="flex items-center gap-3">
+              <span className="px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200/80 font-semibold text-slate-700">
+                {Number((lead as AnyRecord)?.completeness_score || 0)}% Complete
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-blue-50/70 border border-blue-100 font-semibold text-blue-700">
+                Next: {String((lead as AnyRecord)?.next_action || "Review & qualify lead")}
+              </span>
             </div>
           </div>
 
@@ -889,30 +1065,30 @@ ${issues || "No critical issues detected."}
 
         {/* ── 2. LIVE ANALYSIS PROGRESS (Phase 7) ── */}
         {liveProgress && (
-          <div className="bg-gradient-to-r from-blue-500/10 via-indigo-500/10 to-violet-500/10 border border-indigo-200 rounded-3xl p-5 shadow-sm space-y-3">
+          <div className="bg-blue-50/70 border border-blue-200/80 rounded-2xl p-5 shadow-2xs space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="p-2 bg-indigo-600 text-white rounded-xl animate-pulse">
+                <div className="p-2 bg-blue-600 text-white rounded-xl animate-pulse">
                   <Activity className="w-4 h-4" />
                 </div>
                 <div>
                   <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                     <span>Live AI Stage: {liveProgress.stage || "Analyzing Website"}</span>
-                    <span className="text-indigo-600 font-mono">({Math.round(liveProgress.progress)}%)</span>
+                    <span className="text-blue-600 font-mono">({Math.round(liveProgress.progress)}%)</span>
                   </h4>
                   <p className="text-xs text-slate-500">
                     Elapsed: {liveProgress.elapsed}s · Worker status: {liveProgress.status}
                   </p>
                 </div>
               </div>
-              <span className="px-3 py-1 bg-white border border-indigo-200 rounded-full text-xs font-bold text-indigo-700 animate-pulse">
+              <span className="px-3 py-1 bg-white border border-blue-200 rounded-full text-xs font-bold text-blue-700 animate-pulse">
                 Analyzing Live
               </span>
             </div>
 
-            <div className="w-full bg-indigo-100/60 rounded-full h-2.5 overflow-hidden">
+            <div className="w-full bg-blue-100/70 rounded-full h-2 overflow-hidden">
               <div
-                className="bg-gradient-to-r from-indigo-600 to-violet-600 h-full rounded-full transition-all duration-500"
+                className="bg-blue-600 h-full rounded-full transition-all duration-500"
                 style={{ width: `${Math.max(4, Math.min(100, liveProgress.progress))}%` }}
               />
             </div>
@@ -923,7 +1099,7 @@ ${issues || "No critical issues detected."}
         {isAnalyzed ? (
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5 sm:gap-4">
             {/* Overall Score */}
-            <div className="col-span-2 sm:col-span-1 bg-white rounded-3xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
+            <div className="col-span-2 sm:col-span-1 bg-white rounded-2xl border border-slate-200/70 p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col justify-between">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Overall AI Score</span>
                 <span className={`px-2 py-0.5 rounded-lg text-xs font-extrabold ${overallGrade.bg} ${overallGrade.color} ${overallGrade.border} border`}>
@@ -943,7 +1119,7 @@ ${issues || "No critical issues detected."}
             </div>
 
             {/* Performance */}
-            <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
+            <div className="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col justify-between">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Performance</span>
                 <Gauge className="w-4 h-4 text-emerald-500" />
@@ -961,69 +1137,69 @@ ${issues || "No critical issues detected."}
             </div>
 
             {/* Security */}
-            <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
+            <div className="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col justify-between">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Security</span>
                 <ShieldCheck className="w-4 h-4 text-sky-500" />
               </div>
               <div className="my-3 flex items-baseline gap-2">
-                <span className="text-3xl sm:text-4xl font-black text-slate-900 font-mono tracking-tight">
+                <span className="text-3xl font-bold text-slate-900 font-mono tracking-tight">
                   {numericScore(secAudit.overallScore) ?? "—"}
                 </span>
                 <span className="text-xs text-slate-400 font-bold">/ 100</span>
               </div>
               <div className="text-[11px] font-semibold text-sky-700 flex items-center gap-1.5">
                 <Shield className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-                <span>SSL & Headers</span>
+                <span>{(numericScore(secAudit.overallScore) ?? 0) >= 80 ? "Strong" : "Needs Attention"} · SSL &amp; Safety</span>
               </div>
             </div>
 
             {/* SEO Intelligence */}
-            <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
+            <div className="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col justify-between">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">SEO Score</span>
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Search Visibility</span>
                 <Globe className="w-4 h-4 text-amber-500" />
               </div>
               <div className="my-3 flex items-baseline gap-2">
-                <span className="text-3xl sm:text-4xl font-black text-slate-900 font-mono tracking-tight">
+                <span className="text-3xl font-bold text-slate-900 font-mono tracking-tight">
                   {numericScore(seoAudit.overallScore) ?? "—"}
                 </span>
                 <span className="text-xs text-slate-400 font-bold">/ 100</span>
               </div>
               <div className="text-[11px] font-semibold text-amber-700 flex items-center gap-1.5">
                 <BarChart3 className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                <span>Search Visibility</span>
+                <span>{(numericScore(seoAudit.overallScore) ?? 0) >= 80 ? "Strong" : "Good"} · Google Ranking</span>
               </div>
             </div>
 
             {/* UI/UX & Mobile */}
-            <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
+            <div className="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col justify-between">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">UI / UX</span>
-                <Palette className="w-4 h-4 text-violet-500" />
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Mobile &amp; Layout</span>
+                <Palette className="w-4 h-4 text-blue-500" />
               </div>
               <div className="my-3 flex items-baseline gap-2">
-                <span className="text-3xl sm:text-4xl font-black text-slate-900 font-mono tracking-tight">
+                <span className="text-3xl font-bold text-slate-900 font-mono tracking-tight">
                   {numericScore(uiuxAudit.overallScore ?? aiMeta.ui_score) ?? "—"}
                 </span>
                 <span className="text-xs text-slate-400 font-bold">/ 100</span>
               </div>
-              <div className="text-[11px] font-semibold text-violet-700 flex items-center gap-1.5">
-                <Smartphone className="w-3.5 h-3.5 text-violet-600 shrink-0" />
-                <span>Layout & Mobile</span>
+              <div className="text-[11px] font-semibold text-blue-700 flex items-center gap-1.5">
+                <Smartphone className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                <span>{(numericScore(uiuxAudit.overallScore ?? aiMeta.ui_score) ?? 0) >= 80 ? "Strong" : "Needs Attention"} · Experience</span>
               </div>
             </div>
           </div>
         ) : (
-          <div className="bg-gradient-to-r from-indigo-500/10 via-purple-500/10 to-blue-500/10 border border-indigo-200/80 rounded-3xl p-6 sm:p-7 flex flex-col sm:flex-row items-center justify-between gap-6 shadow-sm">
+          <div className="bg-white border border-slate-200/70 rounded-2xl p-6 flex flex-col sm:flex-row items-center justify-between gap-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
             <div className="flex items-center gap-4 text-left">
-              <div className="w-14 h-14 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-md">
-                <Sparkles className="w-7 h-7" />
+              <div className="w-12 h-12 rounded-full bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shrink-0">
+                <Sparkles className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="text-lg font-bold text-slate-900">Unlock Complete AI Website Intelligence</h3>
-                <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-xl">
-                  Run an instant deep-crawl audit to uncover performance issues, vulnerabilities, SEO gaps, tech stack, and pitch-ready recommendations.
+                <h3 className="text-base font-bold text-slate-900">Website Analysis Not Run Yet</h3>
+                <p className="text-xs sm:text-sm text-slate-500 mt-0.5 max-w-xl">
+                  Click <strong>Run AI Analysis</strong> to check page speed, mobile friendliness, search visibility, and get ready-to-use sales talking points.
                 </p>
               </div>
             </div>
@@ -1031,36 +1207,24 @@ ${issues || "No critical issues detected."}
               <button
                 onClick={() => singleAnalysisMutation.mutate()}
                 disabled={singleAnalysisMutation.isPending}
-                className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl text-sm font-bold shadow-md transition-all flex items-center gap-2 shrink-0 cursor-pointer"
+                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-xs transition-all flex items-center gap-2 shrink-0 cursor-pointer"
               >
                 {singleAnalysisMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-                Analyze Website Now
+                Run AI Analysis
               </button>
             ) : null}
           </div>
         )}
 
-        {/* ── 4. WORKSPACE NAVIGATION TABS ── */}
-        <div className="flex border-b border-slate-200 gap-2 overflow-x-auto pb-px">
+        {/* ── 4. CLEAN UNDERLINE TABS (Option 5-A) ── */}
+        <div className="flex border-b border-slate-200 gap-6 overflow-x-auto">
           {[
             { id: "overview", label: "Overview & Insights", icon: <BarChart3 className="w-4 h-4" /> },
             {
               id: "audits",
-              label: "Diagnostic Audits",
+              label: "Website Audit",
               icon: <ShieldCheck className="w-4 h-4" />,
               badge: isAnalyzed ? "4" : undefined,
-            },
-            {
-              id: "tech",
-              label: "Tech Stack & Infra",
-              icon: <Code className="w-4 h-4" />,
-              badge: tech && Object.keys(tech).length > 0 ? "Active" : undefined,
-            },
-            {
-              id: "crm",
-              label: "CRM Activities & Notes",
-              icon: <Activity className="w-4 h-4" />,
-              badge: activities.length ? String(activities.length) : undefined,
             },
             {
               id: "contacts",
@@ -1068,25 +1232,35 @@ ${issues || "No critical issues detected."}
               icon: <User className="w-4 h-4" />,
               badge: String(allEmails.length + allPhones.length),
             },
+            {
+              id: "crm",
+              label: "Notes & Activity",
+              icon: <Activity className="w-4 h-4" />,
+              badge: activities.length ? String(activities.length) : undefined,
+            },
+            {
+              id: "tech",
+              label: "Tech Stack",
+              icon: <Code className="w-4 h-4" />,
+              badge: tech && Object.keys(tech).length > 0 ? "Active" : undefined,
+            },
           ].map((tab) => {
             const isActive = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id as any)}
-                className={`flex items-center gap-2 px-5 py-3 rounded-t-2xl font-bold text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer ${
-                  isActive
-                    ? "bg-white text-indigo-700 border-t-2 border-l border-r border-t-indigo-600 border-slate-200 shadow-sm"
-                    : "text-slate-500 hover:text-slate-800 hover:bg-slate-100/60"
-                }`}
+                className={`flex items-center gap-2 py-3 border-b-2 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${isActive
+                  ? "border-blue-600 text-blue-700"
+                  : "border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300"
+                  }`}
               >
                 {tab.icon}
                 <span>{tab.label}</span>
                 {tab.badge && (
                   <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-                      isActive ? "bg-indigo-100 text-indigo-700" : "bg-slate-200 text-slate-600"
-                    }`}
+                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${isActive ? "bg-blue-50 text-blue-700" : "bg-slate-100 text-slate-600"
+                      }`}
                   >
                     {tab.badge}
                   </span>
@@ -1096,7 +1270,162 @@ ${issues || "No critical issues detected."}
           })}
         </div>
 
-        {/* ── 5. TAB CONTENTS ── */}
+        {/* ── 5. 2-COLUMN WORKSPACE (Sticky Left Quick-Reach Sidebar + Right Main Content) ── */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Sticky Left Sidebar (Options 1-A, 9-A, 10-A) */}
+          <aside className="lg:col-span-4 lg:sticky lg:top-16 space-y-5">
+            {/* One-Click Contact Action Card */}
+            <div className="bg-white border border-slate-200/70 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Quick Contact</h3>
+                <span className="text-[11px] font-semibold text-slate-500">
+                  {Number((lead as AnyRecord)?.completeness_score || 0)}% Complete
+                </span>
+              </div>
+              <div className="p-4 space-y-2.5 text-xs">
+                {/* Phone */}
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50/80 border border-slate-200/60">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Phone className={`w-3.5 h-3.5 shrink-0 ${primaryPhone ? "text-emerald-600" : "text-slate-300"}`} />
+                    <span className="font-medium text-slate-800 truncate">
+                      {primaryPhone || <span className="text-slate-400">Phone missing (normal)</span>}
+                    </span>
+                  </div>
+                  {primaryPhone && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(primaryPhone, "sidebar-phone", "Phone copied")}
+                        className="p-1.5 rounded-lg hover:bg-white text-slate-500 cursor-pointer"
+                        title="Copy phone"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                      <a
+                        href={`tel:${primaryPhone}`}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                      >
+                        Call
+                      </a>
+                    </div>
+                  )}
+                </div>
+
+                {/* Email */}
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50/80 border border-slate-200/60">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Mail className={`w-3.5 h-3.5 shrink-0 ${primaryEmail ? "text-blue-600" : "text-slate-300"}`} />
+                    <span className="font-medium text-slate-800 truncate" title={primaryEmail || undefined}>
+                      {primaryEmail || <span className="text-slate-400">Email missing (enrichable)</span>}
+                    </span>
+                  </div>
+                  {primaryEmail && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(primaryEmail, "sidebar-email", "Email copied")}
+                        className="p-1.5 rounded-lg hover:bg-white text-slate-500 cursor-pointer"
+                        title="Copy email"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                      <a
+                        href={`mailto:${primaryEmail}`}
+                        className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                      >
+                        Email
+                      </a>
+                    </div>
+                  )}
+                </div>
+
+                {/* Website */}
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50/80 border border-slate-200/60">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Globe className={`w-3.5 h-3.5 shrink-0 ${websiteUrl ? "text-blue-600" : "text-slate-300"}`} />
+                    <span className="font-medium text-slate-800 truncate">
+                      {websiteUrl ? websiteUrl.replace(/^https?:\/\/(www\.)?/, "").split("?")[0] : <span className="text-slate-400">Website missing</span>}
+                    </span>
+                  </div>
+                  {websiteUrl && (
+                    <a
+                      href={websiteUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-semibold shrink-0"
+                    >
+                      Visit
+                    </a>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Always-Accessible Quick Follow-Up Note Box (Option 10-A) */}
+            <div className="bg-white border border-slate-200/70 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Quick Follow-Up Note</h3>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("crm")}
+                  className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
+                >
+                  History ({activities.length})
+                </button>
+              </div>
+              <div className="p-4 space-y-2.5">
+                <textarea
+                  value={noteContent}
+                  onChange={(e) => setNoteContent(e.target.value)}
+                  placeholder="Add a follow-up note, call outcome, or next step..."
+                  className="w-full h-24 p-3 bg-slate-50/80 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-500 focus:bg-white transition-all resize-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => noteContent.trim() && noteMutation.mutate(noteContent)}
+                  disabled={!noteContent.trim() || noteMutation.isPending}
+                  className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                >
+                  {noteMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                  Save Follow-Up Note
+                </button>
+              </div>
+            </div>
+
+            {/* Metrics Glossary Card (Moved below Quick Follow-Up Note) */}
+            <div className="bg-white border border-slate-200/70 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden">
+              <button
+                type="button"
+                aria-expanded={glossaryOpen}
+                onClick={() => setGlossaryOpen((v) => !v)}
+                className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-slate-50/70 transition cursor-pointer"
+              >
+                <div className="flex items-center gap-2">
+                  <HelpCircle className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-600">Metrics Glossary</span>
+                </div>
+                <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform ${glossaryOpen ? "rotate-180" : ""}`} />
+              </button>
+              {glossaryOpen && (
+                <div className="px-4 pb-4 pt-1 border-t border-slate-100 space-y-2.5 max-h-[420px] overflow-y-auto">
+                  <p className="text-[11px] text-slate-500">
+                    Definitions of industry standard Google Core Web Vitals and PageSpeed metrics.
+                  </p>
+                  {METRIC_DEFINITIONS.flatMap((g) => g.items).map((m) => (
+                    <div key={m.name} className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/60 space-y-0.5">
+                      <div className="text-xs font-bold text-slate-900">
+                        {m.name} <span className="text-[11px] font-medium text-slate-400">({m.fullName})</span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 leading-relaxed">{m.description}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </aside>
+
+          {/* Right Main Workspace */}
+          <div className="lg:col-span-8 min-w-0 space-y-6">
 
         {/* TAB 1: OVERVIEW & INSIGHTS */}
         {activeTab === "overview" && (
@@ -1192,9 +1521,8 @@ ${issues || "No critical issues detected."}
                       <button
                         key={lvl}
                         onClick={() => setRecFilter(lvl)}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-bold capitalize transition cursor-pointer ${
-                          recFilter === lvl ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500 hover:text-slate-800"
-                        }`}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold capitalize transition cursor-pointer ${recFilter === lvl ? "bg-white text-indigo-700 shadow-sm" : "text-slate-500 hover:text-slate-800"
+                          }`}
                       >
                         {lvl}
                       </button>
@@ -1412,11 +1740,10 @@ ${issues || "No critical issues detected."}
                   ].map((s) => (
                     <div
                       key={s.name}
-                      className={`p-2.5 rounded-xl border flex items-center justify-between text-xs font-semibold ${
-                        s.url
-                          ? "bg-white border-slate-200 text-slate-800 hover:border-indigo-300"
-                          : "bg-slate-50/60 border-slate-100 text-slate-400"
-                      }`}
+                      className={`p-2.5 rounded-xl border flex items-center justify-between text-xs font-semibold ${s.url
+                        ? "bg-white border-slate-200 text-slate-800 hover:border-indigo-300"
+                        : "bg-slate-50/60 border-slate-100 text-slate-400"
+                        }`}
                     >
                       <span className="truncate">{s.name}</span>
                       {s.url ? (
@@ -1438,22 +1765,20 @@ ${issues || "No critical issues detected."}
         {activeTab === "audits" && (
           <div className="space-y-6">
             {/* Audit Subtab Pills */}
-            <div className="flex flex-wrap gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-sm">
+            <div className="flex flex-wrap gap-2 bg-white p-2 rounded-2xl border border-slate-200/70 shadow-2xs">
               {[
                 { id: "performance", label: "Performance Audit", icon: <Gauge className="w-4 h-4" /> },
                 { id: "security", label: "Security & SSL Audit", icon: <ShieldCheck className="w-4 h-4" /> },
                 { id: "seo", label: "SEO Intelligence", icon: <Globe className="w-4 h-4" /> },
                 { id: "uiux", label: "UI / UX Intelligence", icon: <Palette className="w-4 h-4" /> },
-                { id: "glossary", label: "Metrics Glossary", icon: <HelpCircle className="w-4 h-4" /> },
               ].map((sub) => (
                 <button
                   key={sub.id}
                   onClick={() => setAuditSubTab(sub.id as any)}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
-                    auditSubTab === sub.id
-                      ? "bg-indigo-600 text-white shadow-sm"
-                      : "text-slate-600 hover:bg-slate-100"
-                  }`}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition cursor-pointer ${auditSubTab === sub.id
+                    ? "bg-blue-600 text-white shadow-2xs"
+                    : "text-slate-600 hover:bg-slate-100"
+                    }`}
                 >
                   {sub.icon}
                   <span>{sub.label}</span>
@@ -1508,27 +1833,6 @@ ${issues || "No critical issues detected."}
                       UI/UX evaluation not available yet.
                     </div>
                   )}
-                </div>
-              )}
-
-              {auditSubTab === "glossary" && (
-                <div className="space-y-6">
-                  <div>
-                    <h3 className="text-base font-bold text-slate-900">Performance & Diagnostic Metrics Reference</h3>
-                    <p className="text-xs text-slate-500 mt-1">
-                      Definitions of industry standard Google Core Web Vitals and PageSpeed metrics.
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {METRIC_DEFINITIONS.flatMap((g) => g.items).map((m) => (
-                      <div key={m.name} className="p-4 rounded-2xl bg-slate-50 border border-slate-100 space-y-1">
-                        <div className="text-sm font-bold text-slate-900">
-                          {m.name} <span className="text-xs font-semibold text-slate-400">({m.fullName})</span>
-                        </div>
-                        <p className="text-xs text-slate-600 leading-relaxed">{m.description}</p>
-                      </div>
-                    ))}
-                  </div>
                 </div>
               )}
             </div>
@@ -1740,9 +2044,8 @@ ${issues || "No critical issues detected."}
                 ].map((item) => (
                   <div
                     key={item.name}
-                    className={`p-3.5 rounded-2xl border flex items-center justify-between ${
-                      item.url ? "bg-white border-slate-200 shadow-sm" : "bg-slate-50 border-slate-100 opacity-60"
-                    }`}
+                    className={`p-3.5 rounded-2xl border flex items-center justify-between ${item.url ? "bg-white border-slate-200 shadow-sm" : "bg-slate-50 border-slate-100 opacity-60"
+                      }`}
                   >
                     <div>
                       <span className="text-xs font-bold text-slate-800 block">{item.name}</span>
@@ -1786,6 +2089,78 @@ ${issues || "No critical issues detected."}
               )}
             </div>
           </div>
+        )}
+          </div>
+        </div>
+      </div>
+
+      {/* ── In-App Delete Confirmation Modal (Option 14-A) ── */}
+      {deleteConfirmOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-lead-title"
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+            <h3 id="delete-lead-title" className="text-base font-bold text-slate-900">
+              Delete this lead?
+            </h3>
+            <p className="text-xs text-slate-500">
+              This will permanently remove <strong>{profile.name || "this business"}</strong> from your workspace. This action cannot be undone.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleteMutation.isPending}
+                onClick={() => deleteMutation.mutate()}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer disabled:opacity-50"
+              >
+                {deleteMutation.isPending ? "Deleting..." : "Confirm Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Floating Mobile Bottom Action Bar (Option 15-A) ── */}
+      <div className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 px-3 py-2.5 flex items-center justify-around gap-2 shadow-lg">
+        {primaryPhone ? (
+          <a
+            href={`tel:${primaryPhone}`}
+            className="flex-1 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+          >
+            <Phone className="w-3.5 h-3.5" /> Call
+          </a>
+        ) : (
+          <span className="flex-1 py-2 rounded-xl bg-slate-100 text-slate-400 text-xs font-semibold text-center">No Phone</span>
+        )}
+        {primaryEmail ? (
+          <a
+            href={`mailto:${primaryEmail}`}
+            className="flex-1 py-2 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 text-xs font-semibold flex items-center justify-center gap-1.5"
+          >
+            <Mail className="w-3.5 h-3.5" /> Email
+          </a>
+        ) : (
+          <span className="flex-1 py-2 rounded-xl bg-slate-100 text-slate-400 text-xs font-semibold text-center">No Email</span>
+        )}
+        {isProfessional && (
+          <button
+            type="button"
+            onClick={() => singleAnalysisMutation.mutate()}
+            disabled={singleAnalysisMutation.isPending}
+            className="flex-1 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+          >
+            <Sparkles className="w-3.5 h-3.5" /> Analyze
+          </button>
         )}
       </div>
     </div>

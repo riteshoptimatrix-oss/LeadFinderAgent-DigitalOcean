@@ -1,120 +1,434 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 import { getWebSocketUrl } from '@/src/lib/wsUrl';
-import { Loader2, ArrowLeft, Download, Trash2, Search, Filter, ChevronLeft, ChevronRight, CheckSquare, Square } from 'lucide-react';
+import { toast } from 'sonner';
+import { useAuthStore } from '@/src/features/auth/store';
+import {
+  Loader2,
+  ArrowLeft,
+  Trash2,
+  Search,
+  Filter,
+  ChevronLeft,
+  ChevronRight,
+  CheckSquare,
+  Square,
+  Eye,
+  Calendar,
+  X,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  Clock,
+  MapPin,
+  Layers,
+} from 'lucide-react';
 import Link from 'next/link';
+
+type NormalizedStatusKey =
+  | 'COMPLETED'
+  | 'PARTIAL'
+  | 'FAILED'
+  | 'PROCESSING'
+  | 'PENDING'
+  | 'CANCELLED';
+
+interface StatusMeta {
+  key: NormalizedStatusKey;
+  label: string;
+  badgeClass: string;
+  dotClass: string;
+}
+
+const STATUS_META_MAP: Record<NormalizedStatusKey, StatusMeta> = {
+  COMPLETED: {
+    key: 'COMPLETED',
+    label: 'Completed',
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200/80',
+    dotClass: 'bg-emerald-500',
+  },
+  PARTIAL: {
+    key: 'PARTIAL',
+    label: 'Partial Results',
+    badgeClass: 'bg-amber-50 text-amber-700 border-amber-200/80',
+    dotClass: 'bg-amber-500',
+  },
+  FAILED: {
+    key: 'FAILED',
+    label: 'Failed',
+    badgeClass: 'bg-rose-50 text-rose-700 border-rose-200/80',
+    dotClass: 'bg-rose-500',
+  },
+  PROCESSING: {
+    key: 'PROCESSING',
+    label: 'Processing',
+    badgeClass: 'bg-blue-50 text-blue-700 border-blue-200/80',
+    dotClass: 'bg-blue-500 animate-pulse',
+  },
+  PENDING: {
+    key: 'PENDING',
+    label: 'Pending',
+    badgeClass: 'bg-slate-100 text-slate-600 border-slate-200/80',
+    dotClass: 'bg-slate-400',
+  },
+  CANCELLED: {
+    key: 'CANCELLED',
+    label: 'Cancelled',
+    badgeClass: 'bg-slate-100 text-slate-600 border-slate-200/80',
+    dotClass: 'bg-slate-400',
+  },
+};
+
+function getJobId(job: any): string {
+  return String(job?._id || job?.id || job?.job_id || '');
+}
+
+function getCollectedCount(job: any): number {
+  return Number(job?.actual_collected ?? job?.completed_leads ?? job?.total_leads ?? 0);
+}
+
+function getTargetCount(job: any): number | null {
+  const raw = job?.requested_target ?? job?.limit ?? job?.max_leads;
+  if (raw === undefined || raw === null || raw === '') return null;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : null;
+}
+
+function getNormalizedStatus(job: any): StatusMeta {
+  const rawStatus = String(job?.status || 'PENDING').toUpperCase();
+  const collected = getCollectedCount(job);
+  const target = getTargetCount(job);
+
+  if (rawStatus === 'RUNNING' || rawStatus === 'PROCESSING') {
+    return STATUS_META_MAP.PROCESSING;
+  }
+  if (rawStatus === 'PENDING' || rawStatus === 'QUEUED') {
+    return STATUS_META_MAP.PENDING;
+  }
+  if (rawStatus === 'PARTIALLY_COMPLETED') {
+    return STATUS_META_MAP.PARTIAL;
+  }
+  if (rawStatus === 'COMPLETED') {
+    const isPartial =
+      Boolean(job?.source_exhausted) ||
+      (target !== null && target > 0 && collected < target);
+    return isPartial ? STATUS_META_MAP.PARTIAL : STATUS_META_MAP.COMPLETED;
+  }
+  if (rawStatus === 'STOPPED') {
+    return collected > 0 ? STATUS_META_MAP.PARTIAL : STATUS_META_MAP.CANCELLED;
+  }
+  if (rawStatus === 'FAILED') {
+    return collected > 0 ? STATUS_META_MAP.PARTIAL : STATUS_META_MAP.FAILED;
+  }
+  if (rawStatus === 'CANCELLED' || rawStatus === 'TIMEOUT') {
+    return collected > 0 ? STATUS_META_MAP.PARTIAL : STATUS_META_MAP.CANCELLED;
+  }
+
+  return STATUS_META_MAP.PENDING;
+}
+
+function getLocationLabel(job: any): string {
+  const parts = [job?.city, job?.state, job?.country].filter(Boolean);
+  return parts.length > 0 ? parts.join(', ') : 'Any Location';
+}
+
+function getSearchName(job: any): string {
+  const explicitName = job?.search_name || job?.name || job?.title;
+  if (explicitName && String(explicitName).trim()) {
+    return String(explicitName).trim();
+  }
+  const keyword = job?.keyword ? String(job.keyword).trim() : 'Lead Search';
+  const location = [job?.city, job?.state, job?.country].filter(Boolean).join(', ');
+  return location ? `${keyword} in ${location}` : keyword;
+}
+
+function formatTimestamp(value?: string | null): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(date);
+}
+
+function formatDuration(seconds?: number | null): string {
+  if (seconds === undefined || seconds === null || Number.isNaN(Number(seconds))) {
+    return '—';
+  }
+  const totalSec = Math.max(0, Math.floor(Number(seconds)));
+  if (totalSec < 60) return `${totalSec}s`;
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  if (mins < 60) return `${mins}m ${secs}s`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return `${hrs}h ${remMins}m`;
+}
 
 export default function SearchHistoryPage() {
   const queryClient = useQueryClient();
-  
-  // State for advanced table
+  const currentUser = useAuthStore((state) => state.user);
+
+  const canDeleteJob = (job: any): boolean => {
+    if (!currentUser) return false;
+    if (String(currentUser.role || '').toUpperCase() === 'ADMIN') return true;
+    if (!job?.user_id) return true;
+    return String(job.user_id) === String(currentUser.id);
+  };
+
+  // Table & filter state
   const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize] = useState(10);
   const [keyword, setKeyword] = useState('');
   const [status, setStatus] = useState('ALL');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [sortBy, setSortBy] = useState('started_at');
   const [sortOrder, setSortOrder] = useState(-1);
-  
+
   const [selectedJobs, setSelectedJobs] = useState<Set<string>>(new Set());
   const [deletingJobId, setDeletingJobId] = useState<string | null>(null);
 
+  const needsClientSideFilter =
+    Boolean(dateFrom) || Boolean(dateTo) || status === 'PARTIAL';
+
+  // Fetch main table data using existing /search/history endpoint
   const { data, isLoading } = useQuery({
-    queryKey: ['searchHistory', page, pageSize, keyword, status, sortBy, sortOrder],
+    queryKey: [
+      'searchHistory',
+      needsClientSideFilter ? 'all' : page,
+      needsClientSideFilter ? 200 : pageSize,
+      keyword,
+      status === 'PARTIAL' ? 'ALL' : status,
+      sortBy,
+      sortOrder,
+    ],
     queryFn: async () => {
       const res = await api.get('/search/history', {
         params: {
-          skip: page * pageSize,
-          limit: pageSize,
-          keyword: keyword || undefined,
-          status: status || undefined,
+          skip: needsClientSideFilter ? 0 : page * pageSize,
+          limit: needsClientSideFilter ? 200 : pageSize,
+          keyword: keyword.trim() || undefined,
+          status: status === 'PARTIAL' || status === 'ALL' ? undefined : status,
           sort_by: sortBy,
           sort_order: sortOrder,
-        }
+        },
       });
       return res.data;
-    }
+    },
   });
 
-  const jobs = data?.data || [];
-  const total = data?.total || 0;
-  const totalPages = Math.ceil(total / pageSize);
+  // Fetch summary counts from existing endpoint without inventing statistics
+  const { data: summaryData } = useQuery({
+    queryKey: ['searchHistorySummary'],
+    queryFn: async () => {
+      const res = await api.get('/search/history', {
+        params: {
+          skip: 0,
+          limit: 200,
+          sort_by: 'started_at',
+          sort_order: -1,
+        },
+      });
+      return res.data;
+    },
+  });
 
-  // Phase 5: Real-time UI updates for active jobs without polling
+  const summaryStats = useMemo(() => {
+    const allJobs: any[] = summaryData?.data || [];
+    const totalCount = summaryData?.total ?? allJobs.length;
+    let completed = 0;
+    let partial = 0;
+    let failed = 0;
+
+    allJobs.forEach((job) => {
+      const meta = getNormalizedStatus(job);
+      if (meta.key === 'COMPLETED') completed += 1;
+      else if (meta.key === 'PARTIAL') partial += 1;
+      else if (meta.key === 'FAILED') failed += 1;
+    });
+
+    return {
+      total: totalCount,
+      completed,
+      partial,
+      failed,
+    };
+  }, [summaryData]);
+
+  const rawJobs: any[] = data?.data || [];
+
+  const filteredJobs = useMemo(() => {
+    if (!needsClientSideFilter) return rawJobs;
+
+    const fromTime = dateFrom ? new Date(`${dateFrom}T00:00:00`).getTime() : null;
+    const toTime = dateTo ? new Date(`${dateTo}T23:59:59.999`).getTime() : null;
+
+    return rawJobs.filter((job) => {
+      if (status === 'PARTIAL' && getNormalizedStatus(job).key !== 'PARTIAL') {
+        return false;
+      }
+      if (fromTime !== null || toTime !== null) {
+        const rawTs = job?.started_at || job?.created_at;
+        if (!rawTs) return false;
+        const jobTime = new Date(rawTs).getTime();
+        if (Number.isNaN(jobTime)) return false;
+        if (fromTime !== null && jobTime < fromTime) return false;
+        if (toTime !== null && jobTime > toTime) return false;
+      }
+      return true;
+    });
+  }, [rawJobs, needsClientSideFilter, status, dateFrom, dateTo]);
+
+  const total = needsClientSideFilter ? filteredJobs.length : (data?.total || 0);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const jobs = useMemo(() => {
+    if (!needsClientSideFilter) return filteredJobs;
+    return filteredJobs.slice(page * pageSize, (page + 1) * pageSize);
+  }, [filteredJobs, needsClientSideFilter, page, pageSize]);
+
+  const hasActiveFilters =
+    Boolean(keyword.trim()) || status !== 'ALL' || Boolean(dateFrom) || Boolean(dateTo);
+
+  const clearFilters = () => {
+    setKeyword('');
+    setStatus('ALL');
+    setDateFrom('');
+    setDateTo('');
+    setPage(0);
+  };
+
+  // Real-time UI updates for active jobs without polling
+  const activeJobSignature = jobs
+    .filter((j: any) => ['RUNNING', 'PENDING', 'PROCESSING'].includes(String(j.status || '').toUpperCase()))
+    .map((j: any) => `${getJobId(j)}-${j.status}`)
+    .join(',');
+
   useEffect(() => {
-    const activeJobs = jobs.filter((j: any) => ['RUNNING', 'PENDING'].includes(j.status));
+    const activeJobs = jobs.filter((j: any) =>
+      ['RUNNING', 'PENDING', 'PROCESSING'].includes(String(j.status || '').toUpperCase())
+    );
     if (activeJobs.length === 0) return;
 
     const sockets: WebSocket[] = [];
+    const currentQueryKey = [
+      'searchHistory',
+      needsClientSideFilter ? 'all' : page,
+      needsClientSideFilter ? 200 : pageSize,
+      keyword,
+      status === 'PARTIAL' ? 'ALL' : status,
+      sortBy,
+      sortOrder,
+    ];
 
     activeJobs.forEach((job: any) => {
-      const jobId = job._id || job.id;
+      const jobId = getJobId(job);
       if (!jobId) return;
-      
+
       const finalWsUrl = getWebSocketUrl(`/api/v1/ws/search/${jobId}`);
       const ws = new WebSocket(finalWsUrl);
-      
+
       ws.onmessage = (event) => {
         try {
           const payload = JSON.parse(event.data);
           const type = payload.event_type || payload.type;
-          
+
           if (!type || type === 'heartbeat' || type === 'LOG') return;
 
-          queryClient.setQueryData(
-            ['searchHistory', page, pageSize, keyword, status, sortBy, sortOrder],
-            (oldData: any) => {
-              if (!oldData || !oldData.data) return oldData;
-              
-              let changed = false;
-              const newJobs = oldData.data.map((j: any) => {
-                if ((j._id || j.id) === jobId) {
-                  const updated = { ...j };
-                  if (type === 'new_lead' && payload.total_saved !== undefined) {
-                    updated.total_leads = payload.total_saved;
-                    changed = true;
-                  }
-                  if (type === 'SEARCH_PROGRESS' && payload.data) {
-                    if (payload.data.status !== undefined) updated.status = payload.data.status;
-                    if (payload.data.elapsed_time !== undefined) updated.duration_seconds = Math.floor(payload.data.elapsed_time);
-                    if (payload.data.businesses_found !== undefined) updated.total_leads = payload.data.businesses_found;
-                    changed = true;
-                  }
-                  if (type === 'SEARCH_COMPLETED') {
-                    updated.status = 'COMPLETED';
-                    if (payload.data?.actual_collected !== undefined) updated.actual_collected = payload.data.actual_collected;
-                    if (payload.data?.requested_target !== undefined) updated.requested_target = payload.data.requested_target;
-                    if (payload.data?.businesses_found !== undefined) updated.total_leads = payload.data.businesses_found;
-                    changed = true;
-                    // API invalidation to lock in the final state
-                    setTimeout(() => queryClient.invalidateQueries({ queryKey: ['searchHistory'] }), 1000);
-                  }
-                  if (type === 'SEARCH_FAILED') {
-                    updated.status = 'FAILED';
-                    changed = true;
-                  }
-                  return updated;
+          queryClient.setQueryData(currentQueryKey, (oldData: any) => {
+            if (!oldData || !oldData.data) return oldData;
+
+            let changed = false;
+            const newJobs = oldData.data.map((j: any) => {
+              if (getJobId(j) === jobId) {
+                const updated = { ...j };
+                if (type === 'new_lead' && payload.total_saved !== undefined) {
+                  updated.total_leads = payload.total_saved;
+                  updated.actual_collected = payload.total_saved;
+                  changed = true;
                 }
-                return j;
-              });
-              
-              return changed ? { ...oldData, data: newJobs } : oldData;
-            }
-          );
-        } catch (err) {
-          // ignore parse errors
+                if (type === 'SEARCH_PROGRESS' && payload.data) {
+                  if (payload.data.status !== undefined) updated.status = payload.data.status;
+                  if (payload.data.elapsed_time !== undefined) {
+                    updated.duration_seconds = Math.floor(payload.data.elapsed_time);
+                  }
+                  if (payload.data.businesses_found !== undefined) {
+                    updated.total_leads = payload.data.businesses_found;
+                    updated.actual_collected = payload.data.businesses_found;
+                  }
+                  changed = true;
+                }
+                if (type === 'SEARCH_COMPLETED') {
+                  updated.status = payload.data?.status || 'COMPLETED';
+                  if (payload.data?.actual_collected !== undefined) {
+                    updated.actual_collected = payload.data.actual_collected;
+                  }
+                  if (payload.data?.requested_target !== undefined) {
+                    updated.requested_target = payload.data.requested_target;
+                  }
+                  if (payload.data?.businesses_found !== undefined) {
+                    updated.total_leads = payload.data.businesses_found;
+                  }
+                  if (payload.data?.source_exhausted !== undefined) {
+                    updated.source_exhausted = payload.data.source_exhausted;
+                  }
+                  changed = true;
+                  setTimeout(() => {
+                    queryClient.invalidateQueries({ queryKey: ['searchHistory'] });
+                    queryClient.invalidateQueries({ queryKey: ['searchHistorySummary'] });
+                  }, 1000);
+                }
+                if (type === 'SEARCH_FAILED') {
+                  updated.status = 'FAILED';
+                  changed = true;
+                  setTimeout(() => {
+                    queryClient.invalidateQueries({ queryKey: ['searchHistorySummary'] });
+                  }, 1000);
+                }
+                if (type === 'job_stopped') {
+                  updated.status = 'STOPPED';
+                  changed = true;
+                  setTimeout(() => {
+                    queryClient.invalidateQueries({ queryKey: ['searchHistorySummary'] });
+                  }, 1000);
+                }
+                return updated;
+              }
+              return j;
+            });
+
+            return changed ? { ...oldData, data: newJobs } : oldData;
+          });
+        } catch {
+          // Ignore malformed WS payloads
         }
       };
-      
+
       sockets.push(ws);
     });
 
     return () => {
-      sockets.forEach(ws => ws.close());
+      sockets.forEach((ws) => ws.close());
     };
-  }, [jobs.map((j: any) => `${j._id}-${j.status}`).join(','), page, pageSize, keyword, status, sortBy, sortOrder, queryClient]);
+  }, [
+    activeJobSignature,
+    page,
+    pageSize,
+    keyword,
+    status,
+    sortBy,
+    sortOrder,
+    needsClientSideFilter,
+    queryClient,
+  ]);
 
   const deleteMutation = useMutation({
     mutationFn: async (jobId: string) => {
@@ -122,12 +436,13 @@ export default function SearchHistoryPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['searchHistory'] });
+      queryClient.invalidateQueries({ queryKey: ['searchHistorySummary'] });
       setDeletingJobId(null);
     },
     onError: () => {
       setDeletingJobId(null);
       alert('Failed to delete job.');
-    }
+    },
   });
 
   const bulkDeleteMutation = useMutation({
@@ -136,8 +451,9 @@ export default function SearchHistoryPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['searchHistory'] });
+      queryClient.invalidateQueries({ queryKey: ['searchHistorySummary'] });
       setSelectedJobs(new Set());
-    }
+    },
   });
 
   const handleSort = (column: string) => {
@@ -147,6 +463,7 @@ export default function SearchHistoryPage() {
       setSortBy(column);
       setSortOrder(-1);
     }
+    setPage(0);
   };
 
   const handleSelect = (id: string) => {
@@ -160,16 +477,21 @@ export default function SearchHistoryPage() {
   };
 
   const handleSelectAll = () => {
-    if (selectedJobs.size === jobs.length) {
+    const visibleIds = jobs.map((j: any) => getJobId(j)).filter(Boolean);
+    const allVisibleSelected =
+      visibleIds.length > 0 && visibleIds.every((id) => selectedJobs.has(id));
+    if (allVisibleSelected) {
       setSelectedJobs(new Set());
     } else {
-      setSelectedJobs(new Set(jobs.map((j: any) => j._id)));
+      setSelectedJobs(new Set(visibleIds));
     }
   };
 
   const exportExcelAndDownload = async (jobId: string) => {
     const res = await api.get(`/search/${jobId}/export`, { responseType: 'blob' });
-    const blob = new Blob([res.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const blob = new Blob([res.data], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -180,32 +502,45 @@ export default function SearchHistoryPage() {
     URL.revokeObjectURL(url);
   };
 
-  const handleDeleteWithExport = async (jobId: string) => {
+  const handleDeleteWithExport = async (job: any) => {
+    if (!canDeleteJob(job)) {
+      toast.error('Only the job owner or an admin can delete this search.');
+      return;
+    }
+    const jobId = getJobId(job);
     setDeletingJobId(jobId);
     try {
-      // Step 1 & 2: Generate and Download Excel Backup automatically
       await exportExcelAndDownload(jobId);
-      
-      // Step 3: Show confirmation dialog AFTER backup is secured
       setTimeout(() => {
-        if (window.confirm("This action will permanently delete the selected data and cannot be undone.")) {
-          // Delete MongoDB records only after confirmation
+        if (
+          window.confirm(
+            'This action will permanently delete the selected search job and its records. Continue?'
+          )
+        ) {
           deleteMutation.mutate(jobId);
         } else {
           setDeletingJobId(null);
         }
-      }, 500); // Small timeout to allow the browser download to start before blocking the thread with confirm()
-      
-    } catch (e) {
-      alert("Failed to export backup. Job was not deleted.");
+      }, 500);
+    } catch {
+      alert('Failed to export backup. Job was not deleted.');
       setDeletingJobId(null);
     }
   };
 
   const handleBulkDelete = () => {
-    if (!window.confirm(`Are you sure you want to permanently delete ${selectedJobs.size} jobs and their leads?`)) return;
+    if (
+      !window.confirm(
+        `Are you sure you want to permanently delete ${selectedJobs.size} selected search jobs and their leads?`
+      )
+    ) {
+      return;
+    }
     bulkDeleteMutation.mutate(Array.from(selectedJobs));
   };
+
+  const allVisibleSelected =
+    jobs.length > 0 && jobs.every((j: any) => selectedJobs.has(getJobId(j)));
 
   return (
     <div className="w-full space-y-6 flex flex-col pb-12">
@@ -220,20 +555,28 @@ export default function SearchHistoryPage() {
             <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
           </Link>
           <div>
-            <h1 className="text-lg lg:text-xl font-bold tracking-tight text-slate-900">Search History</h1>
-            <p className="text-xs text-slate-500 mt-0.5">Review, export, and manage past lead generation jobs.</p>
+            <h1 className="text-lg lg:text-xl font-bold tracking-tight text-slate-900">
+              Search History
+            </h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Monitor, filter, export, and manage your lead generation search jobs.
+            </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 flex-wrap">
           {selectedJobs.size > 0 && (
             <button
               onClick={handleBulkDelete}
               disabled={bulkDeleteMutation.isPending}
               className="px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-full text-xs font-semibold flex items-center gap-1.5 border border-rose-200/80 transition-colors cursor-pointer disabled:opacity-50"
             >
-              {bulkDeleteMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-              Bulk Delete ({selectedJobs.size})
+              {bulkDeleteMutation.isPending ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="w-3.5 h-3.5" />
+              )}
+              Delete Selected ({selectedJobs.size})
             </button>
           )}
           <Link
@@ -246,39 +589,166 @@ export default function SearchHistoryPage() {
         </div>
       </div>
 
+      {/* Summary KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="bg-white border border-slate-200/70 rounded-2xl p-4 sm:p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex items-center justify-between">
+          <div>
+            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              Total Searches
+            </p>
+            <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
+              {summaryStats.total}
+            </p>
+          </div>
+          <div className="w-11 h-11 rounded-xl bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center shrink-0">
+            <Layers className="w-5 h-5" />
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200/70 rounded-2xl p-4 sm:p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex items-center justify-between">
+          <div>
+            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              Completed Searches
+            </p>
+            <p className="text-2xl font-bold text-emerald-700 mt-1 tabular-nums">
+              {summaryStats.completed}
+            </p>
+          </div>
+          <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-5 h-5" />
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200/70 rounded-2xl p-4 sm:p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex items-center justify-between">
+          <div>
+            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              Partial Results
+            </p>
+            <p className="text-2xl font-bold text-amber-700 mt-1 tabular-nums">
+              {summaryStats.partial}
+            </p>
+          </div>
+          <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200/70 rounded-2xl p-4 sm:p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex items-center justify-between">
+          <div>
+            <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              Failed Searches
+            </p>
+            <p className="text-2xl font-bold text-rose-700 mt-1 tabular-nums">
+              {summaryStats.failed}
+            </p>
+          </div>
+          <div className="w-11 h-11 rounded-xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+            <XCircle className="w-5 h-5" />
+          </div>
+        </div>
+      </div>
+
       {/* Main History Table Card */}
       <div className="bg-white border border-slate-200/70 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex-1 flex flex-col overflow-hidden">
         {/* Filter Toolbar */}
-        <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex flex-col sm:flex-row gap-3 flex-1">
-            <div className="relative flex-1 max-w-xs">
+        <div className="px-5 py-4 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-center gap-3 flex-1">
+            {/* Keyword / Search Name */}
+            <div className="relative flex-1 min-w-[200px] lg:max-w-xs">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
               <input
                 type="text"
-                placeholder="Search keywords..."
+                placeholder="Search by keyword or location..."
                 value={keyword}
-                onChange={(e) => { setKeyword(e.target.value); setPage(0); }}
-                className="w-full h-10 pl-10 pr-3.5 bg-slate-50/70 focus:bg-white border border-slate-200/80 rounded-xl text-[13.5px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-500 transition-all"
+                onChange={(e) => {
+                  setKeyword(e.target.value);
+                  setPage(0);
+                }}
+                className="w-full h-10 pl-10 pr-8 bg-slate-50/70 focus:bg-white border border-slate-200/80 rounded-xl text-[13.5px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-500 transition-all"
               />
+              {keyword && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setKeyword('');
+                    setPage(0);
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  title="Clear search text"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
+
+            {/* Status Filter */}
             <div className="relative sm:w-48">
               <Filter className="absolute left-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
               <select
                 value={status}
-                onChange={(e) => { setStatus(e.target.value); setPage(0); }}
+                onChange={(e) => {
+                  setStatus(e.target.value);
+                  setPage(0);
+                }}
+                aria-label="Filter by status"
                 className="w-full h-10 pl-9 pr-8 bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200/80 rounded-xl text-[13.5px] text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-500 appearance-none cursor-pointer transition-all"
               >
                 <option value="ALL">All Statuses</option>
                 <option value="COMPLETED">Completed</option>
-                <option value="RUNNING">Running</option>
+                <option value="PARTIAL">Partial Results</option>
+                <option value="RUNNING">Processing</option>
                 <option value="PENDING">Pending</option>
                 <option value="FAILED">Failed</option>
                 <option value="CANCELLED">Cancelled</option>
               </select>
             </div>
+
+            {/* Date Range Filter */}
+            <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-1">
+              <div className="relative flex-1 sm:w-36">
+                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+                <input
+                  type="date"
+                  value={dateFrom}
+                  onChange={(e) => {
+                    setDateFrom(e.target.value);
+                    setPage(0);
+                  }}
+                  aria-label="Start date"
+                  title="From date"
+                  className="w-full h-10 pl-8 pr-2.5 bg-slate-50/70 focus:bg-white border border-slate-200/80 rounded-xl text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-500 transition-all"
+                />
+              </div>
+              <span className="text-xs text-slate-400 font-medium">to</span>
+              <div className="relative flex-1 sm:w-36">
+                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+                <input
+                  type="date"
+                  value={dateTo}
+                  onChange={(e) => {
+                    setDateTo(e.target.value);
+                    setPage(0);
+                  }}
+                  aria-label="End date"
+                  title="To date"
+                  className="w-full h-10 pl-8 pr-2.5 bg-slate-50/70 focus:bg-white border border-slate-200/80 rounded-xl text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-500 transition-all"
+                />
+              </div>
+            </div>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="inline-flex items-center justify-center gap-1.5 h-10 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200/70 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                Clear filters
+              </button>
+            )}
           </div>
 
-          <span className="px-3 py-1 rounded-full bg-slate-50 border border-slate-200/70 text-xs font-semibold text-slate-500 self-start sm:self-center">
+          <span className="px-3 py-1 rounded-full bg-slate-50 border border-slate-200/70 text-xs font-semibold text-slate-500 self-start lg:self-center shrink-0">
             {total} {total === 1 ? 'job' : 'jobs'}
           </span>
         </div>
@@ -288,150 +758,395 @@ export default function SearchHistoryPage() {
             <Loader2 className="w-7 h-7 animate-spin text-blue-600" />
             <span className="text-xs font-medium">Loading search history...</span>
           </div>
+        ) : jobs.length === 0 ? (
+          <div className="flex-1 flex flex-col items-center justify-center py-16 px-6 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-slate-50 border border-slate-200/70 text-slate-400 flex items-center justify-center mb-3">
+              <Search className="w-5 h-5" />
+            </div>
+            <h3 className="text-sm font-semibold text-slate-800">No search jobs found</h3>
+            <p className="text-xs text-slate-500 mt-1 max-w-sm">
+              {hasActiveFilters
+                ? 'No search records match your current filters. Try adjusting or clearing your filters.'
+                : 'You have not run any lead searches yet. Start a new search to see results here.'}
+            </p>
+            <div className="mt-4 flex items-center gap-2">
+              {hasActiveFilters ? (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="px-4 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  Clear Filters
+                </button>
+              ) : (
+                <Link
+                  href="/dashboard/search"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  Start New Search
+                </Link>
+              )}
+            </div>
+          </div>
         ) : (
-          <div className="flex-1 overflow-x-auto">
-            <table className="w-full text-left text-sm text-slate-600">
-              <thead className="text-[11px] font-bold text-slate-400 uppercase tracking-wider bg-slate-50/60 border-b border-slate-100">
-                <tr>
-                  <th className="px-5 py-3.5">
-                    <button onClick={handleSelectAll} className="text-slate-400 hover:text-slate-800 cursor-pointer">
-                      {selectedJobs.size === jobs.length && jobs.length > 0 ? <CheckSquare className="w-4 h-4 text-blue-600" /> : <Square className="w-4 h-4" />}
-                    </button>
-                  </th>
-                  <th className="px-5 py-3.5 cursor-pointer hover:text-slate-700" onClick={() => handleSort('keyword')}>
-                    Search ID
-                  </th>
-                  <th className="px-5 py-3.5 cursor-pointer hover:text-slate-700" onClick={() => handleSort('keyword')}>
-                    Keyword / Location {sortBy === 'keyword' && (sortOrder === 1 ? '↑' : '↓')}
-                  </th>
-                  <th className="px-5 py-3.5 cursor-pointer hover:text-slate-700" onClick={() => handleSort('status')}>
-                    Status {sortBy === 'status' && (sortOrder === 1 ? '↑' : '↓')}
-                  </th>
-                  <th className="px-5 py-3.5 cursor-pointer hover:text-slate-700" onClick={() => handleSort('total_leads')}>
-                    Collected / Target {sortBy === 'total_leads' && (sortOrder === 1 ? '↑' : '↓')}
-                  </th>
-                  <th className="px-5 py-3.5 cursor-pointer hover:text-slate-700" onClick={() => handleSort('duration_seconds')}>
-                    Duration {sortBy === 'duration_seconds' && (sortOrder === 1 ? '↑' : '↓')}
-                  </th>
-                  <th className="px-5 py-3.5 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {jobs.map((job: any) => {
-                  const jobId = job._id || job.id || job.job_id;
-                  return (
-                    <tr key={jobId} className={`transition-colors ${selectedJobs.has(jobId) ? 'bg-blue-50/40' : 'hover:bg-slate-50/60'}`}>
-                      <td className="px-5 py-3.5">
-                        <button onClick={() => handleSelect(jobId)} className="text-slate-400 hover:text-slate-800 cursor-pointer">
-                          {selectedJobs.has(jobId) ? <CheckSquare className="w-4 h-4 text-blue-600" /> : <Square className="w-4 h-4" />}
-                        </button>
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap">
-                        <Link
-                          href={`/dashboard/search/job/detail?id=${jobId}`}
-                          className="font-mono text-xs text-slate-400 hover:text-blue-600 transition-colors"
-                        >
-                          {String(jobId).slice(-8)}
-                        </Link>
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap">
-                        <Link
-                          href={`/dashboard/search/job/detail?id=${jobId}`}
-                          className="text-slate-900 font-semibold hover:text-blue-600 transition-colors"
-                        >
-                          {job.keyword}
-                        </Link>
-                        <div className="text-xs mt-0.5 text-slate-500">
-                          {[job.city, job.state, job.country].filter(Boolean).join(', ') || 'Any Location'}
-                        </div>
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap">
-                        <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider border
-                          ${job.status === 'RUNNING' ? 'bg-blue-50 text-blue-700 border-blue-200/80' : ''}
-                          ${job.status === 'COMPLETED' ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80' : ''}
-                          ${job.status === 'PARTIALLY_COMPLETED' ? 'bg-amber-50 text-amber-700 border-amber-200/80' : ''}
-                          ${job.status === 'FAILED' ? 'bg-rose-50 text-rose-700 border-rose-200/80' : ''}
-                          ${job.status === 'STOPPED' ? 'bg-amber-50 text-amber-700 border-amber-200/80' : ''}
-                          ${job.status === 'CANCELLED' ? 'bg-slate-100 text-slate-600 border-slate-200/80' : ''}
-                          ${job.status === 'PENDING' ? 'bg-amber-50 text-amber-700 border-amber-200/80' : ''}
-                        `}>
-                          {job.status === 'PARTIALLY_COMPLETED' ? 'PARTIALLY COMPLETED' : job.status}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap tabular-nums">
-                        <span className="font-bold text-slate-900">
-                          {job.actual_collected ?? job.completed_leads ?? job.total_leads ?? 0}
-                        </span>
-                        <span className="text-slate-400"> / {job.requested_target ?? job.limit ?? job.max_leads ?? '—'}</span>
-                        {job.source_exhausted && job.status === 'COMPLETED' && (
-                          <span className="ml-2 px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200/80" title="Source exhausted before target was reached">
-                            partial
-                          </span>
+          <>
+            {/* Desktop / Tablet Table View */}
+            <div className="hidden md:block flex-1 overflow-x-auto">
+              <table className="w-full text-left text-sm text-slate-600">
+                <thead className="text-[11px] font-bold text-slate-400 uppercase tracking-wider bg-slate-50/70 border-b border-slate-100">
+                  <tr>
+                    <th className="w-12 px-5 py-3.5">
+                      <button
+                        type="button"
+                        onClick={handleSelectAll}
+                        className="text-slate-400 hover:text-slate-800 cursor-pointer flex items-center"
+                        title={allVisibleSelected ? 'Deselect all' : 'Select all'}
+                      >
+                        {allVisibleSelected ? (
+                          <CheckSquare className="w-4 h-4 text-blue-600" />
+                        ) : (
+                          <Square className="w-4 h-4" />
                         )}
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap font-mono text-xs text-slate-600 tabular-nums">
-                        {job.duration_seconds ?? 0}s
-                      </td>
-                      <td className="px-5 py-3.5 whitespace-nowrap text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                      </button>
+                    </th>
+                    <th
+                      className="min-w-[210px] px-4 py-3.5 cursor-pointer hover:text-slate-700"
+                      onClick={() => handleSort('keyword')}
+                    >
+                      Search Name {sortBy === 'keyword' && (sortOrder === 1 ? '↑' : '↓')}
+                    </th>
+                    <th className="min-w-[180px] px-4 py-3.5">Keyword / Location</th>
+                    <th
+                      className="w-36 px-4 py-3.5 cursor-pointer hover:text-slate-700"
+                      onClick={() => handleSort('status')}
+                    >
+                      Status {sortBy === 'status' && (sortOrder === 1 ? '↑' : '↓')}
+                    </th>
+                    <th
+                      className="w-36 px-4 py-3.5 cursor-pointer hover:text-slate-700"
+                      onClick={() => handleSort('total_leads')}
+                    >
+                      Collected / Target {sortBy === 'total_leads' && (sortOrder === 1 ? '↑' : '↓')}
+                    </th>
+                    <th
+                      className="w-28 px-4 py-3.5 cursor-pointer hover:text-slate-700"
+                      onClick={() => handleSort('duration_seconds')}
+                    >
+                      Duration {sortBy === 'duration_seconds' && (sortOrder === 1 ? '↑' : '↓')}
+                    </th>
+                    <th
+                      className="min-w-[175px] px-4 py-3.5 cursor-pointer hover:text-slate-700"
+                      onClick={() => handleSort('started_at')}
+                    >
+                      Started At {sortBy === 'started_at' && (sortOrder === 1 ? '↑' : '↓')}
+                    </th>
+                    <th className="w-32 px-5 py-3.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {jobs.map((job: any) => {
+                    const jobId = getJobId(job);
+                    const searchName = getSearchName(job);
+                    const locationLabel = getLocationLabel(job);
+                    const statusMeta = getNormalizedStatus(job);
+                    const collected = getCollectedCount(job);
+                    const target = getTargetCount(job);
+                    const startedAt = formatTimestamp(job?.started_at || job?.created_at);
+                    const completedAt = formatTimestamp(job?.completed_at);
+
+                    return (
+                      <tr
+                        key={jobId}
+                        className={`transition-colors ${
+                          selectedJobs.has(jobId) ? 'bg-blue-50/40' : 'hover:bg-slate-50/80'
+                        }`}
+                      >
+                        <td className="px-5 py-4 align-middle">
+                          <button
+                            type="button"
+                            onClick={() => handleSelect(jobId)}
+                            className="text-slate-400 hover:text-slate-800 cursor-pointer flex items-center"
+                            aria-label={`Select ${searchName}`}
+                          >
+                            {selectedJobs.has(jobId) ? (
+                              <CheckSquare className="w-4 h-4 text-blue-600" />
+                            ) : (
+                              <Square className="w-4 h-4" />
+                            )}
+                          </button>
+                        </td>
+
+                        <td className="px-4 py-4 align-middle">
                           <Link
                             href={`/dashboard/search/job/detail?id=${jobId}`}
-                            className="px-2.5 py-1 rounded-full bg-slate-50 hover:bg-blue-50 text-slate-600 hover:text-blue-600 border border-slate-200/70 text-[11px] font-semibold transition-colors"
+                            className="text-[13.5px] font-semibold text-slate-900 hover:text-blue-600 transition-colors line-clamp-1"
+                            title={searchName}
                           >
-                            View
+                            {searchName}
                           </Link>
-                          {job.total_leads > 0 && (
-                            <button
-                              onClick={() => exportExcelAndDownload(jobId)}
-                              className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-full transition-colors cursor-pointer"
-                              title="Export Excel"
-                            >
-                              <Download className="w-4 h-4" />
-                            </button>
+                          {job?.provider && (
+                            <span className="inline-block text-[11px] text-slate-400 mt-0.5 capitalize">
+                              Source: {String(job.provider).replace(/_/g, ' ')}
+                            </span>
                           )}
-                          <button
-                            onClick={() => handleDeleteWithExport(jobId)}
-                            disabled={deletingJobId === jobId}
-                            className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition-colors disabled:opacity-50 cursor-pointer"
-                            title="Delete (Downloads backup first)"
+                        </td>
+
+                        <td className="px-4 py-4 align-middle">
+                          <div className="text-[13px] font-medium text-slate-800 line-clamp-1">
+                            {job?.keyword || '—'}
+                          </div>
+                          <div className="flex items-center gap-1 text-xs text-slate-500 mt-0.5 line-clamp-1">
+                            <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="truncate">{locationLabel}</span>
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-4 whitespace-nowrap align-middle">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${statusMeta.badgeClass}`}
                           >
-                            {deletingJobId === jobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-                          </button>
+                            <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
+                            {statusMeta.label}
+                          </span>
+                        </td>
+
+                        <td className="px-4 py-4 whitespace-nowrap align-middle tabular-nums">
+                          <div className="text-[13px]">
+                            <span className="font-bold text-slate-900">{collected}</span>
+                            <span className="text-slate-400"> / {target ?? '—'}</span>
+                          </div>
+                          {target !== null && target > 0 && (
+                            <div className="w-24 h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1.5">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  statusMeta.key === 'COMPLETED'
+                                    ? 'bg-emerald-500'
+                                    : statusMeta.key === 'PARTIAL'
+                                      ? 'bg-amber-500'
+                                      : statusMeta.key === 'FAILED'
+                                        ? 'bg-rose-500'
+                                        : 'bg-blue-500'
+                                }`}
+                                style={{
+                                  width: `${Math.min(100, Math.round((collected / target) * 100))}%`,
+                                }}
+                              />
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-4 whitespace-nowrap align-middle font-mono text-xs text-slate-600 tabular-nums">
+                          <div className="inline-flex items-center gap-1">
+                            <Clock className="w-3.5 h-3.5 text-slate-400" />
+                            {formatDuration(job?.duration_seconds)}
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-4 whitespace-nowrap align-middle">
+                          <div className="text-xs font-medium text-slate-700">
+                            {startedAt || '—'}
+                          </div>
+                          {completedAt && (
+                            <div className="text-[11px] text-slate-400 mt-0.5">
+                              Completed: {completedAt}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-5 py-4 whitespace-nowrap text-right align-middle">
+                          <div className="flex items-center justify-end gap-1">
+                            <Link
+                              href={`/dashboard/search/job/detail?id=${jobId}`}
+                              className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-full transition-colors"
+                              title="View Details"
+                              aria-label="View Details"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteWithExport(job)}
+                              disabled={deletingJobId === jobId || !canDeleteJob(job)}
+                              className="p-2 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-full transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                              title={canDeleteJob(job) ? 'Delete Search (Downloads backup first)' : 'Only the owner or an admin can delete'}
+                              aria-label="Delete Search"
+                            >
+                              {deletingJobId === jobId ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-4 h-4" />
+                              )}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Card View */}
+            <div className="md:hidden divide-y divide-slate-100">
+              <div className="px-4 py-3 bg-slate-50/70 border-b border-slate-100 flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={handleSelectAll}
+                  className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer"
+                >
+                  {allVisibleSelected ? (
+                    <CheckSquare className="w-4 h-4 text-blue-600" />
+                  ) : (
+                    <Square className="w-4 h-4 text-slate-400" />
+                  )}
+                  Select All
+                </button>
+                <span className="text-[11px] font-medium text-slate-400">
+                  Sorted by {sortBy.replace('_', ' ')}
+                </span>
+              </div>
+
+              {jobs.map((job: any) => {
+                const jobId = getJobId(job);
+                const searchName = getSearchName(job);
+                const locationLabel = getLocationLabel(job);
+                const statusMeta = getNormalizedStatus(job);
+                const collected = getCollectedCount(job);
+                const target = getTargetCount(job);
+                const startedAt = formatTimestamp(job?.started_at || job?.created_at);
+                const completedAt = formatTimestamp(job?.completed_at);
+
+                return (
+                  <div
+                    key={jobId}
+                    className={`p-4 space-y-3 transition-colors ${
+                      selectedJobs.has(jobId) ? 'bg-blue-50/40' : 'bg-white'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => handleSelect(jobId)}
+                          className="mt-0.5 text-slate-400 hover:text-slate-800 cursor-pointer shrink-0"
+                          aria-label={`Select ${searchName}`}
+                        >
+                          {selectedJobs.has(jobId) ? (
+                            <CheckSquare className="w-4 h-4 text-blue-600" />
+                          ) : (
+                            <Square className="w-4 h-4" />
+                          )}
+                        </button>
+                        <div className="min-w-0">
+                          <Link
+                            href={`/dashboard/search/job/detail?id=${jobId}`}
+                            className="text-sm font-semibold text-slate-900 hover:text-blue-600 transition-colors block truncate"
+                          >
+                            {searchName}
+                          </Link>
+                          <div className="flex items-center gap-1 text-xs text-slate-500 mt-0.5">
+                            <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="truncate">
+                              {job?.keyword ? `${job.keyword} · ` : ''}
+                              {locationLabel}
+                            </span>
+                          </div>
                         </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-                {jobs.length === 0 && (
-                  <tr>
-                    <td colSpan={7} className="px-6 py-14 text-center text-slate-400 text-sm">
-                      No search history found matching your filters.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+                      </div>
+
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border shrink-0 ${statusMeta.badgeClass}`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
+                        {statusMeta.label}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50/80 rounded-xl p-3 border border-slate-100">
+                      <div>
+                        <span className="text-slate-400 block">Collected / Target</span>
+                        <span className="font-bold text-slate-900 tabular-nums">
+                          {collected}
+                        </span>
+                        <span className="text-slate-400 tabular-nums"> / {target ?? '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Duration</span>
+                        <span className="font-mono font-medium text-slate-700 tabular-nums">
+                          {formatDuration(job?.duration_seconds)}
+                        </span>
+                      </div>
+                      <div className="col-span-2 pt-1 border-t border-slate-200/60">
+                        <span className="text-slate-400">Started: </span>
+                        <span className="text-slate-700 font-medium">{startedAt || '—'}</span>
+                        {completedAt && (
+                          <div className="text-[11px] text-slate-400 mt-0.5">
+                            Completed: {completedAt}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2">
+                      <Link
+                        href={`/dashboard/search/job/detail?id=${jobId}`}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-600 text-xs font-semibold transition-colors"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        View Details
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteWithExport(job)}
+                        disabled={deletingJobId === jobId || !canDeleteJob(job)}
+                        className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        title={canDeleteJob(job) ? 'Delete Search' : 'Only the owner or an admin can delete'}
+                        aria-label="Delete Search"
+                      >
+                        {deletingJobId === jobId ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
         )}
 
         {/* Pagination */}
         {total > 0 && (
-          <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50/40 flex items-center justify-between">
+          <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50/40 flex flex-col sm:flex-row items-center justify-between gap-2">
             <span className="text-xs text-slate-500">
-              Showing <strong className="text-slate-800">{page * pageSize + 1}</strong> to <strong className="text-slate-800">{Math.min((page + 1) * pageSize, total)}</strong> of <strong className="text-slate-800">{total}</strong> entries
+              Showing <strong className="text-slate-800">{page * pageSize + 1}</strong> to{' '}
+              <strong className="text-slate-800">
+                {Math.min((page + 1) * pageSize, total)}
+              </strong>{' '}
+              of <strong className="text-slate-800">{total}</strong> entries
             </span>
             <div className="flex items-center gap-1.5">
               <button
-                onClick={() => setPage(p => Math.max(0, p - 1))}
+                type="button"
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
                 disabled={page === 0}
                 className="w-8 h-8 rounded-full bg-white hover:bg-slate-50 border border-slate-200/80 flex items-center justify-center disabled:opacity-40 text-slate-700 transition-colors cursor-pointer"
+                aria-label="Previous page"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
+              <span className="text-xs font-medium text-slate-600 px-2 tabular-nums">
+                Page {page + 1} of {totalPages}
+              </span>
               <button
-                onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}
+                type="button"
+                onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
                 disabled={page >= totalPages - 1}
                 className="w-8 h-8 rounded-full bg-white hover:bg-slate-50 border border-slate-200/80 flex items-center justify-center disabled:opacity-40 text-slate-700 transition-colors cursor-pointer"
+                aria-label="Next page"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>

@@ -31,66 +31,117 @@ import {
   Rocket,
   ArrowRight,
   Lock,
-  BarChart3
+  BarChart3,
+  Info,
+  Clock
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { PageHeader } from '@/src/components/common/PageHeader';
 import { Country, State, City } from 'country-state-city';
 
-const searchSchema = z.object({
-  keyword: z.string().min(2, 'Keyword must be at least 2 characters'),
-  country: z.string().min(2, 'Country is required'),
-  state: z.string().optional(),
-  city: z.string().optional(),
-  area: z.string().optional(),
-  provider: z.string().min(1, 'Provider is required'),
-  target_cap: z.string().optional(),
-  max_leads: z.any().optional(),
-  exhaustive: z.boolean().optional(),
-  grid_size: z.any().optional()
-});
+const searchSchema = z
+  .object({
+    keyword: z.string().min(2, 'Keyword must be at least 2 characters'),
+    country: z.string().min(2, 'Country is required'),
+    state: z.string().optional(),
+    city: z.string().optional(),
+    area: z.string().optional(),
+    provider: z.string().min(1, 'Provider is required'),
+    target_cap: z.string().optional(),
+    max_leads: z.any().optional(),
+    exhaustive: z.boolean().optional(),
+    grid_size: z.any().optional()
+  })
+  .superRefine((data, ctx) => {
+    if (data.state && !data.country) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Select a country before choosing a state',
+        path: ['state']
+      });
+    }
+    if (data.city && !data.state) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Select a state before choosing a city',
+        path: ['city']
+      });
+    }
+  });
 
 type SearchFormValues = z.infer<typeof searchSchema>;
+
+const PROVIDER_GUIDANCE: Record<string, { title: string; note: string }> = {
+  'Google Maps': {
+    title: 'Google Maps — Public Business Listings',
+    note: 'Extracts publicly listed business profiles only. Coverage and speed depend on Google Maps rate limits; verify applicable outreach laws (e.g., CAN-SPAM, TCPA) before contacting leads.'
+  },
+  IndiaMart: {
+    title: 'IndiaMart — B2B Supplier Directory',
+    note: 'Best for Indian B2B manufacturers, wholesalers, and suppliers. Results reflect public directory listings and may require manual verification.'
+  },
+  Justdial: {
+    title: 'Justdial — Local Business Directory',
+    note: 'Focused on local Indian service providers and storefronts. Availability varies by city and category.'
+  },
+  Clutch: {
+    title: 'Clutch — B2B Agencies & Service Firms',
+    note: 'Covers B2B agencies, IT firms, and consultancies with publicly listed profiles and client reviews.'
+  },
+  'Yellow Pages': {
+    title: 'Yellow Pages — Regional Business Directory',
+    note: 'Publicly listed local and regional businesses. Phone and address coverage is typically stronger than direct email availability.'
+  },
+  Yelp: {
+    title: 'Yelp — Local Consumer & Service Businesses',
+    note: 'Covers local restaurants, retail, and home services. Subject to directory rate limits and public listing visibility.'
+  }
+};
 
 const TARGET_CAP_OPTIONS = [
   {
     value: 'SMALL_MEDIUM_CAP',
-    label: 'SME & Local Market',
+    label: 'Local & Mid-Market',
     badge: 'RECOMMENDED',
-    desc: 'Independent shops, local agencies & mid-market firms (Filters out giant corporate chains)',
+    desc: 'Independent businesses and regional firms, excluding large corporate chains.',
+    example: 'e.g., Local dental clinics, regional HVAC contractors',
     icon: Store,
     iconStyle: 'bg-blue-50 text-blue-600'
   },
   {
     value: 'SMALL_CAP',
-    label: 'Small Businesses',
-    badge: 'SMB / Micro',
-    desc: 'Boutique stores, local service providers & startups ',
+    label: 'Small & Micro Businesses',
+    badge: '1–25 Staff',
+    desc: 'Owner-operated shops, solo practices, and local service providers.',
+    example: 'e.g., Neighborhood plumbers, boutique salons',
     icon: Building2,
     iconStyle: 'bg-indigo-50 text-indigo-600'
   },
   {
     value: 'MEDIUM_CAP',
-    label: 'Medium Businesses',
+    label: 'Established Regional Firms',
     badge: 'Mid-Market',
-    desc: 'Established regional businesses & medium enterprises ',
+    desc: 'Multi-location or established regional businesses with dedicated teams.',
+    example: 'e.g., Multi-branch agencies, regional logistics firms',
     icon: Briefcase,
     iconStyle: 'bg-sky-50 text-sky-600'
   },
   {
     value: 'LARGE_CAP',
-    label: 'Large Organizations',
-    badge: 'Enterprise',
-    desc: 'Multinational corporations & national brand chains ',
+    label: 'Large Enterprises',
+    badge: 'National',
+    desc: 'National brands, franchises, and large corporate organizations.',
+    example: 'e.g., National retail chains, major hospital groups',
     icon: Users,
     iconStyle: 'bg-violet-50 text-violet-600'
   },
   {
     value: 'ALL',
-    label: 'Every Business',
+    label: 'All Business Sizes',
     badge: 'Unfiltered',
-    desc: 'Scrape all businesses without size or cap restrictions',
+    desc: 'Include all matching businesses regardless of company size.',
+    example: 'e.g., Broad market coverage across all business tiers',
     icon: TrendingUp,
     iconStyle: 'bg-cyan-50 text-cyan-600'
   }
@@ -443,9 +494,27 @@ function SearchPageContent() {
     return State.getStateByCodeAndCountry(selectedStateCode, selectedCountryCode)?.name || '';
   }, [selectedCountryCode, selectedStateCode]);
 
+  const [lastJobId, setLastJobId] = useState<string | null>(null);
+
   const selectedCapLabel = useMemo(() => {
-    return TARGET_CAP_OPTIONS.find((opt) => opt.value === watchTargetCap)?.label || 'SME & Local Market';
+    return TARGET_CAP_OPTIONS.find((opt) => opt.value === watchTargetCap)?.label || 'Local & Mid-Market';
   }, [watchTargetCap]);
+
+  const effectiveLeadLimit = useMemo(() => {
+    const parsed = Number(watchMaxLeads);
+    if (!watchMaxLeads || Number.isNaN(parsed) || parsed <= 0) return 100;
+    return Math.floor(parsed);
+  }, [watchMaxLeads]);
+
+  const estimatedProcessingLabel = useMemo(() => {
+    if (effectiveLeadLimit <= 100) return '~1–2 min';
+    if (effectiveLeadLimit <= 500) return '~3–6 min';
+    return '~7+ min';
+  }, [effectiveLeadLimit]);
+
+  const providerGuidance = useMemo(() => {
+    return PROVIDER_GUIDANCE[watchProvider || 'Google Maps'] || PROVIDER_GUIDANCE['Google Maps'];
+  }, [watchProvider]);
 
   const searchMutation = useMutation({
     mutationFn: async (data: SearchFormValues) => {
@@ -483,7 +552,11 @@ function SearchPageContent() {
       return res.data;
     },
     onSuccess: (data) => {
-      router.push(`/dashboard/search/job/detail?id=${data.job_id || data._id || data.id}`);
+      const jobId = data.job_id || data._id || data.id;
+      if (jobId) {
+        setLastJobId(String(jobId));
+        router.push(`/dashboard/search/job/detail?id=${jobId}`);
+      }
     }
   });
 
@@ -625,6 +698,7 @@ function SearchPageContent() {
                       placeholder={selectedCountryCode ? 'Any State' : 'Select Country First'}
                       searchPlaceholder="Search State..."
                       disabled={!selectedCountryCode || searchMutation.isPending}
+                      error={errors.state?.message}
                     />
                   )}
                 />
@@ -643,6 +717,7 @@ function SearchPageContent() {
                       placeholder={selectedStateCode ? 'Any City' : 'Select State First'}
                       searchPlaceholder="Search City..."
                       disabled={!selectedStateCode || searchMutation.isPending}
+                      error={errors.city?.message}
                     />
                   )}
                 />
@@ -666,12 +741,21 @@ function SearchPageContent() {
                 </div>
               </div>
 
-              {/* Target Business Cap / Size + Maximum Leads */}
+              {/* Provider Permitted Use & Limitations Notice */}
+              <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-50/90 border border-slate-200/80 text-xs text-slate-600">
+                <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-slate-800">{providerGuidance.title}</p>
+                  <p className="text-[11.5px] text-slate-500 leading-relaxed">{providerGuidance.note}</p>
+                </div>
+              </div>
+
+              {/* Business Size + Maximum Leads */}
               <fieldset className="pt-2 space-y-3.5">
                 <div className="flex items-center justify-between">
                   <legend className="flex items-center gap-2 text-[13.5px] font-bold text-slate-900">
                     <LayoutGrid className="w-4 h-4 text-blue-600 shrink-0" />
-                    <span>Target Business Cap / Size</span>
+                    <span>Business Size</span>
                   </legend>
                 </div>
 
@@ -715,7 +799,10 @@ function SearchPageContent() {
                             </span>
                           </div>
                           <div className="flex items-end justify-between gap-2 mt-1">
-                            <p className="text-[11.5px] text-slate-500 leading-snug">{option.desc}</p>
+                            <div className="space-y-1">
+                              <p className="text-[11.5px] text-slate-500 leading-snug">{option.desc}</p>
+                              <p className="text-[11px] text-slate-400 font-medium">{option.example}</p>
+                            </div>
                             {/* Radio Circle Indicator */}
                             <span
                               aria-hidden="true"
@@ -895,10 +982,39 @@ function SearchPageContent() {
                   Edit
                 </button>
               </div>
+
+              <div className="py-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                    <Clock className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-medium text-slate-400">Estimated Processing</dt>
+                    <dd className="text-[13.5px] font-bold text-slate-900">
+                      {estimatedProcessingLabel}
+                    </dd>
+                    <dd className="text-[11px] text-slate-500 font-medium">
+                      Up to {effectiveLeadLimit} extracted leads
+                    </dd>
+                  </div>
+                </div>
+              </div>
             </dl>
 
             {/* Launch CTA Footer */}
             <div className="p-5 pt-3 space-y-3">
+              {lastJobId && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200/80 text-xs text-emerald-800 flex items-center justify-between gap-2">
+                  <span className="font-semibold">Job started (Running)</span>
+                  <Link
+                    href={`/dashboard/search/job/detail?id=${lastJobId}`}
+                    className="inline-flex items-center gap-1 font-bold text-emerald-700 hover:text-emerald-900 underline underline-offset-2 shrink-0"
+                  >
+                    View Status &amp; Leads
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+              )}
               <button
                 type="submit"
                 disabled={!isValid || searchMutation.isPending}
@@ -914,7 +1030,9 @@ function SearchPageContent() {
               </button>
               <p className="text-[11px] text-center text-slate-400 font-medium leading-relaxed flex items-start justify-center gap-1.5">
                 <Lock className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
-                <span>Runs in the background to extract emails, phone numbers, websites, and reviews.</span>
+                <span>
+                  Tracks live Running, Partial, Completed, or Failed status and opens your extracted lead list.
+                </span>
               </p>
             </div>
           </div>

@@ -99,9 +99,9 @@ async def websocket_endpoint(websocket: WebSocket, token: Optional[str] = None):
     client = f"{websocket.client.host}:{websocket.client.port}" if websocket.client else "unknown"
     logger.info(f"Analysis WS client connected: {client}")
     
-    connection_timeout = 300  # 5 minutes timeout
+    connection_timeout = 3600  # 1 hour timeout for long-running bulk analysis
     message_count = 0
-    max_messages = 1000  # Prevent memory leaks
+    max_messages = 100000  # Prevent memory leaks
     
     try:
         import asyncio
@@ -155,9 +155,9 @@ async def intelligence_ws_endpoint(websocket: WebSocket):
     client = f"{websocket.client.host}:{websocket.client.port}" if websocket.client else "unknown"
     logger.info(f"Intelligence WS client connected: {client}")
     
-    connection_timeout = 300  # 5 minutes timeout
+    connection_timeout = 3600  # 1 hour timeout for long-running bulk analysis
     message_count = 0
-    max_messages = 1000  # Prevent memory leaks
+    max_messages = 100000  # Prevent memory leaks
     
     try:
         import asyncio

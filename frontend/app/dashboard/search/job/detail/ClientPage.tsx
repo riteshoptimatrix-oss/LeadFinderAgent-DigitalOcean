@@ -933,7 +933,13 @@ export default function JobProgressPage() {
             <div className="space-y-0.5">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="text-lg lg:text-xl font-bold text-slate-900 tracking-tight">
-                  Search Execution Engine
+                  {(() => {
+                    const explicit = job?.search_name || job?.name || job?.title;
+                    if (explicit && String(explicit).trim()) return String(explicit).trim();
+                    const kw = job?.keyword ? String(job.keyword).trim() : 'Lead Search';
+                    const loc = [job?.city, job?.state, job?.country].filter(Boolean).join(', ');
+                    return loc ? `${kw} in ${loc}` : kw;
+                  })()}
                 </h1>
 
                 {/* Status Pill Badge */}
@@ -986,10 +992,41 @@ export default function JobProgressPage() {
                 )}
               </div>
 
-              <div className="flex items-center gap-2 text-xs text-slate-400">
-                <span className="font-mono">ID: {job._id ? String(job._id).slice(-8) : 'Session'}</span>
-                <span>•</span>
-                <span>Created {new Date().toLocaleDateString()}</span>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                <span>
+                  Started{' '}
+                  {(() => {
+                    const rawTs = job?.started_at || job?.created_at;
+                    if (!rawTs) return '—';
+                    const d = new Date(rawTs);
+                    return Number.isNaN(d.getTime())
+                      ? '—'
+                      : new Intl.DateTimeFormat('en-US', {
+                          month: 'short',
+                          day: '2-digit',
+                          year: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          hour12: true
+                        }).format(d);
+                  })()}
+                </span>
+                {job?.completed_at && !Number.isNaN(new Date(job.completed_at).getTime()) && (
+                  <>
+                    <span>•</span>
+                    <span>
+                      Completed{' '}
+                      {new Intl.DateTimeFormat('en-US', {
+                        month: 'short',
+                        day: '2-digit',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hour12: true
+                      }).format(new Date(job.completed_at))}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           </div>

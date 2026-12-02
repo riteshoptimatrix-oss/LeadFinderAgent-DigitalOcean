@@ -225,11 +225,34 @@ def _unique_phones(raw_values: List[str]) -> List[str]:
     return unique
 
 
+def _is_indian_phone(value: Any) -> bool:
+    """Return True if a phone string looks like an Indian phone number."""
+    if not value:
+        return False
+    s = str(value).strip()
+    compact = re.sub(r"[\s\-().]", "", s)
+    if compact.startswith("+"):
+        return compact.startswith("+91")
+    if compact.startswith("00"):
+        return compact.startswith("0091")
+    digits = re.sub(r"\D", "", compact)
+    if len(digits) == 12 and digits.startswith("91") and digits[2] in "6789":
+        return True
+    if len(digits) == 11 and digits.startswith("0") and digits[1] in "6789":
+        return True
+    if len(digits) == 10 and digits[0] in "6789":
+        return True
+    return False
+
+
 def _collect_all_phones(data: Any) -> List[str]:
-    """Collect every phone number stored anywhere in a lead document."""
+    """Collect every phone number stored anywhere in a lead document, prioritizing Indian numbers."""
     candidates: List[str] = []
     _collect_phone_values(data, candidates)
-    return _unique_phones(candidates)
+    unique = _unique_phones(candidates)
+    indian = [p for p in unique if _is_indian_phone(p)]
+    other = [p for p in unique if not _is_indian_phone(p)]
+    return indian + other
 
 
 def _normalize_recommendation_element(data: Any) -> Dict[str, Any]:
@@ -726,6 +749,19 @@ class LeadBase(BaseModel):
     assigned_by: Optional[str] = None
     visibility: Optional[str] = Field(default="visible")
 
+    # Provenance, Freshness, Duplicates & Lifecycle
+    collected_at: Optional[datetime] = None
+    last_verified_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+    is_duplicate: bool = Field(default=False)
+    duplicate_of: Optional[str] = None
+    duplicate_reason: Optional[str] = None
+    lifecycle_status: str = Field(default="discovered")
+    excluded_reason: Optional[str] = None
+    contact_availability: Optional[Dict[str, bool]] = None
+    completeness_score: Optional[int] = Field(default=0)
+    next_action: Optional[str] = None
+
 
 
     @field_validator("website", mode="before")
@@ -792,6 +828,28 @@ def build_lead_response(raw: Any, logger: Any = None) -> Tuple[LeadResponse, Lis
         doc["review_count"] = doc["reviews"]
     if "google_maps_url" not in doc and doc.get("source_url"):
         doc["google_maps_url"] = doc["source_url"]
+
+    # Fall back to AI/intelligence category or search keyword when raw category is missing.
+    raw_cat = str(doc.get("category") or "").strip()
+    if not raw_cat or raw_cat.upper() == "UNCATEGORIZED":
+        intel = doc.get("lead_intelligence") if isinstance(doc.get("lead_intelligence"), dict) else {}
+        bi = doc.get("business_intelligence") if isinstance(doc.get("business_intelligence"), dict) else {}
+        ai_meta = doc.get("ai_analysis") if isinstance(doc.get("ai_analysis"), dict) else {}
+        fallback_cat = (
+            doc.get("search_keyword")
+            or doc.get("keyword")
+            or intel.get("lead_category")
+            or bi.get("industry")
+            or ai_meta.get("industry")
+        )
+        if isinstance(fallback_cat, str):
+            fallback_cat = fallback_cat.strip()
+            if fallback_cat and fallback_cat.upper() != "UNCATEGORIZED":
+                doc["category"] = fallback_cat.title() if fallback_cat.islower() else fallback_cat
+            else:
+                doc["category"] = None
+        else:
+            doc["category"] = None
     
     # Universal Extraction for Phones and Emails
     country_hint = doc.get("country") or (doc.get("website_information") or {}).get("country")
@@ -809,9 +867,10 @@ def build_lead_response(raw: Any, logger: Any = None) -> Tuple[LeadResponse, Lis
     if all_phones:
         doc["all_phones"] = all_phones
         doc["phones"] = all_phones
-        if not _is_valid_phone(doc.get("primary_phone")):
+        has_indian = any(_is_indian_phone(p) for p in all_phones)
+        if not _is_valid_phone(doc.get("primary_phone")) or (has_indian and not _is_indian_phone(doc.get("primary_phone"))):
             doc["primary_phone"] = all_phones[0]
-        if not _is_valid_phone(doc.get("phone")):
+        if not _is_valid_phone(doc.get("phone")) or (has_indian and not _is_indian_phone(doc.get("phone"))):
             doc["phone"] = all_phones[0]  # Backwards compatibility
     else:
         doc["all_phones"] = doc.get("all_phones") or []
@@ -843,8 +902,16 @@ def build_lead_response(raw: Any, logger: Any = None) -> Tuple[LeadResponse, Lis
             seen_wa.add(w)
             unique_wa.append(w)
             
-    if unique_wa:
-        doc["whatsapp_number"] = unique_wa[0]
+    unique_wa_indian = [w for w in unique_wa if _is_indian_phone(w)]
+    unique_wa_other = [w for w in unique_wa if not _is_indian_phone(w)]
+    prioritized_wa = unique_wa_indian + unique_wa_other
+
+    if unique_wa_indian:
+        doc["whatsapp_number"] = unique_wa_indian[0]
+    elif all_phones and _is_indian_phone(all_phones[0]):
+        doc["whatsapp_number"] = all_phones[0]
+    elif prioritized_wa:
+        doc["whatsapp_number"] = prioritized_wa[0]
     elif all_phones:
         doc["whatsapp_number"] = all_phones[0]
     else:
@@ -926,6 +993,73 @@ def build_lead_response(raw: Any, logger: Any = None) -> Tuple[LeadResponse, Lis
             ai["phones"] = _unique_phones(ai["phones"])
         if "emails" in ai and isinstance(ai["emails"], list):
             ai["emails"] = deduplicate_contacts(ai["emails"], normalize_email)
+
+    # Populate provenance, freshness, contact availability, completeness, lifecycle & next action
+    if not doc.get("collected_at"):
+        doc["collected_at"] = doc.get("created_at")
+    if not doc.get("last_verified_at") and isinstance(ai, dict):
+        doc["last_verified_at"] = ai.get("analysis_completed_at") or doc.get("updated_at")
+
+    has_phone = bool(all_phones or _is_valid_phone(doc.get("primary_phone")) or _is_valid_phone(doc.get("phone")))
+    has_email = bool(all_emails or doc.get("primary_email") or doc.get("email"))
+    website_val = str(doc.get("website") or "").strip()
+    has_website = bool(website_val and website_val.lower() not in _PLACEHOLDER_VALUES)
+    has_whatsapp = bool(doc.get("whatsapp_number"))
+    doc["contact_availability"] = {
+        "phone": has_phone,
+        "email": has_email,
+        "website": has_website,
+        "whatsapp": has_whatsapp,
+    }
+
+    has_name = bool(doc.get("name") or doc.get("business_name"))
+    has_location = bool(doc.get("address") or doc.get("city") or doc.get("state") or doc.get("area"))
+    doc["completeness_score"] = (
+        (15 if has_name else 0)
+        + (25 if has_phone else 0)
+        + (25 if has_email else 0)
+        + (20 if has_website else 0)
+        + (15 if has_location else 0)
+    )
+
+    valid_lifecycles = {"discovered", "enriched", "qualified", "contacted", "excluded"}
+    raw_lifecycle = str(doc.get("lifecycle_status") or "").strip().lower()
+    if raw_lifecycle in valid_lifecycles:
+        lifecycle = raw_lifecycle
+    else:
+        legacy_status = str(doc.get("status") or "").strip().lower()
+        pipeline = str(doc.get("pipeline_stage") or "").strip().lower()
+        ai_status = str((ai or {}).get("analysis_status") or (ai or {}).get("status") or "").strip().lower() if isinstance(ai, dict) else ""
+        if legacy_status in ("excluded", "archived", "spam", "invalid") or pipeline in ("lost", "archived"):
+            lifecycle = "excluded"
+        elif doc.get("last_contacted_at") or pipeline in ("email sent", "whatsapp sent", "follow-up scheduled", "meeting scheduled", "proposal sent", "negotiation", "won"):
+            lifecycle = "contacted"
+        elif (int(doc.get("ai_score") or 0) >= 60 or int(doc.get("lead_score") or 0) >= 60) and (has_phone or has_email):
+            lifecycle = "qualified"
+        elif has_email or ai_status in ("completed", "complete", "done", "success", "succeeded"):
+            lifecycle = "enriched"
+        else:
+            lifecycle = "discovered"
+    doc["lifecycle_status"] = lifecycle
+
+    if not doc.get("next_action"):
+        ai_status = str((ai or {}).get("analysis_status") or (ai or {}).get("status") or "").strip().lower() if isinstance(ai, dict) else ""
+        if lifecycle == "excluded":
+            doc["next_action"] = "Excluded — No action needed"
+        elif doc.get("is_duplicate"):
+            doc["next_action"] = "Review duplicate & merge or exclude"
+        elif has_website and ai_status not in ("completed", "complete", "done", "success", "succeeded", "queued", "processing", "analyzing", "running", "in_progress"):
+            doc["next_action"] = "Run AI Website Analysis"
+        elif has_phone and not has_email:
+            doc["next_action"] = "Phone ready — Call or enrich email"
+        elif not has_phone and not has_email:
+            doc["next_action"] = "Enrich contact details"
+        elif lifecycle == "contacted":
+            doc["next_action"] = "Track follow-up"
+        elif lifecycle == "qualified":
+            doc["next_action"] = "Ready for outreach"
+        else:
+            doc["next_action"] = "Review & qualify lead"
 
     try:
         return LeadResponse(**doc), warnings

@@ -25,6 +25,12 @@ from app.services.email_ai.tracking_utils import (
     generate_tracking_id,
     get_tracking_base_url,
 )
+from app.services.email_ai.deliverability import (
+    classify_smtp_error,
+    record_email_event,
+    record_email_audit_log,
+    redact_secrets,
+)
 from app.services.ws_manager import ws_manager
 from app.services.worker_manager import shutdown_event
 
@@ -306,6 +312,21 @@ class EmailAIQueueWorker:
                 return
 
             uid_str = str(job.get("user_id") or campaign.get("user_id") or "").strip()
+            normalized_email = target_email.strip().lower()
+
+            # Check centralized suppression list first (manual blocks, hard bounces, unsubscribes, complaints)
+            central_suppressed = await self.db["email_ai_suppression"].find_one({
+                "user_id": uid_str,
+                "email": normalized_email,
+                "is_active": {"$ne": False},
+            })
+            if central_suppressed:
+                reason_code = central_suppressed.get("reason", "suppressed")
+                await self._finalize_job(
+                    job_id, campaign_id, lead_id, start_time, "Skipped",
+                    f"Recipient on suppression list ({reason_code}).", email=target_email
+                )
+                return
 
             # Check if lead has already replied, unsubscribed, or bounced (automated suppression)
             # 1. Unsubscribed or Hard Bounced: Suppress globally for this user
@@ -313,7 +334,7 @@ class EmailAIQueueWorker:
                 "user_id": uid_str,
                 "$or": [
                     {"lead_id": str(lead_id)},
-                    {"recipient_email": target_email.strip().lower()},
+                    {"recipient_email": normalized_email},
                 ],
                 "$or": [
                     {"unsubscribed": True},
@@ -508,9 +529,19 @@ class EmailAIQueueWorker:
             except Exception as track_err:
                 logger.warning(f"[EmailAI-SmtpWorker] Failed to persist tracking record for job {job_id}: {track_err}")
 
-            # 5. Success
-            await self._finalize_job(job_id, campaign_id, lead_id, start_time, "Delivered", None, email=target_email)
-            logger.info(f"[EmailAI-SmtpWorker] Email delivered to {target_email} (job {job_id})")
+            # 5. Success (SMTP server accepted the message; confirmed delivery requires DSN/webhook)
+            await self._finalize_job(
+                job_id,
+                campaign_id,
+                lead_id,
+                start_time,
+                "Delivered",
+                None,
+                email=target_email,
+                user_id=uid_str,
+                tracking_id=tracking_id,
+            )
+            logger.info(f"[EmailAI-SmtpWorker] Email accepted by SMTP relay for {target_email} (job {job_id})")
 
             # Apply Throttle Delay for the next jobs in this campaign
             rules = campaign.get("rules", {})
@@ -523,11 +554,20 @@ class EmailAIQueueWorker:
             await self._release_job(job_id, "Worker cancelled mid-send")
             raise
         except Exception as e:
-            error_msg = str(e)
+            error_msg = str(redact_secrets(str(e)))
             logger.error(f"[EmailAI-SmtpWorker] Job {job_id} failed: {error_msg}\n{traceback.format_exc()}")
 
             # 6. Failure
-            await self._finalize_job(job_id, campaign_id, lead_id, start_time, "Failed", error_msg)
+            await self._finalize_job(
+                job_id,
+                campaign_id,
+                lead_id,
+                start_time,
+                "Failed",
+                error_msg,
+                email=locals().get("target_email"),
+                user_id=locals().get("uid_str"),
+            )
 
     # =========================================================
     # RETRY WORKER
@@ -549,13 +589,17 @@ class EmailAIQueueWorker:
                     if not campaign or campaign.get("status") != "RUNNING":
                         continue
 
-                    # Do not retry on permanent errors
-                    err = job.get("error_message", "").lower()
-                    if "invalid email" in err or "template" in err or "lead missing" in err:
+                    # Do not retry on permanent errors (hard bounces, policy rejections, missing data)
+                    err = job.get("error_message", "")
+                    classification = classify_smtp_error(err)
+                    if classification["is_permanent"]:
                         # Mark as permanently failed (bump retries to max)
                         await self.db["email_ai_queue"].update_one(
                             {"_id": job["_id"]},
-                            {"$set": {"retries": job["max_retries"]}}
+                            {
+                                "$set": {"retries": job["max_retries"]},
+                                "$push": {"logs": f"Permanent error ({classification['queue_status']}): retries disabled."},
+                            }
                         )
                         continue
 
@@ -916,41 +960,152 @@ class EmailAIQueueWorker:
             }
         )
 
-    async def _finalize_job(self, job_id: ObjectId, campaign_id: str, lead_id: str, start_time: Optional[datetime], status: str, error: str = None, email: str = None):
-        """Mark a job terminal, update campaign stats/logs, broadcast, and check completion."""
+    async def _finalize_job(
+        self,
+        job_id: ObjectId,
+        campaign_id: str,
+        lead_id: str,
+        start_time: Optional[datetime],
+        status: str,
+        error: str = None,
+        email: str = None,
+        user_id: Optional[str] = None,
+        tracking_id: Optional[str] = None,
+    ):
+        """Mark a job terminal, update campaign stats/logs, record canonical events, broadcast, and check completion."""
         duration = 0.0
         if start_time:
             duration = (datetime.now(timezone.utc) - start_time).total_seconds()
 
-        await self._update_job_status(job_id, status, error)
+        safe_error = str(redact_secrets(error)) if error else None
+        await self._update_job_status(job_id, status, safe_error)
 
         now = datetime.now(timezone.utc)
+        eff_user_id = str(user_id or "")
+        if not eff_user_id:
+            camp_doc = await self.db["email_ai_campaigns"].find_one({"_id": ObjectId(campaign_id)}, {"user_id": 1})
+            eff_user_id = str((camp_doc or {}).get("user_id") or "")
+
         if status == "Delivered":
             await self.db["email_ai_campaigns"].update_one(
                 {"_id": ObjectId(campaign_id)},
                 {
-                    "$inc": {"stats.sent": 1},
-                    "$push": {"logs": {"status": "sent", "lead_id": lead_id, "email": email, "processed_at": now.isoformat(), "duration": duration}}
-                }
+                    "$inc": {"stats.sent": 1, "stats.accepted_by_provider": 1},
+                    "$push": {
+                        "logs": {
+                            "status": "sent",
+                            "event_type": "accepted_by_provider",
+                            "lead_id": lead_id,
+                            "email": email,
+                            "processed_at": now.isoformat(),
+                            "duration": duration,
+                        }
+                    },
+                },
+            )
+            await record_email_event(
+                self.db,
+                user_id=eff_user_id,
+                event_type="accepted_by_provider",
+                campaign_id=campaign_id,
+                lead_id=lead_id,
+                recipient_email=email,
+                tracking_id=tracking_id,
+                job_id=str(job_id),
+                dedupe_key=f"accepted:{job_id}",
+                details={"duration": round(duration, 3)},
+                timestamp=now,
             )
         elif status == "Failed":
+            classification = classify_smtp_error(safe_error or "")
+            event_type = classification["event_type"]
+            inc_fields: Dict[str, int] = {"stats.failed": 1}
+            if event_type == "hard_bounced":
+                inc_fields["stats.hard_bounced"] = 1
+            elif event_type == "soft_bounced":
+                inc_fields["stats.soft_bounced"] = 1
+            elif event_type == "rejected":
+                inc_fields["stats.rejected"] = 1
+
             await self.db["email_ai_campaigns"].update_one(
                 {"_id": ObjectId(campaign_id)},
                 {
-                    "$inc": {"stats.failed": 1},
-                    "$push": {"logs": {"status": "failed", "lead_id": lead_id, "email": email, "processed_at": now.isoformat(), "duration": duration, "error": error}}
-                }
+                    "$inc": inc_fields,
+                    "$push": {
+                        "logs": {
+                            "status": "failed",
+                            "event_type": event_type,
+                            "lead_id": lead_id,
+                            "email": email,
+                            "processed_at": now.isoformat(),
+                            "duration": duration,
+                            "error": safe_error,
+                        }
+                    },
+                },
             )
+            await record_email_event(
+                self.db,
+                user_id=eff_user_id,
+                event_type=event_type,
+                campaign_id=campaign_id,
+                lead_id=lead_id,
+                recipient_email=email,
+                tracking_id=tracking_id,
+                job_id=str(job_id),
+                details={"error": safe_error, "is_permanent": classification["is_permanent"]},
+                timestamp=now,
+            )
+            await record_email_audit_log(
+                self.db,
+                user_id=eff_user_id,
+                action="DELIVERY_FAILURE",
+                resource_type="Campaign",
+                resource_id=campaign_id,
+                details={
+                    "job_id": str(job_id),
+                    "lead_id": lead_id,
+                    "recipient_email": email,
+                    "event_type": event_type,
+                    "error": safe_error,
+                },
+            )
+            if classification["should_suppress"] and email:
+                await self.db["email_ai_suppression"].update_one(
+                    {"user_id": eff_user_id, "email": email.strip().lower()},
+                    {
+                        "$set": {
+                            "user_id": eff_user_id,
+                            "email": email.strip().lower(),
+                            "reason": "hard_bounce",
+                            "source": "smtp_worker",
+                            "is_active": True,
+                            "updated_at": now,
+                        },
+                        "$setOnInsert": {"created_at": now},
+                    },
+                    upsert=True,
+                )
         else:  # Skipped / Cancelled
             await self.db["email_ai_campaigns"].update_one(
                 {"_id": ObjectId(campaign_id)},
                 {
                     "$inc": {"stats.skipped": 1},
-                    "$push": {"logs": {"status": "skipped", "lead_id": lead_id, "email": email, "processed_at": now.isoformat(), "duration": duration, "error": error}}
-                }
+                    "$push": {
+                        "logs": {
+                            "status": "skipped",
+                            "event_type": "skipped",
+                            "lead_id": lead_id,
+                            "email": email,
+                            "processed_at": now.isoformat(),
+                            "duration": duration,
+                            "error": safe_error,
+                        }
+                    },
+                },
             )
 
-        await self._broadcast_status(campaign_id, lead_id, status, error, email=email)
+        await self._broadcast_status(campaign_id, lead_id, status, safe_error, email=email)
         await self._check_campaign_completion(campaign_id)
 
     async def _apply_campaign_throttle(self, campaign_id: str, delay_seconds: float):

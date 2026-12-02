@@ -235,20 +235,34 @@ async def export_search_job(job_id: str, current_user: Any = Depends(get_current
             "$or": [{"job_id": job_id}, {"source_job_id": job_id}, {"search_job_id": job_id}]
         }).to_list(length=None)
         
+        from app.models.lead import build_lead_response
         keyword = job.get("keyword", "") if job else ""
-        headers = ["Name", "Category", "Searched Keyword", "Phone", "Website", "Address"]
+        headers = [
+            "Name", "Category", "Searched Keyword", "Primary Phone", "All Phones",
+            "WhatsApp Number", "Email", "Website", "City", "State", "Country", "Address",
+            "Google Rating", "Reviews Count"
+        ]
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.append(headers)
         
         for lead in leads:
+            normalized, _ = build_lead_response(lead)
             ws.append([
-                lead.get("name", ""),
-                lead.get("category", ""),
+                normalized.name or normalized.business_name or "",
+                normalized.category or "",
                 keyword or lead.get("search_keyword", ""),
-                str(lead.get("phone", "")),
-                str(lead.get("website", "")),
-                str(lead.get("address", ""))
+                str(normalized.primary_phone or normalized.phone or ""),
+                ", ".join(normalized.all_phones or []),
+                str(normalized.whatsapp_number or normalized.primary_phone or ""),
+                str(normalized.primary_email or normalized.email or ""),
+                str(normalized.website or ""),
+                str(normalized.city or ""),
+                str(normalized.state or ""),
+                str(normalized.country or ""),
+                str(normalized.address or ""),
+                normalized.google_rating if normalized.google_rating is not None else "",
+                normalized.review_count if normalized.review_count is not None else "",
             ])
             
         stream = io.BytesIO()
@@ -321,10 +335,10 @@ async def bulk_delete_search_jobs(request: BulkDeleteSearchRequest, current_user
         for jid in request.job_ids:
             if ObjectId.is_valid(jid):
                 job = await db["search_jobs"].find_one({"_id": ObjectId(jid)})
-                if job and (getattr(current_user, "role", "") == "ADMIN" or job.get("user_id") == str(current_user.id)):
+                if job and (str(getattr(current_user, "role", "")).upper() == "ADMIN" or job.get("user_id") == str(current_user.id)):
                     valid_ids.append(ObjectId(jid))
-                # Delete associated leads
-                await db["leads"].delete_many({"job_id": jid})
+                    # Delete associated leads only when authorized
+                    await db["leads"].delete_many({"job_id": jid})
                 
         if valid_ids:
             await db["search_jobs"].delete_many({"_id": {"$in": valid_ids}})

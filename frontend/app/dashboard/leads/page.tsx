@@ -40,7 +40,8 @@ import {
   UserPlus,
   Users,
   Check,
-  RotateCcw
+  RotateCcw,
+  Tag
 } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
@@ -53,8 +54,10 @@ import { getLeadAnalysisDisplayState, getLeadAnalysisState } from '@/src/lib/lea
 import LeadsFilterBar, {
   computeDateIsoRange,
   DatePreset,
+  DuplicateFilter,
   LeadFilterOptions,
   LeadSourceFilter,
+  LifecycleStatusFilter,
 } from '@/src/components/leads/LeadsFilterBar';
 import {
   EMPTY_LOCATION,
@@ -63,9 +66,30 @@ import {
 
 // Dynamically import heavy drawer and modals to keep the initial page chunk light and fast
 const LeadAnalysisDrawer = dynamic(() => import('@/src/components/leads/LeadAnalysisDrawer'), { ssr: false });
+const LeadDetailDrawer = dynamic(() => import('@/src/components/leads/LeadDetailDrawer'), { ssr: false });
 const BulkAIAnalysisMonitor = dynamic(() => import('@/src/components/ai-analysis/BulkAIAnalysisMonitor'), { ssr: false });
 const BulkAnalysisModal = dynamic(() => import('@/src/components/ai-analysis/BulkAnalysisModal'), { ssr: false });
 const SearchSessionsModal = dynamic(() => import('@/src/components/search-sessions/SearchSessionsModal'), { ssr: false });
+
+function getLeadCategoryDisplay(lead: any): string | null {
+  const candidates = [
+    lead?.category,
+    lead?.search_keyword,
+    lead?.keyword,
+    lead?.lead_intelligence?.lead_category,
+    lead?.business_intelligence?.industry,
+    lead?.ai_analysis?.industry,
+  ];
+  for (const val of candidates) {
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed && trimmed.toUpperCase() !== 'UNCATEGORIZED') {
+        return trimmed;
+      }
+    }
+  }
+  return null;
+}
 
 function loadTrackedAnalysisStarts(): Record<string, number> {
   if (typeof window === 'undefined') return {};
@@ -149,6 +173,16 @@ function LeadsPageContent() {
   const [datePreset, setDatePreset] = useState<DatePreset>(() => urlDatePreset);
   const [dateFrom, setDateFrom] = useState(() => urlDateFrom);
   const [dateTo, setDateTo] = useState(() => urlDateTo);
+  const [lifecycleStatus, setLifecycleStatus] = useState<LifecycleStatusFilter>('all');
+  const [duplicateFilter, setDuplicateFilter] = useState<DuplicateFilter>('all');
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportFormat, setExportFormat] = useState<'excel' | 'csv'>('excel');
+  const [exportColumns, setExportColumns] = useState<string[]>([
+    'name', 'category', 'search_keyword', 'lifecycle_status', 'source', 'collected_at', 'last_verified_at',
+    'phone', 'all_phones', 'whatsapp_number', 'email', 'all_emails', 'website', 'social_links',
+    'google_rating', 'review_count', 'completeness_score', 'ai_score', 'ai_status', 'ai_summary',
+    'next_action', 'is_duplicate', 'assigned_user_email', 'country', 'state', 'district', 'city', 'area', 'address', 'google_maps_url',
+  ]);
   const [filterLocation, setFilterLocation] = useState<LocationSelection>(() => ({
     state: urlState,
     district: urlDistrict,
@@ -215,6 +249,10 @@ function LeadsPageContent() {
   const [selectedDrawerLead, setSelectedDrawerLead] = useState<any | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerAutoStart, setDrawerAutoStart] = useState(false);
+
+  // Lead Detail Drawer state (all secondary info)
+  const [detailDrawerLead, setDetailDrawerLead] = useState<any | null>(null);
+  const [openRowMenuId, setOpenRowMenuId] = useState<string | null>(null);
 
   // Add Lead Modal state
   const [isAddLeadOpen, setIsAddLeadOpen] = useState(false);
@@ -619,31 +657,133 @@ function LeadsPageContent() {
     let ws: WebSocket | null = null;
     let reconnectTimeout: any = null;
     let isMounted = true;
+    let hasConnectedBefore = false;
+
+    const TERMINAL_SUCCESS_TYPES = new Set([
+      'completed',
+      'LEAD_COMPLETED',
+      'AI_ANALYSIS_COMPLETED',
+      'analysis_completed',
+      'PARTIAL_SUCCESS',
+    ]);
+    const TERMINAL_FAILED_TYPES = new Set(['failed', 'LEAD_FAILED']);
 
     const connect = () => {
       try {
         ws = new WebSocket(wsUrl);
 
+        ws.onopen = () => {
+          if (hasConnectedBefore) {
+            // Recover any events missed during temporary disconnection
+            queryClient.invalidateQueries({ queryKey: ['leads'] });
+            queryClient.invalidateQueries({ queryKey: ['leadsSummary'] });
+            queryClient.invalidateQueries({ queryKey: ['activeBulkQueues'] });
+          }
+          hasConnectedBefore = true;
+        };
+
         ws.onmessage = (event) => {
           try {
             const payload = JSON.parse(event.data);
-            const incomingLeadId = payload.lead_id || payload.leadId;
             const eventType = String(payload.type || payload.event_type || '');
+            if (eventType === 'heartbeat' || eventType === 'pong') return;
 
-            const isAnalysisEvent =
-              ['LEAD_ANALYSIS_UPDATED', 'LEAD_COMPLETED', 'AI_ANALYSIS_COMPLETED', 'LEAD_FAILED', 'analysis_completed', 'STAGE_PROGRESS', 'BULK_QUEUE_CREATED', 'bulk_job_completed', 'queue_completed'].includes(eventType) ||
-              /analysis|bulk/i.test(eventType);
+            const stageStatus = String(payload.stage_status || payload.status || '').toLowerCase();
+            const isBulkEvent =
+              ['bulk_progress', 'bulk_completed', 'BULK_QUEUE_CREATED', 'BULK_QUEUE_STARTED', 'BULK_QUEUE_COMPLETED', 'queue_completed'].includes(eventType) ||
+              /bulk/i.test(eventType);
 
-            if (isAnalysisEvent) {
-              queryClient.invalidateQueries({ queryKey: ['leads'] });
-              queryClient.invalidateQueries({ queryKey: ['activeBulkQueues'] });
+            // 1. Update activeBulkQueues cache in-place for instant header/banner sync
+            if (isBulkEvent && payload.queue_id) {
+              queryClient.setQueryData(['activeBulkQueues'], (oldQueues: any) => {
+                if (!Array.isArray(oldQueues)) return oldQueues;
+                return oldQueues.map((q: any) => {
+                  if (String(q.id || q._id) !== String(payload.queue_id)) return q;
+                  if (eventType === 'bulk_completed' || eventType === 'BULK_QUEUE_COMPLETED') {
+                    return {
+                      ...q,
+                      status: 'COMPLETED',
+                      overall_progress: 100,
+                      running_jobs: 0,
+                      pending_jobs: 0,
+                      completed_jobs: payload.summary?.websites_analyzed ?? q.completed_jobs,
+                      failed_jobs: payload.summary?.failed ?? q.failed_jobs,
+                    };
+                  }
+                  return {
+                    ...q,
+                    status: payload.status || q.status,
+                    completed_jobs: typeof payload.completed === 'number' ? payload.completed : q.completed_jobs,
+                    failed_jobs: typeof payload.failed === 'number' ? payload.failed : q.failed_jobs,
+                    skipped_jobs: typeof payload.skipped === 'number' ? payload.skipped : q.skipped_jobs,
+                    running_jobs: typeof payload.running === 'number' ? payload.running : q.running_jobs,
+                    pending_jobs: typeof payload.queued === 'number' ? payload.queued : q.pending_jobs,
+                    overall_progress: typeof payload.progress === 'number' ? payload.progress : q.overall_progress,
+                  };
+                });
+              });
 
-              if (incomingLeadId && ['COMPLETED', 'FAILED', 'PARTIAL_SUCCESS', 'analysis_completed', 'LEAD_COMPLETED', 'LEAD_FAILED'].includes(payload.status || payload.type)) {
+              if (eventType === 'bulk_completed' || eventType === 'BULK_QUEUE_COMPLETED' || eventType === 'BULK_QUEUE_CREATED') {
+                queryClient.invalidateQueries({ queryKey: ['activeBulkQueues'] });
+                queryClient.invalidateQueries({ queryKey: ['leads'] });
+                queryClient.invalidateQueries({ queryKey: ['leadsSummary'] });
+                queryClient.invalidateQueries({ queryKey: ['leadPermissionsQuota'] });
+              }
+            }
+
+            // 2. Targeted in-place row update for affected lead_id / lead_ids
+            const targetIds = new Set<string>();
+            if (payload.lead_id) targetIds.add(String(payload.lead_id));
+            if (payload.leadId) targetIds.add(String(payload.leadId));
+            if (Array.isArray(payload.lead_ids)) {
+              for (const id of payload.lead_ids) {
+                if (id) targetIds.add(String(id));
+              }
+            }
+
+            if (targetIds.size > 0) {
+              const isSuccess = TERMINAL_SUCCESS_TYPES.has(eventType) || stageStatus === 'success' || stageStatus === 'completed';
+              const isFailure = TERMINAL_FAILED_TYPES.has(eventType) || stageStatus === 'failed';
+              const nextStatus = isSuccess ? 'Completed' : isFailure ? 'Failed' : 'Running';
+              const nextProgress = isSuccess ? 100 : isFailure ? 0 : typeof payload.progress === 'number' ? Math.round(payload.progress) : undefined;
+              const incomingTs = payload.timestamp ? Date.parse(String(payload.timestamp)) : Date.now();
+              const incomingIso = payload.timestamp || new Date().toISOString();
+
+              queryClient.setQueriesData({ queryKey: ['leads'] }, (oldData: any) => {
+                if (!oldData || !Array.isArray(oldData.data)) return oldData;
+                let changed = false;
+                const nextRows = oldData.data.map((row: any) => {
+                  if (!targetIds.has(String(row._id))) return row;
+                  const existingTs = Date.parse(String(row.ai_analysis?.updated_at || row.updated_at || 0)) || 0;
+                  if (Number.isFinite(incomingTs) && existingTs > incomingTs) return row;
+                  changed = true;
+                  const prevAi = row.ai_analysis || {};
+                  return {
+                    ...row,
+                    updated_at: incomingIso,
+                    ai_analysis: {
+                      ...prevAi,
+                      analysis_status: nextStatus,
+                      status: nextStatus,
+                      progress: nextProgress !== undefined ? nextProgress : prevAi.progress,
+                      stage: payload.stage || prevAi.stage,
+                      error_message: isFailure ? (payload.message || payload.error || 'Analysis failed') : (isSuccess ? null : prevAi.error_message),
+                      updated_at: incomingIso,
+                    },
+                  };
+                });
+                return changed ? { ...oldData, data: nextRows } : oldData;
+              });
+
+              if (isSuccess || isFailure) {
                 setAnalyzingLeadIds((prev) => {
                   const next = new Set(prev);
-                  next.delete(String(incomingLeadId));
+                  targetIds.forEach((id) => next.delete(id));
                   return next;
                 });
+                // Sync full AI score / summary / lifecycle in background without resetting table state
+                queryClient.invalidateQueries({ queryKey: ['leads'] });
+                queryClient.invalidateQueries({ queryKey: ['leadsSummary'] });
               }
             }
           } catch { }
@@ -696,6 +836,8 @@ function LeadsPageContent() {
     setFilterCategory('');
     setFilterAssignedTo('');
     setFilterIsAutoLead('all');
+    setLifecycleStatus('all');
+    setDuplicateFilter('all');
     setSortBy('created_at');
     setSortOrder(-1);
     router.replace('/dashboard/leads');
@@ -757,7 +899,8 @@ function LeadsPageContent() {
   }, [activeBulkQueue, bulkQueueId]);
 
   const appendLeadFilterParams = useCallback(
-    (params: URLSearchParams) => {
+    (params: URLSearchParams, opts?: { includeStageAndDup?: boolean }) => {
+      const includeStageAndDup = opts?.includeStageAndDup ?? true;
       const { isoFrom, isoTo } = computeDateIsoRange(datePreset, dateFrom, dateTo);
       if (activeSession?.job_id) params.append('job_id', activeSession.job_id);
       if (debouncedSearch.trim()) params.append('keyword', debouncedSearch.trim());
@@ -771,6 +914,11 @@ function LeadsPageContent() {
       if (filterAssignedTo) params.append('assigned_to', filterAssignedTo);
       if (filterIsAutoLead === 'auto') params.append('is_auto_lead', 'true');
       if (filterIsAutoLead === 'manual') params.append('is_auto_lead', 'false');
+      if (includeStageAndDup) {
+        if (lifecycleStatus !== 'all') params.append('lifecycle_status', lifecycleStatus);
+        if (duplicateFilter === 'duplicates') params.append('is_duplicate', 'true');
+        if (duplicateFilter === 'unique') params.append('is_duplicate', 'false');
+      }
     },
     [
       activeSession?.job_id,
@@ -782,8 +930,49 @@ function LeadsPageContent() {
       filterCategory,
       filterAssignedTo,
       filterIsAutoLead,
+      lifecycleStatus,
+      duplicateFilter,
     ]
   );
+
+  const { data: permissionsQuota } = useQuery({
+    queryKey: ['leadPermissionsQuota'],
+    queryFn: async () => {
+      const res = await api.get('/leads/permissions-quota');
+      return res.data;
+    },
+    staleTime: 30000,
+  });
+
+  const { data: summaryData, isLoading: isSummaryLoading } = useQuery<{
+    total: number;
+    discovered: number;
+    enriched: number;
+    qualified: number;
+    contacted: number;
+    excluded: number;
+    duplicates: number;
+  }>({
+    queryKey: [
+      'leadsSummary',
+      debouncedSearch,
+      activeSession?.job_id,
+      datePreset,
+      dateFrom,
+      dateTo,
+      filterLocation,
+      filterCategory,
+      filterAssignedTo,
+      filterIsAutoLead,
+    ],
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      appendLeadFilterParams(params, { includeStageAndDup: false });
+      const res = await api.get(`/leads/summary?${params.toString()}`);
+      return res.data;
+    },
+    staleTime: 10000,
+  });
 
   // Main leads query with automatic backend sync
   const { data, isLoading, isError, refetch: refetchLeads } = useQuery({
@@ -800,6 +989,8 @@ function LeadsPageContent() {
       filterCategory,
       filterAssignedTo,
       filterIsAutoLead,
+      lifecycleStatus,
+      duplicateFilter,
       sortBy,
       sortOrder
     ],
@@ -945,13 +1136,21 @@ function LeadsPageContent() {
     }
   };
 
+  const [bulkConfirmDialog, setBulkConfirmDialog] = useState<{
+    type: 'delete' | 'lifecycle';
+    lifecycleStatus?: string;
+    verifyNow?: boolean;
+  } | null>(null);
+
   const bulkDeleteMutation = useMutation({
     mutationFn: async () => {
       await api.post('/leads/bulk-delete', { lead_ids: Array.from(selectedIds) });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['leads'] });
+      queryClient.invalidateQueries({ queryKey: ['leadsSummary'] });
       setSelectedIds(new Set());
+      setBulkConfirmDialog(null);
       toast.success('Leads deleted successfully');
     }
   });
@@ -1018,7 +1217,50 @@ function LeadsPageContent() {
     return f;
   };
 
+  const bulkLifecycleMutation = useMutation({
+    mutationFn: async (payload: { lifecycle_status: string; verify_now?: boolean; excluded_reason?: string }) => {
+      const res = await api.post('/leads/bulk-lifecycle', {
+        lead_ids: Array.from(selectedIds),
+        ...payload,
+      });
+      return res.data;
+    },
+    onSuccess: (res: any) => {
+      queryClient.invalidateQueries({ queryKey: ['leads'] });
+      queryClient.invalidateQueries({ queryKey: ['leadsSummary'] });
+      setSelectedIds(new Set());
+      setBulkConfirmDialog(null);
+      toast.success(`Updated ${res.modified_count ?? selectedIds.size} lead(s) to "${res.lifecycle_status}"`);
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.detail || 'Failed to update lead stage');
+    },
+  });
+
+  const detectDuplicatesMutation = useMutation({
+    mutationFn: async () => {
+      const res = await api.post('/leads/detect-duplicates');
+      return res.data;
+    },
+    onSuccess: (res: any) => {
+      queryClient.invalidateQueries({ queryKey: ['leads'] });
+      queryClient.invalidateQueries({ queryKey: ['leadsSummary'] });
+      toast.success(`Scanned ${res.scanned} leads: ${res.duplicates_flagged} duplicate(s) flagged.`);
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.detail || 'Duplicate scan failed');
+    },
+  });
+
   const openBulkModal = () => {
+    if (permissionsQuota && !permissionsQuota.can_bulk_analyze) {
+      toast.error(
+        permissionsQuota.role === 'VIEWER'
+          ? 'Viewers do not have permission to run bulk AI analysis.'
+          : `Daily AI analysis quota reached (${permissionsQuota.daily_analysis_used}/${permissionsQuota.daily_analysis_limit}).`
+      );
+      return;
+    }
     if (activeBulkQueue) {
       setBulkQueueId(activeBulkQueue.id);
       setBulkQueueName(activeBulkQueue.name || 'Bulk AI Website Analysis');
@@ -1036,11 +1278,20 @@ function LeadsPageContent() {
     setBulkQueueId(queueId);
     setBulkMinimized(false);
     queryClient.invalidateQueries({ queryKey: ['activeBulkQueues'] });
+    queryClient.invalidateQueries({ queryKey: ['leadPermissionsQuota'] });
   };
 
-  const handleExport = async (format: string) => {
+  const handleExport = async (format: string, customColumns?: string[]) => {
+    if (permissionsQuota && !permissionsQuota.can_bulk_export) {
+      toast.error('You do not have permission to export leads.');
+      return;
+    }
     try {
-      const res = await api.get(`/leads/export?format=${format}`, { responseType: 'blob' });
+      const params = new URLSearchParams({ format });
+      if (selectedIds.size > 0) params.append('lead_ids', Array.from(selectedIds).join(','));
+      if (lifecycleStatus !== 'all') params.append('lifecycle_status', lifecycleStatus);
+      if (customColumns && customColumns.length > 0) params.append('columns', customColumns.join(','));
+      const res = await api.get(`/leads/export?${params.toString()}`, { responseType: 'blob' });
       const url = window.URL.createObjectURL(new Blob([res.data]));
       const link = document.createElement('a');
       link.href = url;
@@ -1079,6 +1330,21 @@ function LeadsPageContent() {
           setDrawerAutoStart(false);
         }}
         onAnalysisComplete={handleSingleAnalysisComplete}
+      />
+
+      {/* Enterprise Lead Detail Drawer (Sections A-G) */}
+      <LeadDetailDrawer
+        isOpen={Boolean(detailDrawerLead)}
+        leadId={detailDrawerLead?._id || null}
+        initialLead={detailDrawerLead}
+        onClose={() => setDetailDrawerLead(null)}
+        onOpenFullPage={(id) => {
+          setDetailDrawerLead(null);
+          handleOpenLeadDetail(id);
+        }}
+        onStartAnalysis={(targetLead) => handleStartAnalysis(targetLead)}
+        onOpenAnalysisTelemetry={(targetLead) => handleOpenAnalysisDrawer(targetLead, false)}
+        canEditLifecycle={!permissionsQuota || permissionsQuota.can_edit_lifecycle}
       />
 
       {/* Bulk Analysis Live Monitor */}
@@ -1534,52 +1800,82 @@ function LeadsPageContent() {
       )}
 
       {/* TOP HEADER */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <div className="flex items-center gap-3 flex-wrap">
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Leads</h1>
+      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center shrink-0">
+            <Users className="w-4 h-4" />
+          </div>
+          <div>
+            <div className="flex items-center gap-3 flex-wrap">
+              <h1 className="text-lg lg:text-xl font-bold text-slate-900 tracking-tight">Leads</h1>
 
-            {/* Leads by User Button (Admin Only) */}
-            {isAdmin && (
-              <div className="relative" ref={userDropdownRef}>
-                <div className="inline-flex items-center">
-                  <button
-                    type="button"
-                    onClick={() => setIsUserDropdownOpen(!isUserDropdownOpen)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer shadow-2xs ${filterAssignedTo
-                      ? 'bg-indigo-50 border-indigo-300 text-indigo-700 ring-2 ring-indigo-500/20'
-                      : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
-                      }`}
-                    title="Filter leads by user (Admin only)"
-                  >
-                    <Users className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>
-                      {filterAssignedTo ? `Leads: ${selectedUserDisplayName}` : 'Leads by User'}
-                    </span>
-                    <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isUserDropdownOpen ? 'rotate-180' : ''}`} />
-                  </button>
-
-                  {filterAssignedTo && (
+              {/* Leads by User Button (Admin Only) */}
+              {isAdmin && (
+                <div className="relative" ref={userDropdownRef}>
+                  <div className="inline-flex items-center">
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setFilterAssignedTo('');
-                        setPage(0);
-                      }}
-                      className="ml-1 p-1 hover:bg-slate-100 text-slate-400 hover:text-slate-600 rounded-lg transition-colors cursor-pointer"
-                      title="Clear user filter"
+                      onClick={() => setIsUserDropdownOpen(!isUserDropdownOpen)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition-all cursor-pointer ${filterAssignedTo
+                        ? 'bg-indigo-50 border-indigo-200 text-indigo-700 ring-2 ring-indigo-500/15'
+                        : 'bg-slate-50/80 hover:bg-slate-100 border-slate-200/80 text-slate-700'
+                        }`}
+                      title="Filter leads by user (Admin only)"
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <Users className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>
+                        {filterAssignedTo ? `Leads: ${selectedUserDisplayName}` : 'Leads by User'}
+                      </span>
+                      <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isUserDropdownOpen ? 'rotate-180' : ''}`} />
                     </button>
-                  )}
-                </div>
 
-                {isUserDropdownOpen && (
-                  <div className="absolute left-0 top-full mt-1.5 w-72 bg-white border border-slate-200 rounded-2xl shadow-xl z-50 p-2 animate-in fade-in zoom-in-95">
-                    <div className="px-2 py-1.5 border-b border-slate-100 flex items-center justify-between">
-                      <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Filter by User</span>
-                      {filterAssignedTo && (
+                    {filterAssignedTo && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setFilterAssignedTo('');
+                          setPage(0);
+                        }}
+                        className="ml-1 p-1 hover:bg-slate-100 text-slate-400 hover:text-slate-600 rounded-full transition-colors cursor-pointer"
+                        title="Clear user filter"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {isUserDropdownOpen && (
+                    <div className="absolute left-0 top-full mt-1.5 w-72 bg-white border border-slate-200 rounded-2xl shadow-xl z-50 p-2 animate-in fade-in zoom-in-95">
+                      <div className="px-2 py-1.5 border-b border-slate-100 flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Filter by User</span>
+                        {filterAssignedTo && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFilterAssignedTo('');
+                              setPage(0);
+                              setIsUserDropdownOpen(false);
+                            }}
+                            className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold cursor-pointer"
+                          >
+                            Show All
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="p-1.5">
+                        <input
+                          type="text"
+                          value={userSearchTerm}
+                          onChange={(e) => setUserSearchTerm(e.target.value)}
+                          placeholder="Search user..."
+                          className="w-full text-xs px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg outline-none focus:bg-white focus:border-indigo-400"
+                          onClick={(e) => e.stopPropagation()}
+                        />
+                      </div>
+
+                      <div className="max-h-60 overflow-y-auto space-y-0.5 mt-1">
                         <button
                           type="button"
                           onClick={() => {
@@ -1587,98 +1883,77 @@ function LeadsPageContent() {
                             setPage(0);
                             setIsUserDropdownOpen(false);
                           }}
-                          className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold cursor-pointer"
+                          className={`w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between cursor-pointer transition-colors ${!filterAssignedTo ? 'bg-indigo-50 text-indigo-700' : 'hover:bg-slate-50 text-slate-700'
+                            }`}
                         >
-                          Show All
+                          <div className="flex items-center gap-2">
+                            <Users className="w-3.5 h-3.5 text-slate-400" />
+                            <span>All Users (All Leads)</span>
+                          </div>
+                          {!filterAssignedTo && <Check className="w-3.5 h-3.5 text-indigo-600" />}
                         </button>
-                      )}
-                    </div>
 
-                    <div className="p-1.5">
-                      <input
-                        type="text"
-                        value={userSearchTerm}
-                        onChange={(e) => setUserSearchTerm(e.target.value)}
-                        placeholder="Search user..."
-                        className="w-full text-xs px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg outline-none focus:bg-white focus:border-indigo-400"
-                        onClick={(e) => e.stopPropagation()}
-                      />
+                        {(Array.isArray(filteredUsersList) ? filteredUsersList : []).map((u) => {
+                          const isSelected =
+                            Boolean(filterAssignedTo) &&
+                            (String(filterAssignedTo).toLowerCase() === String(u?.email || '').toLowerCase() ||
+                              filterAssignedTo === u?.id);
+                          return (
+                            <button
+                              key={u?.id || u?.email || Math.random().toString()}
+                              type="button"
+                              onClick={() => {
+                                setFilterAssignedTo(u?.email || u?.id || '');
+                                setPage(0);
+                                setIsUserDropdownOpen(false);
+                              }}
+                              className={`w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between cursor-pointer transition-colors ${isSelected ? 'bg-indigo-50 text-indigo-700' : 'hover:bg-slate-50 text-slate-700'
+                                }`}
+                            >
+                              <div className="truncate pr-2">
+                                <div className="font-bold truncate text-slate-800">{u?.full_name || u?.email}</div>
+                                <div className="text-[10px] text-slate-400 truncate">{u?.email}</div>
+                              </div>
+                              {isSelected && <Check className="w-3.5 h-3.5 text-indigo-600 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-
-                    <div className="max-h-60 overflow-y-auto space-y-0.5 mt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFilterAssignedTo('');
-                          setPage(0);
-                          setIsUserDropdownOpen(false);
-                        }}
-                        className={`w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between cursor-pointer transition-colors ${!filterAssignedTo ? 'bg-indigo-50 text-indigo-700' : 'hover:bg-slate-50 text-slate-700'
-                          }`}
-                      >
-                        <div className="flex items-center gap-2">
-                          <Users className="w-3.5 h-3.5 text-slate-400" />
-                          <span>All Users (All Leads)</span>
-                        </div>
-                        {!filterAssignedTo && <Check className="w-3.5 h-3.5 text-indigo-600" />}
-                      </button>
-
-                      {(Array.isArray(filteredUsersList) ? filteredUsersList : []).map((u) => {
-                        const isSelected =
-                          Boolean(filterAssignedTo) &&
-                          (String(filterAssignedTo).toLowerCase() === String(u?.email || '').toLowerCase() ||
-                            filterAssignedTo === u?.id);
-                        return (
-                          <button
-                            key={u?.id || u?.email || Math.random().toString()}
-                            type="button"
-                            onClick={() => {
-                              setFilterAssignedTo(u?.email || u?.id || '');
-                              setPage(0);
-                              setIsUserDropdownOpen(false);
-                            }}
-                            className={`w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between cursor-pointer transition-colors ${isSelected ? 'bg-indigo-50 text-indigo-700' : 'hover:bg-slate-50 text-slate-700'
-                              }`}
-                          >
-                            <div className="truncate pr-2">
-                              <div className="font-bold truncate text-slate-800">{u?.full_name || u?.email}</div>
-                              <div className="text-[10px] text-slate-400 truncate">{u?.email}</div>
-                            </div>
-                            {isSelected && <Check className="w-3.5 h-3.5 text-indigo-600 shrink-0" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
+                  )}
+                </div>
+              )}
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Manage and analyze your business leads with AI-powered insights.
+            </p>
           </div>
-          <p className="text-sm text-slate-500 mt-0.5">
-            Manage and analyze your business leads with AI-powered insights.
-          </p>
         </div>
 
-        <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
-          {/* Send to EasyAdServer Button (Dynamic for all authorized users) */}
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+          {/* Send to EasyAdServer Button */}
           {isEasyAdServerEnabled && (
             <button
               type="button"
               onClick={() => handleSendToEasyAdServer()}
-              className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs hover:shadow-sm cursor-pointer active:scale-95"
+              className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full text-xs font-semibold transition-all shadow-sm shadow-emerald-600/20 cursor-pointer active:scale-[0.98]"
               title="Send leads to EasyAdServer"
             >
               <Send className="w-3.5 h-3.5 text-white" />
               <span>Send to EasyAdServer</span>
               {selectedIds.size > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-white/25 text-white font-black ml-0.5">
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-white/25 text-white font-bold ml-0.5">
                   {selectedIds.size}
                 </span>
               )}
             </button>
           )}
 
-          {/* Bulk AI Analysis Button: Shows live processing state when a bulk job is active */}
+
+
+
+
+          {/* Bulk AI Analysis Button */}
           {activeBulkQueue ? (
             <button
               onClick={() => {
@@ -1686,7 +1961,7 @@ function LeadsPageContent() {
                 setBulkQueueName(activeBulkQueue.name || 'Bulk AI Website Analysis');
                 setBulkMinimized(false);
               }}
-              className="inline-flex items-center gap-2 px-3 py-2 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200/80 rounded-full text-xs font-semibold transition-all cursor-pointer"
               title="Click to view live bulk analysis monitor"
             >
               <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin" />
@@ -1697,23 +1972,32 @@ function LeadsPageContent() {
           ) : (
             <button
               onClick={openBulkModal}
-              className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 rounded-xl text-xs font-bold transition-all shadow-2xs cursor-pointer"
+              disabled={permissionsQuota ? !permissionsQuota.can_bulk_analyze : false}
+              title={
+                permissionsQuota && !permissionsQuota.can_bulk_analyze
+                  ? 'Bulk AI analysis disabled (insufficient role or daily quota exhausted)'
+                  : 'Run Bulk AI Website Analysis'
+              }
+              className={`hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all border ${permissionsQuota && !permissionsQuota.can_bulk_analyze
+                ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                : 'bg-blue-50 text-blue-600 hover:bg-blue-100/80 border-blue-100/80 cursor-pointer'
+                }`}
             >
-              <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+              <Sparkles className="w-3.5 h-3.5" />
               Bulk AI Analyze
             </button>
           )}
 
-          {/* Search Campaign Button (Moved to main action area alongside Add Lead) */}
+          {/* Search Campaign Button */}
           <button
             onClick={() => setSessionsModalOpen(true)}
-            className={`px-3.5 py-2.5 rounded-xl text-sm font-semibold border transition-all flex items-center justify-center gap-2 cursor-pointer shadow-2xs active:scale-98 ${activeSession
-              ? 'bg-blue-50 text-blue-700 border-blue-300 ring-2 ring-blue-500/20'
-              : 'bg-white text-slate-700 hover:text-slate-900 border-slate-200 hover:bg-slate-50'
+            className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition-all flex items-center justify-center gap-2 cursor-pointer ${activeSession
+              ? 'bg-blue-50 text-blue-700 border-blue-200 ring-2 ring-blue-500/15'
+              : 'bg-slate-50/80 text-slate-700 hover:text-slate-900 border-slate-200/80 hover:bg-slate-100'
               }`}
             title="Browse search campaigns"
           >
-            <History className="w-4 h-4 text-blue-600" />
+            <History className="w-3.5 h-3.5 text-blue-600" />
             <span>Search Campaign</span>
             {activeSession && (
               <span className="w-2 h-2 rounded-full bg-blue-600" />
@@ -1722,21 +2006,37 @@ function LeadsPageContent() {
 
           <div className="relative group">
             <button
-              className="p-2.5 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl text-slate-600 hover:text-slate-900 transition-all shadow-xs cursor-pointer"
+              className="w-9 h-9 bg-slate-50/80 border border-slate-200/80 hover:bg-slate-100 rounded-full text-slate-600 hover:text-slate-900 transition-all flex items-center justify-center cursor-pointer"
               title="More Actions"
             >
               <MoreHorizontal className="w-4 h-4" />
             </button>
-            <div className="absolute right-0 top-full mt-1.5 w-40 bg-white border border-slate-200 rounded-xl shadow-lg p-1 hidden group-hover:block z-30">
+            <div className="absolute right-0 top-full mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-lg p-1 hidden group-hover:block z-30">
+              <button
+                onClick={() => detectDuplicatesMutation.mutate()}
+                disabled={detectDuplicatesMutation.isPending || (permissionsQuota ? !permissionsQuota.can_edit_lifecycle : false)}
+                className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <Copy className="w-3.5 h-3.5 text-amber-500" /> {detectDuplicatesMutation.isPending ? 'Scanning...' : 'Scan Duplicates'}
+              </button>
+              <button
+                onClick={() => setExportModalOpen(true)}
+                disabled={permissionsQuota ? !permissionsQuota.can_bulk_export : false}
+                className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-blue-500" /> Export Mapping...
+              </button>
               <button
                 onClick={() => handleExport('csv')}
-                className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer"
+                disabled={permissionsQuota ? !permissionsQuota.can_bulk_export : false}
+                className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 <Download className="w-3.5 h-3.5 text-slate-400" /> Export CSV
               </button>
               <button
                 onClick={() => handleExport('excel')}
-                className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer"
+                disabled={permissionsQuota ? !permissionsQuota.can_bulk_export : false}
+                className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-slate-400" /> Export Excel
               </button>
@@ -1744,6 +2044,134 @@ function LeadsPageContent() {
           </div>
         </div>
       </div>
+
+      {/* DASHBOARD SUMMARY CARDS */}
+      <section aria-label="Leads summary" className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+        {[
+          {
+            key: 'total',
+            label: 'Total Leads',
+            value: summaryData?.total ?? total,
+            desc: 'All business records matching current filters',
+            active: lifecycleStatus === 'all' && duplicateFilter === 'all',
+            accent: 'border-slate-200 bg-white text-slate-900',
+            activeRing: 'ring-2 ring-blue-500/25 border-blue-400 bg-blue-50/30',
+            dot: 'bg-blue-600',
+            onClick: () => {
+              setLifecycleStatus('all');
+              setDuplicateFilter('all');
+              setPage(0);
+            },
+          },
+          {
+            key: 'discovered',
+            label: 'Discovered',
+            value: summaryData?.discovered ?? 0,
+            desc: 'Newly collected records awaiting review',
+            active: lifecycleStatus === 'discovered',
+            accent: 'border-slate-200 bg-white text-slate-800',
+            activeRing: 'ring-2 ring-slate-500/25 border-slate-400 bg-slate-50',
+            dot: 'bg-slate-400',
+            onClick: () => {
+              setDuplicateFilter('all');
+              setLifecycleStatus(lifecycleStatus === 'discovered' ? 'all' : 'discovered');
+              setPage(0);
+            },
+          },
+          {
+            key: 'enriched',
+            label: 'Enriched',
+            value: summaryData?.enriched ?? 0,
+            desc: 'Records with email or AI website insights',
+            active: lifecycleStatus === 'enriched',
+            accent: 'border-slate-200 bg-white text-sky-800',
+            activeRing: 'ring-2 ring-sky-500/25 border-sky-400 bg-sky-50/40',
+            dot: 'bg-sky-500',
+            onClick: () => {
+              setDuplicateFilter('all');
+              setLifecycleStatus(lifecycleStatus === 'enriched' ? 'all' : 'enriched');
+              setPage(0);
+            },
+          },
+          {
+            key: 'qualified',
+            label: 'Qualified',
+            value: summaryData?.qualified ?? 0,
+            desc: 'Reviewed and ready for sales outreach',
+            active: lifecycleStatus === 'qualified',
+            accent: 'border-slate-200 bg-white text-emerald-800',
+            activeRing: 'ring-2 ring-emerald-500/25 border-emerald-400 bg-emerald-50/40',
+            dot: 'bg-emerald-500',
+            onClick: () => {
+              setDuplicateFilter('all');
+              setLifecycleStatus(lifecycleStatus === 'qualified' ? 'all' : 'qualified');
+              setPage(0);
+            },
+          },
+          {
+            key: 'contacted',
+            label: 'Contacted',
+            value: summaryData?.contacted ?? 0,
+            desc: 'Outreach has been started',
+            active: lifecycleStatus === 'contacted',
+            accent: 'border-slate-200 bg-white text-indigo-800',
+            activeRing: 'ring-2 ring-indigo-500/25 border-indigo-400 bg-indigo-50/40',
+            dot: 'bg-indigo-500',
+            onClick: () => {
+              setDuplicateFilter('all');
+              setLifecycleStatus(lifecycleStatus === 'contacted' ? 'all' : 'contacted');
+              setPage(0);
+            },
+          },
+          {
+            key: 'excluded',
+            label: 'Excluded',
+            value: summaryData?.excluded ?? 0,
+            desc: 'Marked out of scope or do-not-contact',
+            active: lifecycleStatus === 'excluded',
+            accent: 'border-slate-200 bg-white text-rose-800',
+            activeRing: 'ring-2 ring-rose-500/25 border-rose-400 bg-rose-50/40',
+            dot: 'bg-rose-500',
+            onClick: () => {
+              setDuplicateFilter('all');
+              setLifecycleStatus(lifecycleStatus === 'excluded' ? 'all' : 'excluded');
+              setPage(0);
+            },
+          },
+          {
+            key: 'duplicates',
+            label: 'Duplicates',
+            value: summaryData?.duplicates ?? 0,
+            desc: 'Flagged matching phone, email, or place ID',
+            active: duplicateFilter === 'duplicates',
+            accent: 'border-slate-200 bg-white text-amber-800',
+            activeRing: 'ring-2 ring-amber-500/25 border-amber-400 bg-amber-50/40',
+            dot: 'bg-amber-500',
+            onClick: () => {
+              setLifecycleStatus('all');
+              setDuplicateFilter(duplicateFilter === 'duplicates' ? 'all' : 'duplicates');
+              setPage(0);
+            },
+          },
+        ].map((card) => (
+          <button
+            key={card.key}
+            type="button"
+            onClick={card.onClick}
+            title={card.desc}
+            className={`text-left rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer shadow-2xs hover:shadow-xs ${card.active ? card.activeRing : `${card.accent} hover:border-slate-300`
+              }`}
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-500 truncate">{card.label}</span>
+              <span className={`w-2 h-2 rounded-full shrink-0 ${card.dot}`} />
+            </div>
+            <div className="mt-1 text-lg font-bold tracking-tight tabular-nums">
+              {isSummaryLoading ? '—' : Number(card.value || 0).toLocaleString()}
+            </div>
+          </button>
+        ))}
+      </section>
 
       {/* REDESIGNED SMART SEARCH & ADVANCED FILTER BAR */}
       <LeadsFilterBar
@@ -1764,6 +2192,16 @@ function LeadsPageContent() {
         leadSource={filterIsAutoLead}
         onLeadSourceChange={(src) => {
           setFilterIsAutoLead(src);
+          setPage(0);
+        }}
+        lifecycleStatus={lifecycleStatus}
+        onLifecycleStatusChange={(val) => {
+          setLifecycleStatus(val);
+          setPage(0);
+        }}
+        duplicateFilter={duplicateFilter}
+        onDuplicateFilterChange={(val) => {
+          setDuplicateFilter(val);
           setPage(0);
         }}
         location={filterLocation}
@@ -1847,19 +2285,66 @@ function LeadsPageContent() {
               </>
             )}
 
+            {(!permissionsQuota || permissionsQuota.can_edit_lifecycle) && (
+              <div className="flex items-center gap-1.5">
+                <select
+                  aria-label="Bulk update lifecycle stage"
+                  defaultValue=""
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (!val) return;
+                    setBulkConfirmDialog({
+                      type: 'lifecycle',
+                      lifecycleStatus: val,
+                      verifyNow: val === 'qualified' || val === 'enriched',
+                    });
+                    e.target.value = '';
+                  }}
+                  className="px-2.5 py-1.5 bg-white border border-indigo-200 text-indigo-700 rounded-lg text-xs font-bold cursor-pointer"
+                >
+                  <option value="" disabled>Set Stage...</option>
+                  <option value="discovered">Discovered</option>
+                  <option value="enriched">Enriched</option>
+                  <option value="qualified">Qualified</option>
+                  <option value="contacted">Contacted</option>
+                  <option value="excluded">Excluded</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => bulkLifecycleMutation.mutate({ lifecycle_status: 'enriched', verify_now: true })}
+                  disabled={bulkLifecycleMutation.isPending}
+                  className="px-2.5 py-1.5 bg-white border border-teal-200 hover:bg-teal-50 text-teal-700 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1"
+                  title="Mark selected leads as verified today"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Verify
+                </button>
+              </div>
+            )}
+
             <button
               onClick={openBulkModal}
-              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
+              disabled={permissionsQuota ? !permissionsQuota.can_bulk_analyze : false}
+              title={permissionsQuota && !permissionsQuota.can_bulk_analyze ? 'Bulk AI analysis disabled (insufficient role or daily quota exhausted)' : 'Analyze selected leads'}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 ${permissionsQuota && !permissionsQuota.can_bulk_analyze
+                ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                : 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
+                }`}
             >
               <Sparkles className="w-3.5 h-3.5" /> Bulk AI Analyze
             </button>
+            {(!permissionsQuota || permissionsQuota.can_bulk_export) && (
+              <button
+                type="button"
+                onClick={() => setExportModalOpen(true)}
+                className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1"
+              >
+                <Download className="w-3.5 h-3.5" /> Export
+              </button>
+            )}
             <button
-              onClick={() => {
-                if (confirm(`Are you sure you want to delete ${selectedIds.size} selected leads?`)) {
-                  bulkDeleteMutation.mutate();
-                }
-              }}
-              className="px-3 py-1.5 bg-white border border-red-200 hover:bg-red-50 text-red-600 rounded-lg text-xs font-bold transition-all cursor-pointer"
+              disabled={permissionsQuota ? !permissionsQuota.can_bulk_delete : false}
+              onClick={() => setBulkConfirmDialog({ type: 'delete' })}
+              className="px-3 py-1.5 bg-white border border-red-200 hover:bg-red-50 text-red-600 rounded-lg text-xs font-bold transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Trash2 className="w-3.5 h-3.5 inline mr-1" /> Delete
             </button>
@@ -1911,323 +2396,471 @@ function LeadsPageContent() {
           )}
         </div>
       ) : viewMode === 'list' ? (
-        /* TABLE VIEW */
-        <div className="bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left whitespace-nowrap table-fixed">
-              <thead className="bg-slate-50/70 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                <tr>
-                  <th className="px-5 py-3.5 w-12 text-center">
-                    <input
-                      type="checkbox"
-                      checked={leads.length > 0 && selectedIds.size === leads.length}
-                      onChange={toggleSelectAll}
-                      className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                    />
-                  </th>
-                  <th className="px-5 py-3.5 w-[26%]">Business</th>
-                  <th className="px-5 py-3.5 w-[23%]">Contact</th>
-                  <th className="px-5 py-3.5 w-[16%]">Location</th>
-                  <th className="px-5 py-3.5 w-[21%]">AI Progress</th>
-                  <th className="px-5 py-3.5 w-[14%] text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 bg-white">
-                {leads.map((lead: any, idx: number) => {
-                  const displayName = lead.name || lead.business_name || 'Unnamed Business';
-                  const initials = displayName
-                    ? displayName
-                      .split(' ')
-                      .filter(Boolean)
-                      .map((n: string) => n[0])
-                      .join('')
-                      .slice(0, 2)
-                      .toUpperCase()
-                    : 'L';
+        /* ENTERPRISE 7-COLUMN TABLE (DESKTOP/TABLET) + CARD LIST (MOBILE) */
+        <>
+          {/* Desktop & Tablet Table (Zero unnecessary horizontal overflow) */}
+          <div className="hidden md:block bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-visible">
+            <div tabIndex={0} role="region" aria-label="Leads directory table" className="w-full focus:outline-none">
+              <table className="w-full text-left border-separate border-spacing-0">
+                <thead className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                  <tr>
+                    <th className="px-3 py-3 w-10 text-center border-b border-slate-200 rounded-tl-2xl">
+                      <input
+                        type="checkbox"
+                        checked={leads.length > 0 && selectedIds.size === leads.length}
+                        onChange={toggleSelectAll}
+                        aria-label="Select all leads on this page"
+                        className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      />
+                    </th>
+                    <th className="px-3 py-3 w-[22%] border-b border-slate-200">Business</th>
+                    <th className="px-3 py-3 w-[21%] border-b border-slate-200">Contact</th>
+                    <th className="px-3 py-3 w-[13%] border-b border-slate-200">Location</th>
+                    <th className="px-3 py-3 w-[10%] border-b border-slate-200">Lead Status</th>
+                    <th className="px-3 py-3 w-[13%] border-b border-slate-200">Data Quality</th>
+                    <th className="px-3 py-3 w-[12%] border-b border-slate-200">AI Analysis</th>
+                    <th className="px-3 py-3 w-[9%] text-right border-b border-slate-200 rounded-tr-2xl">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {leads.map((lead: any, idx: number) => {
+                    const displayName = lead.name || lead.business_name || 'Unnamed Business';
+                    const initials = displayName
+                      ? displayName
+                        .split(' ')
+                        .filter(Boolean)
+                        .map((n: string) => n[0])
+                        .join('')
+                        .slice(0, 2)
+                        .toUpperCase()
+                      : 'L';
 
-                  const palette = avatarPalettes[idx % avatarPalettes.length];
-                  const analysisState = getLeadAnalysisDisplayState(lead, {
-                    isTracked: analyzingLeadIds.has(lead._id),
-                    isStarting: startingAnalysisId === lead._id,
-                    ignoreTerminalBefore: analysisStartedAt[lead._id],
-                  });
-                  const isActivelyAnalyzing = analysisState.isActive;
-                  const isSelectedInDrawer = selectedDrawerLead?._id === lead._id && drawerOpen;
+                    const palette = avatarPalettes[idx % avatarPalettes.length];
+                    const analysisState = getLeadAnalysisDisplayState(lead, {
+                      isTracked: analyzingLeadIds.has(lead._id),
+                      isStarting: startingAnalysisId === lead._id,
+                      ignoreTerminalBefore: analysisStartedAt[lead._id],
+                    });
+                    const isActivelyAnalyzing = analysisState.isActive;
+                    const isDetailOpen = detailDrawerLead?._id === lead._id;
+                    const displayCategory = getLeadCategoryDisplay(lead);
 
-                  return (
-                    <tr
-                      key={lead._id}
-                      onClick={() => handleOpenLeadDetail(lead._id)}
-                      className={`group transition-all duration-150 cursor-pointer ${isSelectedInDrawer
-                        ? 'bg-blue-50/50 border-l-[3px] border-l-blue-600'
-                        : selectedIds.has(lead._id)
-                          ? 'bg-blue-50/30'
-                          : 'hover:bg-slate-50/70'
-                        }`}
-                    >
-                      {/* Checkbox: Selection only */}
-                      <td className="px-5 py-4 text-center align-middle" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          checked={selectedIds.has(lead._id)}
-                          onChange={() => toggleSelect(lead._id)}
-                          className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                        />
-                      </td>
+                    const hasName = Boolean(lead.name || lead.business_name);
+                    const hasPhone = Boolean(lead.phone || lead.primary_phone);
+                    const hasEmail = Boolean(lead.email || lead.primary_email);
+                    const hasWebsite = Boolean(lead.website && String(lead.website).trim());
+                    const hasLocation = Boolean(lead.address || lead.city || lead.state || lead.area);
+                    const computedScore =
+                      (hasName ? 15 : 0) +
+                      (hasPhone ? 25 : 0) +
+                      (hasEmail ? 25 : 0) +
+                      (hasWebsite ? 20 : 0) +
+                      (hasLocation ? 15 : 0);
+                    const completenessPct =
+                      typeof lead.completeness_score === 'number' ? lead.completeness_score : computedScore;
 
-                      {/* Business: Clicking navigates to individual lead detail page */}
-                      <td className="px-5 py-4 align-middle overflow-hidden">
-                        <div className="flex items-center gap-3">
-                          <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs border ${palette.bg} shrink-0`}>
-                            {initials}
-                          </div>
-                          <div className="flex flex-col min-w-0">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-bold text-slate-900 text-sm truncate group-hover:text-blue-600 transition-colors" title={displayName}>
+                    const missingFields: string[] = [];
+                    if (!hasPhone) missingFields.push('Phone');
+                    if (!hasEmail) missingFields.push('Email');
+                    if (!hasWebsite) missingFields.push('Website');
+
+                    const ls = String(lead.lifecycle_status || 'discovered').toLowerCase();
+                    const stageMeta: Record<string, { style: string; desc: string }> = {
+                      discovered: { style: 'bg-slate-100 text-slate-700 border-slate-200', desc: 'Newly collected business record. Not yet enriched or qualified.' },
+                      enriched: { style: 'bg-sky-50 text-sky-700 border-sky-200', desc: 'Contact details or AI website insights have been added.' },
+                      qualified: { style: 'bg-emerald-50 text-emerald-700 border-emerald-200', desc: 'Reviewed and ready for sales outreach.' },
+                      contacted: { style: 'bg-indigo-50 text-indigo-700 border-indigo-200', desc: 'Outreach has been started with this business.' },
+                      excluded: { style: 'bg-rose-50 text-rose-700 border-rose-200', desc: 'Marked out of scope, invalid, or do-not-contact.' },
+                    };
+                    const currentStage = stageMeta[ls] || stageMeta.discovered;
+
+                    return (
+                      <tr
+                        key={lead._id}
+                        onClick={() => setDetailDrawerLead(lead)}
+                        className={`group transition-colors cursor-pointer ${isDetailOpen
+                          ? 'bg-blue-50/60'
+                          : selectedIds.has(lead._id)
+                            ? 'bg-blue-50/30'
+                            : 'hover:bg-slate-50/80'
+                          }`}
+                      >
+                        {/* Checkbox */}
+                        <td className="px-3 py-3.5 text-center align-top" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.has(lead._id)}
+                            onChange={() => toggleSelect(lead._id)}
+                            aria-label={`Select ${displayName}`}
+                            className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer mt-1"
+                          />
+                        </td>
+
+                        {/* 1. Business */}
+                        <td className="px-3 py-3.5 align-top">
+                          <div className="flex items-start gap-2.5">
+                            <div className={`w-9 h-9 rounded-lg flex items-center justify-center font-bold text-xs border ${palette.bg} shrink-0 mt-0.5`}>
+                              {initials}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="font-semibold text-slate-900 text-sm leading-snug group-hover:text-blue-700 transition-colors break-words">
                                 {displayName}
-                              </span>
-                              {(lead.is_auto_lead || lead.source === 'auto_leadfinder' || lead.requested_provider === 'Auto LeadFinder') && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-50 border border-teal-200 text-teal-700 shrink-0">
-                                  <Sparkles className="w-2.5 h-2.5" /> Auto Lead
-                                </span>
-                              )}
-                              {isAdmin && lead.visibility === 'hidden' && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 border border-amber-200 text-amber-700 shrink-0">
-                                  <EyeOff className="w-2.5 h-2.5" /> Hidden
-                                </span>
-                              )}
-                              {lead.easyadserver_sent && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 border border-emerald-200 text-emerald-700 shrink-0" title={`Sent to EasyAdServer (Contact #${lead.easyadserver_contact_id || ''})`}>
-                                  <Send className="w-2.5 h-2.5" /> EasyAdServer
-                                </span>
-                              )}
-                            </div>
-                            {lead.category && lead.category.trim().toUpperCase() !== 'UNCATEGORIZED' && (
-                              <div className="flex items-center gap-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider mt-0.5 truncate">
-                                <span>{lead.category}</span>
                               </div>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Contact: Links open directly without triggering row navigation */}
-                      <td className="px-5 py-4 align-middle overflow-hidden" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex flex-col gap-1 w-full text-xs">
-                          {/* Phone */}
-                          <div className="flex items-center gap-2 text-slate-600 truncate">
-                            <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                            {lead.phone ? (
-                              <a href={`tel:${lead.phone}`} className="hover:text-blue-600 font-mono text-[11px] truncate">
-                                {lead.phone}
-                              </a>
-                            ) : (
-                              <span className="text-slate-300 text-[11px]">—</span>
-                            )}
-                          </div>
-
-                          {/* Email */}
-                          <div className="flex items-center gap-2 text-slate-600 truncate">
-                            <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                            {lead.email ? (
-                              <a href={`mailto:${lead.email}`} className="hover:text-blue-600 text-[11px] truncate" title={lead.email}>
-                                {lead.email}
-                              </a>
-                            ) : (
-                              <span className="text-slate-300 text-[11px]">—</span>
-                            )}
-                          </div>
-
-                          {/* Website */}
-                          {lead.website && (
-                            <div className="flex items-center gap-2 text-blue-600 truncate">
-                              <Globe className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                              <a
-                                href={lead.website.startsWith('http') ? lead.website : `https://${lead.website}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="hover:underline text-[11px] font-medium truncate"
-                                title={lead.website}
-                              >
-                                {lead.website.replace(/^https?:\/\/(www\.)?/, '')}
-                              </a>
+                              <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                                {displayCategory ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setFilterCategory(displayCategory);
+                                      setPage(0);
+                                    }}
+                                    title={`Filter by category: ${displayCategory}`}
+                                    className="text-xs font-medium text-slate-500 hover:text-blue-700 hover:underline cursor-pointer text-left"
+                                  >
+                                    {displayCategory}
+                                  </button>
+                                ) : (
+                                  <span className="text-xs text-amber-700 font-medium">Uncategorized</span>
+                                )}
+                                {lead.is_duplicate && (
+                                  <span
+                                    title={`Possible Duplicate (${lead.duplicate_reason || 'matched'})`}
+                                    className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200"
+                                  >
+                                    Duplicate
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* Location */}
-                      <td className="px-5 py-4 align-middle overflow-hidden">
-                        <div className="flex items-start gap-2 text-xs text-slate-600">
-                          <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                          <div className="flex flex-col min-w-0">
-                            <span className="font-medium text-slate-800 truncate">
-                              {lead.city || lead.state ? `${lead.city || ''}${lead.city && lead.state ? ', ' : ''}${lead.state || ''}` : 'Location Available'}
-                            </span>
-                            <span className="text-[10px] text-slate-400 truncate">
-                              {lead.country || 'India'}
-                            </span>
                           </div>
-                        </div>
-                      </td>
+                        </td>
 
-                      {/* AI Progress: Real-time progress bar + backend status indicator */}
-                      <td className="px-5 py-4 align-middle">
-                        <div className="flex flex-col gap-1.5 w-full pr-4">
-                          <div className="flex items-center gap-3">
-                            <div className="flex-1 bg-slate-100 h-1.5 rounded-full overflow-hidden">
+                        {/* 2. Contact */}
+                        <td className="px-3 py-3.5 align-top" onClick={(e) => e.stopPropagation()}>
+                          <div className="space-y-1 text-xs">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <Phone className={`w-3.5 h-3.5 shrink-0 ${hasPhone ? 'text-emerald-600' : 'text-slate-300'}`} />
+                              {hasPhone ? (
+                                <a href={`tel:${lead.phone}`} className="font-mono text-slate-800 hover:text-blue-600 truncate">
+                                  {lead.phone}
+                                </a>
+                              ) : (
+                                <span className="text-slate-400">Phone Missing</span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <Mail className={`w-3.5 h-3.5 shrink-0 ${hasEmail ? 'text-emerald-600' : 'text-slate-300'}`} />
+                              {hasEmail ? (
+                                <a href={`mailto:${lead.email}`} className="text-slate-800 hover:text-blue-600 truncate" title={lead.email}>
+                                  {lead.email}
+                                </a>
+                              ) : (
+                                <span className="text-slate-400">Email Missing</span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <Globe className={`w-3.5 h-3.5 shrink-0 ${hasWebsite ? 'text-blue-600' : 'text-slate-300'}`} />
+                              {hasWebsite ? (
+                                <a
+                                  href={lead.website.startsWith('http') ? lead.website : `https://${lead.website}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-blue-600 hover:underline font-medium truncate max-w-[200px]"
+                                  title={lead.website}
+                                >
+                                  {lead.website.replace(/^https?:\/\/(www\.)?/, '').split('?')[0]}
+                                </a>
+                              ) : (
+                                <span className="text-slate-400">Website Missing</span>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* 3. Location */}
+                        <td className="px-3 py-3.5 align-top">
+                          <div className="flex items-start gap-1.5 text-xs text-slate-700">
+                            <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                            <div className="leading-snug">
+                              <div className="font-medium text-slate-800">
+                                {lead.city || lead.state
+                                  ? `${lead.city || ''}${lead.city && lead.state ? ', ' : ''}${lead.state || ''}`
+                                  : 'Not specified'}
+                              </div>
+                              {lead.country && <div className="text-[11px] text-slate-500">{lead.country}</div>}
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* 4. Lead Status */}
+                        <td className="px-3 py-3.5 align-top">
+                          <span
+                            title={currentStage.desc}
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border capitalize ${currentStage.style}`}
+                          >
+                            {ls}
+                          </span>
+                        </td>
+
+                        {/* 5. Data Quality */}
+                        <td
+                          className="px-3 py-3.5 align-top"
+                          title="Calculated from available fields: Business Name (15%), Phone (25%), Email (25%), Website (20%), Location (15%). Missing fields are normal and can be enriched."
+                        >
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold text-slate-800 tabular-nums">{completenessPct}% Complete</span>
+                            </div>
+                            <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
                               <div
-                                className={`h-full rounded-full transition-all duration-500 ${analysisState.status === 'completed'
-                                  ? 'bg-teal-500'
-                                  : analysisState.status === 'failed'
-                                    ? 'bg-rose-500'
-                                    : 'bg-blue-600'
-                                  }`}
-                                style={{ width: `${analysisState.progress}%` }}
+                                className={`h-full rounded-full ${completenessPct >= 75 ? 'bg-emerald-500' : completenessPct >= 50 ? 'bg-blue-600' : 'bg-amber-400'}`}
+                                style={{ width: `${completenessPct}%` }}
                               />
                             </div>
-                            <span className="text-xs font-bold text-slate-700 w-8 text-right shrink-0">
-                              {analysisState.progress}%
-                            </span>
+                            <div className="text-[11px] text-slate-500 leading-tight">
+                              {missingFields.length === 0
+                                ? 'All contact fields available'
+                                : `${missingFields.join(', ')} missing`}
+                            </div>
                           </div>
+                        </td>
 
-                          <div className="flex items-center gap-1.5">
-                            {analysisState.status === 'not_analyzed' && (
-                              <>
-                                <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
-                                <span className="text-xs font-medium text-slate-600">{analysisState.label}</span>
-                              </>
-                            )}
-
-                            {(analysisState.status === 'pending' || analysisState.status === 'queued') && (
-                              <>
-                                <span className={`w-2 h-2 rounded-full shrink-0 ${analysisState.status === 'pending' ? 'bg-amber-400' : 'bg-amber-500'}`} />
-                                <span className="text-xs font-medium text-slate-600">{analysisState.label}</span>
-                              </>
-                            )}
-
-                            {analysisState.status === 'analyzing' && (
-                              <div className="flex items-center gap-1.5">
-                                <div className="w-3 h-3 border-2 border-blue-600 border-t-transparent rounded-full animate-spin shrink-0" />
-                                <span className="text-xs font-medium text-slate-800">{analysisState.label}</span>
+                        {/* 6. AI Analysis */}
+                        <td className="px-3 py-3.5 align-top" onClick={(e) => e.stopPropagation()}>
+                          <div className="space-y-1.5">
+                            {analysisState.status === 'not_eligible' ? (
+                              <span
+                                title={analysisState.reason || 'A website URL is required for AI analysis'}
+                                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400"
+                              >
+                                <span className="w-2 h-2 rounded-full bg-slate-300" />
+                                Not Available
+                              </span>
+                            ) : analysisState.status === 'not_analyzed' ? (
+                              <div className="space-y-1">
+                                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700">
+                                  <span className="w-2 h-2 rounded-full bg-amber-400" />
+                                  Ready to Analyze
+                                </span>
+                                {(!permissionsQuota || permissionsQuota.can_bulk_analyze) && hasWebsite && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handleStartAnalysis(lead, e)}
+                                    disabled={isActivelyAnalyzing}
+                                    className="block px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-semibold transition-colors cursor-pointer"
+                                  >
+                                    Analyze
+                                  </button>
+                                )}
+                              </div>
+                            ) : analysisState.status === 'pending' || analysisState.status === 'queued' ? (
+                              <div className="space-y-1">
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleOpenAnalysisDrawer(lead, false, e)}
+                                  title="Queued for AI website analysis"
+                                  className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 hover:underline cursor-pointer"
+                                >
+                                  <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+                                  Queued
+                                </button>
+                                <div className="text-[11px] text-slate-500">Waiting in queue</div>
+                              </div>
+                            ) : analysisState.isActive ? (
+                              <div className="space-y-1">
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleOpenAnalysisDrawer(lead, false, e)}
+                                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+                                >
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                  Analyzing ({analysisState.progress}%)
+                                </button>
+                                <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
+                                  <div className="h-full bg-blue-600 rounded-full transition-all" style={{ width: `${analysisState.progress}%` }} />
+                                </div>
+                              </div>
+                            ) : analysisState.status === 'completed' ? (
+                              <div className="space-y-0.5">
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleOpenAnalysisDrawer(lead, false, e)}
+                                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
+                                >
+                                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                                  Completed
+                                </button>
+                                {lead.next_action && (
+                                  <div className="text-[11px] text-slate-500 truncate max-w-[150px]" title={lead.next_action}>
+                                    {lead.next_action}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="space-y-1">
+                                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600">
+                                  <span className="w-2 h-2 rounded-full bg-rose-500" />
+                                  Failed
+                                </span>
+                                {hasWebsite && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => handleStartAnalysis(lead, e)}
+                                    className="block px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    Retry
+                                  </button>
+                                )}
                               </div>
                             )}
-
-                            {analysisState.status === 'completed' && (
-                              <>
-                                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                                <span className="text-xs font-medium text-slate-600">{analysisState.label}</span>
-                              </>
-                            )}
-
-                            {analysisState.status === 'failed' && (
-                              <>
-                                <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
-                                <span className="text-xs font-medium text-rose-600">{analysisState.label}</span>
-                              </>
-                            )}
                           </div>
-                        </div>
-                      </td>
+                        </td>
 
-                      {/* Actions:
-                          1. AI Button: Analyze / Analyzing... / AI Insights / Retry Analysis (Opens Drawer or Starts Analysis)
-                          2. ChevronRight: Navigates to individual lead detail page (/dashboard/leads/detail?id=...)
-                      */}
-                      <td className="px-5 py-4 align-middle text-right" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center justify-end gap-2">
-                          {/* When Not Analyzed: Click starts genuine backend job & immediately switches to Analyzing... */}
-                          {analysisState.status === 'not_analyzed' ? (
-                            <button
-                              onClick={(e) => handleStartAnalysis(lead, e)}
-                              disabled={!lead.website || isActivelyAnalyzing}
-                              title={lead.website ? "Start AI Website Analysis" : "Website not available"}
-                              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold shadow-2xs transition-all ${lead.website
-                                ? 'text-blue-600 hover:bg-blue-50/70 hover:border-blue-200 active:scale-95 cursor-pointer'
-                                : 'text-slate-300 border-slate-100 cursor-not-allowed'
-                                }`}
-                            >
-                              {isActivelyAnalyzing ? (
-                                <>
-                                  <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin" />
-                                  <span>Analyzing...</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                                  <span>Analyze</span>
-                                </>
-                              )}
-                            </button>
-                          ) : analysisState.isActive ? (
-                            /* While pending/queued/analyzing: Persistent Analyzing... button with spinner.
-                               Clicking opens AI drawer to inspect live progress without interrupting job. */
-                            <button
-                              onClick={(e) => handleOpenAnalysisDrawer(lead, false, e)}
-                              title="Analysis in progress. Click to view live telemetry."
-                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50/80 text-xs font-semibold text-blue-700 shadow-2xs hover:bg-blue-100/80 transition-all active:scale-95 cursor-pointer"
-                            >
-                              <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin shrink-0" />
-                              <span>Analyzing...</span>
-                            </button>
-                          ) : analysisState.status === 'completed' ? (
-                            /* When completed: Shows AI Insights button opening the drawer */
-                            <button
-                              onClick={(e) => handleOpenAnalysisDrawer(lead, false, e)}
-                              title="Analysis completed. Click to view AI Insights."
-                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-all shadow-2xs active:scale-95 cursor-pointer"
-                            >
-                              <Sparkles className="w-3.5 h-3.5 text-blue-500" />
-                              <span>AI Insights</span>
-                            </button>
-                          ) : (
-                            /* When failed: Shows Retry Analysis button */
-                            <button
-                              onClick={(e) => handleStartAnalysis(lead, e)}
-                              disabled={!lead.website}
-                              title="Analysis failed. Click to retry analysis."
-                              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold shadow-2xs transition-all active:scale-95 cursor-pointer border-rose-200 bg-rose-50/60 text-rose-700 hover:bg-rose-100/60"
-                            >
-                              <RefreshCw className="w-3.5 h-3.5 text-rose-600" />
-                              <span>Retry Analysis</span>
-                            </button>
-                          )}
-
-                          {/* Send Individual Lead to EasyAdServer (Option A) */}
-                          {isEasyAdServerEnabled && (
+                        {/* 7. Actions */}
+                        <td className="px-3 py-3.5 align-top text-right relative" onClick={(e) => e.stopPropagation()}>
+                          <div className="inline-flex items-center justify-end gap-1">
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleSendToEasyAdServer(lead);
-                              }}
-                              title={lead.easyadserver_sent ? "Sent to EasyAdServer (Click to re-send)" : "Send this lead to EasyAdServer (Option A)"}
-                              className={`p-1.5 rounded-lg border transition-all cursor-pointer ${lead.easyadserver_sent
-                                ? 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100'
-                                : 'text-slate-400 bg-white border-slate-200 hover:text-emerald-600 hover:border-emerald-200 hover:bg-emerald-50/50'
-                                }`}
+                              onClick={() => handleOpenLeadDetail(lead._id)}
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
                             >
-                              <Send className="w-3.5 h-3.5" />
+                              View Details
                             </button>
-                          )}
-
-                          {/* Right-facing arrow: EXCLUSIVELY opens the individual lead detail page */}
-                          <button
-                            onClick={(e) => handleOpenLeadDetail(lead._id, e)}
-                            className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
-                            title="Open Individual Lead Details"
-                          >
-                            <ChevronRight className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                            <div className="relative">
+                              <button
+                                type="button"
+                                aria-label="More actions"
+                                aria-expanded={openRowMenuId === lead._id}
+                                onClick={() => setOpenRowMenuId(openRowMenuId === lead._id ? null : lead._id)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                              >
+                                <MoreHorizontal className="w-4 h-4" />
+                              </button>
+                              {openRowMenuId === lead._id && (
+                                <div className="absolute right-0 top-full mt-1 w-44 bg-white border border-slate-200 rounded-xl shadow-lg p-1 z-30 text-left">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenRowMenuId(null);
+                                      setDetailDrawerLead(lead);
+                                    }}
+                                    className="w-full text-left px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg cursor-pointer"
+                                  >
+                                    Quick Summary Drawer
+                                  </button>
+                                  {hasWebsite && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenRowMenuId(null);
+                                        handleOpenAnalysisDrawer(lead, false);
+                                      }}
+                                      className="w-full text-left px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg cursor-pointer"
+                                    >
+                                      AI Analysis Report
+                                    </button>
+                                  )}
+                                  {isEasyAdServerEnabled && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenRowMenuId(null);
+                                        handleSendToEasyAdServer(lead);
+                                      }}
+                                      className="w-full text-left px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 rounded-lg cursor-pointer"
+                                    >
+                                      Send to EasyAdServer
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
+
+          {/* Mobile Business Lead Card Layout */}
+          <div className="md:hidden space-y-3">
+            {leads.map((lead: any) => {
+              const displayName = lead.name || lead.business_name || 'Unnamed Business';
+              const displayCategory = getLeadCategoryDisplay(lead);
+              const ls = String(lead.lifecycle_status || 'discovered').toLowerCase();
+              const hasPhone = Boolean(lead.phone || lead.primary_phone);
+              const hasEmail = Boolean(lead.email || lead.primary_email);
+              const hasWebsite = Boolean(lead.website && String(lead.website).trim());
+              const completenessPct = typeof lead.completeness_score === 'number' ? lead.completeness_score : 0;
+              const analysisState = getLeadAnalysisDisplayState(lead, {
+                isTracked: analyzingLeadIds.has(lead._id),
+                isStarting: startingAnalysisId === lead._id,
+                ignoreTerminalBefore: analysisStartedAt[lead._id],
+              });
+
+              return (
+                <div
+                  key={lead._id}
+                  onClick={() => setDetailDrawerLead(lead)}
+                  className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 shadow-2xs active:bg-slate-50 cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(lead._id)}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => toggleSelect(lead._id)}
+                        aria-label={`Select ${displayName}`}
+                        className="w-4 h-4 rounded border-slate-300 text-blue-600 mt-1 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-900 text-sm">{displayName}</div>
+                        <div className="text-xs text-slate-500 mt-0.5">{displayCategory || 'Uncategorized'}</div>
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 capitalize shrink-0">
+                      {ls}
+                    </span>
+                  </div>
+
+                  <div className="text-xs text-slate-600 space-y-1">
+                    <div className="flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span>{[lead.city, lead.state, lead.country].filter(Boolean).join(', ') || 'Location not specified'}</span>
+                    </div>
+                    <div className="flex items-center gap-3 flex-wrap pt-1">
+                      <span className={hasPhone ? 'text-emerald-700 font-medium' : 'text-slate-400'}>
+                        {hasPhone ? 'Phone Available' : 'Phone Missing'}
+                      </span>
+                      <span className={hasEmail ? 'text-emerald-700 font-medium' : 'text-slate-400'}>
+                        {hasEmail ? 'Email Available' : 'Email Missing'}
+                      </span>
+                      <span className={hasWebsite ? 'text-blue-600 font-medium' : 'text-slate-400'}>
+                        {hasWebsite ? 'Website Available' : 'Website Missing'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs" onClick={(e) => e.stopPropagation()}>
+                    <span className="font-semibold text-slate-700">{completenessPct}% Complete · AI: {analysisState.label}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenLeadDetail(lead._id)}
+                      className="px-3 py-1 rounded-lg bg-blue-50 text-blue-700 font-semibold"
+                    >
+                      View Details
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
       ) : (
         /* GRID VIEW */
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
@@ -2253,11 +2886,28 @@ function LeadsPageContent() {
                 <div>
                   <div className="flex justify-between items-start gap-2 mb-3">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      {lead.category && lead.category.trim().toUpperCase() !== 'UNCATEGORIZED' && (
-                        <span className="text-[10px] font-bold uppercase px-2.5 py-1 rounded-md bg-slate-100 text-slate-600 border border-slate-200">
-                          {lead.category}
-                        </span>
-                      )}
+                      {(() => {
+                        const displayCategory = getLeadCategoryDisplay(lead);
+                        return displayCategory ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setFilterCategory(displayCategory);
+                              setPage(0);
+                            }}
+                            title={`Filter by category: ${displayCategory}`}
+                            className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors cursor-pointer"
+                          >
+                            <Tag className="w-2.5 h-2.5 shrink-0" />
+                            <span>{displayCategory}</span>
+                          </button>
+                        ) : (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                            Uncategorized
+                          </span>
+                        );
+                      })()}
                       {(lead.is_auto_lead || lead.source === 'auto_leadfinder' || lead.requested_provider === 'Auto LeadFinder') && (
                         <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-50 border border-teal-200 text-teal-700">
                           <Sparkles className="w-2.5 h-2.5" /> Auto Lead
@@ -2407,7 +3057,7 @@ function LeadsPageContent() {
       )}
 
       {/* PAGINATION */}
-      <div className="flex flex-col sm:flex-row justify-between items-center px-4 py-3 bg-white border border-slate-200/90 rounded-2xl gap-4 shadow-2xs">
+      <div className="flex flex-col sm:flex-row justify-between items-center px-5 py-3.5 bg-white border border-slate-200/70 rounded-2xl gap-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
         <span className="text-xs font-medium text-slate-500">
           Showing <span className="font-bold text-slate-800">{total === 0 ? 0 : page * limit + 1}</span> to <span className="font-bold text-slate-800">{Math.min((page + 1) * limit, total)}</span> of <span className="font-bold text-slate-800">{total.toLocaleString()}</span> leads
         </span>
@@ -2417,7 +3067,7 @@ function LeadsPageContent() {
             disabled={page === 0}
             onClick={() => setPage(p => Math.max(0, p - 1))}
             aria-label="Previous Page"
-            className="w-8 h-8 flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all text-xs cursor-pointer disabled:cursor-not-allowed"
+            className="w-8 h-8 flex items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all text-xs cursor-pointer disabled:cursor-not-allowed"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -2441,9 +3091,9 @@ function LeadsPageContent() {
                 key={pageNum}
                 onClick={() => setPage(pageNum)}
                 aria-current={isActive ? 'page' : undefined}
-                className={`w-8 h-8 rounded-lg text-xs font-bold transition-all cursor-pointer ${isActive
-                  ? 'bg-blue-600 text-white shadow-2xs'
-                  : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                className={`w-8 h-8 rounded-full text-xs font-bold transition-all cursor-pointer ${isActive
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'bg-white border border-slate-200/80 text-slate-700 hover:bg-slate-50'
                   }`}
               >
                 {pageNum + 1}
@@ -2455,7 +3105,7 @@ function LeadsPageContent() {
             disabled={page >= totalPages - 1}
             onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}
             aria-label="Next Page"
-            className="w-8 h-8 flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all text-xs cursor-pointer disabled:cursor-not-allowed"
+            className="w-8 h-8 flex items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all text-xs cursor-pointer disabled:cursor-not-allowed"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -2579,6 +3229,191 @@ function LeadsPageContent() {
                 {assignLeadsMutation.isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>Confirm Assignment</span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Export Mapping Modal */}
+      {exportModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-lg w-full p-6 space-y-5">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Export Column Mapping</h3>
+                <p className="text-xs text-slate-500">
+                  {selectedIds.size > 0
+                    ? `Exporting ${selectedIds.size} selected lead(s)`
+                    : 'Exporting all accessible leads (filtered by stage if active)'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExportModalOpen(false)}
+                className="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-slate-700">Format:</span>
+              <button
+                type="button"
+                onClick={() => setExportFormat('excel')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${exportFormat === 'excel' ? 'bg-blue-50 border-blue-300 text-blue-700' : 'bg-white border-slate-200 text-slate-600'}`}
+              >
+                Excel (.xlsx)
+              </button>
+              <button
+                type="button"
+                onClick={() => setExportFormat('csv')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${exportFormat === 'csv' ? 'bg-blue-50 border-blue-300 text-blue-700' : 'bg-white border-slate-200 text-slate-600'}`}
+              >
+                CSV (.csv)
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
+              {[
+                ['name', 'Lead Name'],
+                ['category', 'Category'],
+                ['search_keyword', 'Search Keyword'],
+                ['lifecycle_status', 'Lifecycle Status'],
+                ['source', 'Source'],
+                ['collected_at', 'Collected Date'],
+                ['last_verified_at', 'Last Verified Date'],
+                ['phone', 'Primary Phone (IN First)'],
+                ['all_phones', 'All Phones'],
+                ['whatsapp_number', 'WhatsApp Number (IN First)'],
+                ['email', 'Primary Email'],
+                ['all_emails', 'All Emails'],
+                ['website', 'Website'],
+                ['social_links', 'Social Links'],
+                ['google_rating', 'Google Rating'],
+                ['review_count', 'Reviews Count'],
+                ['completeness_score', 'Completeness (%)'],
+                ['ai_score', 'AI Score'],
+                ['ai_status', 'AI Analysis Status'],
+                ['ai_summary', 'AI Executive Summary'],
+                ['next_action', 'Next Action'],
+                ['is_duplicate', 'Duplicate Flag'],
+                ['assigned_user_email', 'Assigned Owner'],
+                ['country', 'Country'],
+                ['state', 'State'],
+                ['district', 'District'],
+                ['city', 'City'],
+                ['area', 'Area'],
+                ['address', 'Address'],
+                ['google_maps_url', 'Google Maps URL'],
+              ].map(([key, label]) => {
+                const checked = exportColumns.includes(key);
+                return (
+                  <label key={key} className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-100 hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => {
+                        setExportColumns((prev) =>
+                          prev.includes(key) ? prev.filter((c) => c !== key) : [...prev, key]
+                        );
+                      }}
+                      className="rounded border-slate-300 text-blue-600"
+                    />
+                    <span>{label}</span>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setExportModalOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={exportColumns.length === 0}
+                onClick={() => {
+                  handleExport(exportFormat, exportColumns);
+                  setExportModalOpen(false);
+                }}
+                className="px-5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer disabled:opacity-50"
+              >
+                Download {exportFormat.toUpperCase()} ({exportColumns.length} cols)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BULK ACTION CONFIRMATION MODAL */}
+      {bulkConfirmDialog && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="bulk-confirm-title"
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 id="bulk-confirm-title" className="text-base font-bold text-slate-900">
+                  {bulkConfirmDialog.type === 'delete'
+                    ? `Delete ${selectedIds.size} Selected Lead${selectedIds.size === 1 ? '' : 's'}?`
+                    : `Update Stage to "${bulkConfirmDialog.lifecycleStatus}"?`}
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  {bulkConfirmDialog.type === 'delete'
+                    ? 'This will permanently remove the selected business records from your workspace. This action cannot be undone.'
+                    : `This will update the lifecycle status of ${selectedIds.size} selected lead${selectedIds.size === 1 ? '' : 's'} to "${bulkConfirmDialog.lifecycleStatus}".`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkConfirmDialog(null)}
+                aria-label="Close confirmation dialog"
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setBulkConfirmDialog(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              {bulkConfirmDialog.type === 'delete' ? (
+                <button
+                  type="button"
+                  disabled={bulkDeleteMutation.isPending}
+                  onClick={() => bulkDeleteMutation.mutate()}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer disabled:opacity-50"
+                >
+                  {bulkDeleteMutation.isPending ? 'Deleting...' : `Delete ${selectedIds.size} Lead${selectedIds.size === 1 ? '' : 's'}`}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={bulkLifecycleMutation.isPending}
+                  onClick={() =>
+                    bulkLifecycleMutation.mutate({
+                      lifecycle_status: bulkConfirmDialog.lifecycleStatus || 'discovered',
+                      verify_now: bulkConfirmDialog.verifyNow,
+                    })
+                  }
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer disabled:opacity-50 capitalize"
+                >
+                  {bulkLifecycleMutation.isPending ? 'Updating...' : `Confirm ${bulkConfirmDialog.lifecycleStatus}`}
+                </button>
+              )}
             </div>
           </div>
         </div>

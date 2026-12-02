@@ -69,23 +69,23 @@ export default function EmailProviderGuide({
   const isUnsupported = recommendedAuth === 'unsupported' || provider?.smtp?.supported === false;
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden flex flex-col h-full">
+    <div className="bg-white rounded-2xl border border-slate-200/70 shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden flex flex-col h-full">
       {/* Guide Header */}
-      <div className="px-5 py-4 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
+      <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center shrink-0">
             <BookOpen className="w-4 h-4" />
           </div>
           <div>
             <h3 className="text-sm font-bold text-slate-900">Email Provider Guide</h3>
-            <p className="text-[11px] text-slate-500">Dynamic setup instructions</p>
+            <p className="text-xs text-slate-500">Dynamic setup instructions</p>
           </div>
         </div>
       </div>
 
-      <div className="p-5 space-y-5 flex-1">
+      <div className="p-5 space-y-4 flex-1">
         {/* Provider Identity Card */}
-        <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200/70 space-y-3">
+        <div className="p-4 rounded-xl bg-slate-50/60 border border-slate-200/70 space-y-3">
           <EmailProviderBadge
             providerName={providerName}
             logoKey={logoKey}
@@ -107,7 +107,7 @@ export default function EmailProviderGuide({
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-slate-500 font-medium">Recommended Auth:</span>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200/70 font-semibold text-[11px]">
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200/80 font-semibold text-[11px]">
               <Key className="w-3 h-3" />
               {AUTH_LABEL_MAP[recommendedAuth] || recommendedAuth}
             </span>

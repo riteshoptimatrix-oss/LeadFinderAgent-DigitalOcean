@@ -199,22 +199,38 @@ class BulkAIAnalysisWorker:
                     queue["started_at"] = now
                     started_new = True
 
-                # Batch-mark linked leads as Running so they are not re-enqueued and
+                # Batch-mark primary and linked leads as Running so they are not re-enqueued and
                 # their rows reflect an in-flight analysis without N sequential round-trips.
+                primary_lid = str(job.get("lead_id") or "")
                 linked_ids = job.get("linked_lead_ids") or []
-                if linked_ids:
-                    linked_oids = [to_object_id(str(lid)) for lid in linked_ids]
+                all_job_lids = [str(lid) for lid in ([primary_lid] + list(linked_ids)) if lid]
+                if all_job_lids:
+                    all_job_oids = [to_object_id(lid) for lid in all_job_lids]
                     try:
                         await db["leads"].update_many(
-                            {"_id": {"$in": linked_oids}},
+                            {"_id": {"$in": all_job_oids}},
                             {"$set": {
                                 "ai_analysis.analysis_status": "Running",
                                 "ai_analysis.status": "Running",
+                                "ai_analysis.progress": 5,
                                 "ai_analysis.job_id": str(job["_id"]),
                                 "ai_analysis.stage": "Analyzing website...",
+                                "ai_analysis.error_message": None,
                                 "updated_at": now,
                             }},
                         )
+                        await manager.broadcast_to_job(qid, {
+                            "type": "LEAD_ANALYSIS_UPDATED",
+                            "event_type": "LEAD_ANALYSIS_UPDATED",
+                            "queue_id": qid,
+                            "job_id": str(job["_id"]),
+                            "lead_id": primary_lid,
+                            "lead_ids": all_job_lids,
+                            "stage": "Analyzing website...",
+                            "stage_status": "running",
+                            "progress": 5,
+                            "timestamp": now.isoformat(),
+                        })
                     except Exception as e:
                         logger.warning(f"BULK_LINKED_START_FAILED: {e}")
 

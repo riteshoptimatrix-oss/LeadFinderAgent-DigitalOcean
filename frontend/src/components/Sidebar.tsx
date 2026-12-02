@@ -17,7 +17,9 @@ import {
   ChevronRight,
   ChevronLeft,
   ChevronDown,
-  Compass
+  Compass,
+  Info,
+  GitBranch
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 import { useAuthStore } from '@/src/features/auth/store';
@@ -224,6 +226,26 @@ export default function Sidebar() {
             bg: 'bg-sky-50',
             text: 'text-sky-600',
             border: 'border-sky-100/60'
+          }
+        },
+        {
+          name: 'About LeadFinder',
+          href: '/dashboard/about',
+          icon: Info,
+          badgeBox: {
+            bg: 'bg-blue-50',
+            text: 'text-blue-600',
+            border: 'border-blue-100/60'
+          }
+        },
+        {
+          name: 'Flow of LeadFinder',
+          href: '/dashboard/flow',
+          icon: GitBranch,
+          badgeBox: {
+            bg: 'bg-indigo-50',
+            text: 'text-indigo-600',
+            border: 'border-indigo-100/60'
           }
         },
       ]

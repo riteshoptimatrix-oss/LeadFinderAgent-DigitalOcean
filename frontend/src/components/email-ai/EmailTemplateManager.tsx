@@ -8,12 +8,13 @@ import {
   Smartphone, Monitor, Tablet, Bold, Italic, Underline, List, Link as LinkIcon, Image as ImageIcon,
   AlignLeft, AlignCenter, AlignRight, Type, Undo, Redo, LayoutTemplate, LayoutPanelTop, MousePointerSquareDashed, Filter, CheckCircle2,
   Sparkles, MessageSquare, AlertTriangle, ShieldAlert, Zap, History, X,
-  Building2, User, Mail, Phone, Globe, Briefcase, MapPin, ArrowRight, Loader2, Send
+  Building2, User, Mail, Phone, Globe, Briefcase, MapPin, ArrowRight, Loader2, Send, Wand2
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn, getErrorMessage } from '@/src/lib/utils';
 import { useRouter } from 'next/navigation';
 import EmailMediaModal from './EmailMediaModal';
+import OptiAITemplateModal from './OptiAITemplateModal';
 
 interface Template {
   _id: string;
@@ -77,6 +78,7 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
   const [isLibraryOpen, setIsLibraryOpen] = useState(true);
   const [isPreviewOpen, setIsPreviewOpen] = useState(true);
   const [isMediaModalOpen, setIsMediaModalOpen] = useState(false);
+  const [optiAIMode, setOptiAIMode] = useState<'create' | 'edit' | null>(null);
   const [isTestModalOpen, setIsTestModalOpen] = useState(false);
   const [testRecipient, setTestRecipient] = useState('');
   const [selectedSmtpId, setSelectedSmtpId] = useState<string>('');
@@ -522,12 +524,24 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
                     <LayoutTemplate className="w-5 h-5 text-blue-500" />
                     Library
                   </h3>
-                  <button
-                    onClick={handleCreateNew}
-                    className="w-8 h-8 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-600 flex items-center justify-center transition-colors"
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setOptiAIMode('create')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 text-[11px] font-semibold transition-colors cursor-pointer"
+                      title="Create via OptiAI"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>OptiAI</span>
+                    </button>
+                    <button
+                      onClick={handleCreateNew}
+                      className="w-8 h-8 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-600 flex items-center justify-center transition-colors cursor-pointer"
+                      title="Create blank template"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="relative">
@@ -798,16 +812,22 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
                 )}
               </div>
 
-              {/* Bottom Future Phase Actions */}
-              <div className="flex-none p-3 border-t border-slate-100 bg-slate-50 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 border border-amber-200 rounded-lg text-amber-700 text-xs font-bold shadow-sm" title="AI Writing coming in future phase">
-                    <Sparkles className="w-3 h-3" /> AI Improve
-                  </div>
+              {/* Bottom OptiAI & Media Actions */}
+              <div className="flex-none p-3 border-t border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setOptiAIMode('edit')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-full text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-[0.98]"
+                    title="Revise this email template using OptiAI Playwright Gemini"
+                  >
+                    <Wand2 className="w-3.5 h-3.5" />
+                    <span>Edit Template with Opti AI</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setIsMediaModalOpen(true)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg text-blue-700 text-xs font-semibold transition-colors cursor-pointer"
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-full text-blue-700 text-xs font-semibold transition-colors cursor-pointer"
                     title="Upload & Insert Images or Videos"
                   >
                     <ImageIcon className="w-3.5 h-3.5 text-blue-600" /> Insert Media
@@ -825,12 +845,22 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
               </div>
               <h3 className="text-xl font-bold text-slate-900 mb-2">Select a Template</h3>
               <p className="text-slate-500 max-w-md">Choose a template from the library on the left, or create a new one to start building your email campaign.</p>
-              <button
-                onClick={handleCreateNew}
-                className="mt-6 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-md shadow-blue-500/20 transition-all"
-              >
-                Create New Template
-              </button>
+              <div className="mt-6 flex flex-col sm:flex-row items-center gap-3">
+                <button
+                  onClick={handleCreateNew}
+                  className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-full shadow-sm transition-all cursor-pointer"
+                >
+                  Create New Template
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOptiAIMode('create')}
+                  className="inline-flex items-center gap-2 px-6 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 font-bold rounded-full transition-all cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4 text-indigo-600" />
+                  <span>Create via OptiAI</span>
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -1007,6 +1037,40 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
           </div>
         </div>
       )}
+      {/* OptiAI Create / Edit Template Modal */}
+      <OptiAITemplateModal
+        isOpen={optiAIMode !== null}
+        mode={optiAIMode || 'create'}
+        onClose={() => setOptiAIMode(null)}
+        existingTemplate={
+          activeTemplate
+            ? {
+                _id: activeTemplate._id,
+                name: formData.name,
+                subject: formData.subject,
+                body_html: editorRef.current && !htmlMode ? editorRef.current.innerHTML : formData.body_html,
+              }
+            : null
+        }
+        onSuccess={(saved) => {
+          queryClient.invalidateQueries({ queryKey: ['email-ai-templates'] });
+          if (saved?._id) {
+            setActiveTemplateId(saved._id);
+            localStorage.setItem('email_selected_template', saved._id);
+            window.dispatchEvent(new CustomEvent('email-ai-workflow-sync'));
+            setFormData({
+              name: saved.name || 'OptiAI Template',
+              subject: saved.subject || '',
+              body_html: saved.body_html || '',
+              category: saved.category || 'Cold Outreach',
+              language: saved.language || 'English',
+            });
+            if (editorRef.current && !htmlMode) {
+              editorRef.current.innerHTML = saved.body_html || '';
+            }
+          }
+        }}
+      />
     </div>
   );
 }

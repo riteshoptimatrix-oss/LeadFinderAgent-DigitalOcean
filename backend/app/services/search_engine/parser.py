@@ -71,25 +71,24 @@ class Parser:
             except ValueError:
                 pass
 
-        # Category is often a button near the top after reviews
+        # Category is often a button with jsaction*="category" or class DkEaL, or a fontBodyMedium button
         category = None
-        category_button = soup.find('button', class_=re.compile('fontBodyMedium'))
-        if category_button and category_button.text and not category_button.find('span'):
-             # A heuristic: categories don't usually have spans inside them in the header row
-             pass
-        
-        # Better heuristic for category: Google maps usually has it as a primary button text under the name
-        # Let's extract all text from the top section and look for common patterns or just grab the second/third line.
-        # Actually, let's grab it by finding the button that follows the rating/reviews.
-        # For a more robust approach without perfect DOM selectors, we can find the button whose text is not a number.
-        top_buttons = soup.select('button[class*="fontBodyMedium"]')
-        for btn in top_buttons:
-            text = btn.get_text(strip=True)
-            if text and not re.match(r'^[\d.,()]+$', text) and '·' not in text:
-                # Potential category
-                if not category and len(text) > 3 and len(text) < 40:
-                    category = text
+        for cat_sel in ('button[jsaction*="category"]', 'button.DkEaL'):
+            cat_el = soup.select_one(cat_sel)
+            if cat_el:
+                cat_text = cat_el.get_text(strip=True)
+                if cat_text and 2 < len(cat_text) < 60:
+                    category = cat_text
                     break
+
+        if not category:
+            top_buttons = soup.select('button[class*="fontBodyMedium"]')
+            for btn in top_buttons:
+                text = btn.get_text(strip=True)
+                if text and not re.match(r'^[\d.,()]+$', text) and '·' not in text:
+                    if 3 < len(text) < 40:
+                        category = text
+                        break
 
         address = None
         phone = None

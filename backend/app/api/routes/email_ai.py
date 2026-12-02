@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from typing import List, Dict, Any, Optional
@@ -587,6 +587,132 @@ async def create_template(
     created = await db["email_ai_templates"].find_one({"_id": result.inserted_id})
     return serialize_doc(created)
 
+
+class OptiAITemplateGenerateRequest(BaseModel):
+    email_topic: str = Field(..., min_length=3, description="Goal / Topic entered by the user")
+    template_name: Optional[str] = Field(None, description="Optional custom template name")
+    category: str = Field("Cold Outreach", description="Template category")
+    open_browser: bool = Field(False, description="Run headless in background by default; set True to show Playwright window")
+
+
+class OptiAITemplateEditRequest(BaseModel):
+    instruction: str = Field(..., min_length=2, description="Requested edits for the template")
+    subject: Optional[str] = None
+    body_html: Optional[str] = None
+    body_text: Optional[str] = None
+    open_browser: bool = Field(False, description="Run headless in background by default; set True to show Playwright window")
+
+
+async def _resolve_user_sender_identity(db: Any, current_user: UserInDB) -> Dict[str, str]:
+    """Fetch full_name and company_name from the database for the current user."""
+    uid_str = str(current_user.id)
+    user_doc = None
+    if ObjectId.is_valid(uid_str):
+        user_doc = await db["users"].find_one({"_id": ObjectId(uid_str)}) or await db["admins"].find_one({"_id": ObjectId(uid_str)})
+    if not user_doc and getattr(current_user, "email", None):
+        user_doc = await db["users"].find_one({"email": current_user.email}) or await db["admins"].find_one({"email": current_user.email})
+
+    settings_doc = await db["settings"].find_one({"user_id": uid_str}) or {}
+    full_name = (
+        (user_doc or {}).get("full_name")
+        or getattr(current_user, "full_name", None)
+        or settings_doc.get("smtp_sender_name")
+        or (getattr(current_user, "email", "") or "").split("@")[0]
+        or "Sender"
+    )
+    company_name = (
+        (user_doc or {}).get("company_name")
+        or getattr(current_user, "company_name", None)
+        or ""
+    )
+    return {
+        "full_name": str(full_name).strip(),
+        "company_name": str(company_name).strip(),
+    }
+
+
+def _html_to_plain_text(html_content: str) -> str:
+    import html as html_lib
+    if not html_content:
+        return ""
+    text = re.sub(r"(?i)<br\s*/?>", "\n", html_content)
+    text = re.sub(r"(?i)</p\s*>", "\n\n", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = html_lib.unescape(text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+@router.post("/templates/optiai-generate", response_model=Dict[Any, Any])
+async def optiai_generate_template(
+    payload: OptiAITemplateGenerateRequest,
+    current_user: UserInDB = Depends(require_email_automation_access),
+    db=Depends(get_db),
+):
+    """
+    Generate an email template via Playwright Chromium + gemini.google.com
+    using full_name & company_name from DB and the user's Goal/Topic, then save to library.
+    """
+    from app.services.ai_content.gemini_service import gemini_service
+    from app.services.email_ai.deliverability import record_email_audit_log
+
+    topic = payload.email_topic.strip()
+    if not topic:
+        raise HTTPException(status_code=400, detail="Goal / Topic cannot be empty.")
+
+    identity = await _resolve_user_sender_identity(db, current_user)
+    try:
+        generated = await gemini_service.generate_email_template(
+            full_name=identity["full_name"],
+            company_name=identity["company_name"],
+            email_topic=topic,
+            open_visible=payload.open_browser,
+        )
+    except TimeoutError as te:
+        raise HTTPException(status_code=504, detail="OptiAI timed out waiting for Gemini. Please ensure you are signed in and try again.") from te
+    except Exception as ex:
+        logger.error(f"[OptiAI-Template] Generate failed: {ex}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"OptiAI generation failed: {str(ex)}") from ex
+
+    now = datetime.now(timezone.utc)
+    derived_name = (payload.template_name or "").strip()
+    if not derived_name:
+        short_subj = generated["subject"].strip()
+        derived_name = (short_subj[:48] + "...") if len(short_subj) > 48 else (short_subj or "OptiAI Email Template")
+
+    new_doc = {
+        "user_id": str(current_user.id),
+        "name": derived_name,
+        "subject": generated["subject"],
+        "body_html": generated["body_html"],
+        "body_text": generated["body_text"],
+        "category": payload.category or "Cold Outreach",
+        "language": "English",
+        "is_active": True,
+        "is_favorite": False,
+        "usage_count": 0,
+        "version": 1,
+        "generated_via": "optiai_playwright",
+        "created_at": now,
+        "updated_at": now,
+    }
+    res = await db["email_ai_templates"].insert_one(new_doc)
+    created = await db["email_ai_templates"].find_one({"_id": res.inserted_id})
+
+    await record_email_audit_log(
+        db,
+        user_id=str(current_user.id),
+        action="TEMPLATE_GENERATED_OPTIAI",
+        resource_type="Template",
+        resource_id=str(res.inserted_id),
+        details={"template_name": derived_name, "category": new_doc["category"]},
+        performed_by=str(current_user.email or current_user.id),
+    )
+
+    out = serialize_doc(created)
+    out["sender_context"] = identity
+    return out
+
+
 @router.delete("/templates/{id}")
 async def delete_template(
     id: str,
@@ -645,6 +771,78 @@ async def update_template(
         raise HTTPException(status_code=404, detail="Template not found or permission denied")
         
     updated = await db["email_ai_templates"].find_one({"_id": oid})
+    return serialize_doc(updated)
+
+
+@router.post("/templates/{id}/optiai-edit", response_model=Dict[Any, Any])
+async def optiai_edit_template(
+    id: str,
+    payload: OptiAITemplateEditRequest,
+    current_user: UserInDB = Depends(require_email_automation_access),
+    db=Depends(get_db),
+):
+    """
+    Revise an existing email template via Playwright Chromium + gemini.google.com
+    and save the updated Subject & Body to the database.
+    """
+    from app.services.ai_content.gemini_service import gemini_service
+    from app.services.email_ai.deliverability import record_email_audit_log
+
+    if not ObjectId.is_valid(id):
+        raise HTTPException(status_code=400, detail="Invalid template id")
+    oid = ObjectId(id)
+
+    filter_q: Dict[str, Any] = {"_id": oid}
+    if str(current_user.role).upper() not in ["ADMIN", "SUPERADMIN"]:
+        filter_q["$or"] = get_user_match_filter(current_user)
+
+    existing = await db["email_ai_templates"].find_one(filter_q)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Template not found or permission denied")
+
+    current_subject = (payload.subject if payload.subject is not None else existing.get("subject")) or ""
+    raw_html = payload.body_html if payload.body_html is not None else existing.get("body_html", "")
+    current_body = (payload.body_text or "").strip() or _html_to_plain_text(raw_html)
+    if not current_body:
+        raise HTTPException(status_code=400, detail="Existing template body is empty. Add some content before editing with OptiAI.")
+
+    try:
+        edited = await gemini_service.modify_email_template(
+            existing_subject=current_subject,
+            existing_body=current_body,
+            edit_instruction=payload.instruction.strip(),
+            open_visible=payload.open_browser,
+        )
+    except TimeoutError as te:
+        raise HTTPException(status_code=504, detail="OptiAI timed out waiting for Gemini. Please try again.") from te
+    except Exception as ex:
+        logger.error(f"[OptiAI-Template] Edit failed: {ex}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"OptiAI edit failed: {str(ex)}") from ex
+
+    now = datetime.now(timezone.utc)
+    await db["email_ai_templates"].update_one(
+        {"_id": oid},
+        {
+            "$set": {
+                "subject": edited["subject"],
+                "body_html": edited["body_html"],
+                "body_text": edited["body_text"],
+                "updated_at": now,
+            },
+            "$inc": {"version": 1},
+        },
+    )
+    updated = await db["email_ai_templates"].find_one({"_id": oid})
+
+    await record_email_audit_log(
+        db,
+        user_id=str(current_user.id),
+        action="TEMPLATE_EDITED_OPTIAI",
+        resource_type="Template",
+        resource_id=str(oid),
+        details={"template_name": existing.get("name"), "instruction_length": len(payload.instruction.strip())},
+        performed_by=str(current_user.email or current_user.id),
+    )
     return serialize_doc(updated)
 
 @router.put("/templates/{id}/favorite", response_model=Dict[Any, Any])
@@ -1107,83 +1305,231 @@ async def websocket_endpoint(websocket: WebSocket, campaign_id: str):
 # ==========================================
 @router.get("/analytics")
 async def get_analytics(
+    days: int = Query(14, ge=1, le=90, description="Reporting window in days"),
     target_user_id: Optional[str] = Query(None),
     current_user: UserInDB = Depends(require_email_automation_access),
     db=Depends(get_db)
 ):
+    """
+    Accurate, event-separated Email AI analytics with explicit denominators and
+    dated time-series derived strictly from persisted database records.
+    """
+    from app.services.email_ai.deliverability import classify_smtp_error
+
     user_match = await resolve_scoped_user_match(db, current_user, target_user_id)
     query: Dict[str, Any] = {"$or": user_match}
 
-    campaigns = await db["email_ai_campaigns"].find(query).to_list(None)
-    
-    total_campaigns = len(campaigns)
-    total_sent = 0
-    total_failed = 0
-    total_duration = 0.0
-    valid_durations_count = 0
-    
-    today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    now = datetime.now(timezone.utc)
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     start_of_week = today - timedelta(days=today.weekday())
     start_of_month = today.replace(day=1)
-    
+    window_start = today - timedelta(days=days - 1)
+
+    campaigns = await db["email_ai_campaigns"].find(query).to_list(None)
+    total_campaigns = len(campaigns)
+
+    # Pre-seed dated series for the selected window so charts reflect real zero-activity days too
+    daily_trends: Dict[str, Dict[str, Any]] = {}
+    for offset in range(days):
+        d_str = (window_start + timedelta(days=offset)).strftime("%Y-%m-%d")
+        daily_trends[d_str] = {
+            "date": d_str,
+            "accepted": 0,
+            "delivered": 0,
+            "bounced": 0,
+            "rejected": 0,
+            "failed": 0,
+            "opened": 0,
+            "replied": 0,
+        }
+
+    def _parse_dt(val: Any) -> Optional[datetime]:
+        if isinstance(val, datetime):
+            return val if val.tzinfo else val.replace(tzinfo=timezone.utc)
+        if isinstance(val, str):
+            try:
+                parsed = datetime.fromisoformat(val.replace("Z", "+00:00"))
+                return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+            except Exception:
+                return None
+        return None
+
+    # Aggregate campaign dispatch logs within the selected window
+    accepted_by_provider = 0
+    soft_bounced = 0
+    hard_bounced = 0
+    rejected = 0
+    failed = 0
+    skipped = 0
+    total_duration = 0.0
+    valid_durations_count = 0
     sent_today = sent_week = sent_month = 0
-    daily_trends = {}
-    
+
     for c in campaigns:
         for log in c.get("logs", []):
-            status = log.get("status")
-            if status == "sent":
-                total_sent += 1
-                log_date = log.get("processed_at")
-                if log_date:
-                    if isinstance(log_date, str):
-                        try:
-                            log_date = datetime.fromisoformat(log_date.replace('Z', '+00:00'))
-                        except Exception:
-                            log_date = None
-                    if log_date:
-                        if log_date >= today: sent_today += 1
-                        if log_date >= start_of_week: sent_week += 1
-                        if log_date >= start_of_month: sent_month += 1
-                        
-                        day_str = log_date.strftime("%Y-%m-%d")
-                        if day_str not in daily_trends:
-                            daily_trends[day_str] = {"date": day_str, "sent": 0, "failed": 0}
-                        daily_trends[day_str]["sent"] += 1
-            elif status == "failed":
-                total_failed += 1
-                log_date = log.get("processed_at")
-                if log_date:
-                    if isinstance(log_date, str):
-                        try:
-                            log_date = datetime.fromisoformat(log_date.replace('Z', '+00:00'))
-                        except Exception:
-                            log_date = None
-                    if log_date:
-                        day_str = log_date.strftime("%Y-%m-%d")
-                        if day_str not in daily_trends:
-                            daily_trends[day_str] = {"date": day_str, "sent": 0, "failed": 0}
+            log_date = _parse_dt(log.get("processed_at"))
+            if not log_date or log_date < window_start:
+                continue
+
+            day_str = log_date.strftime("%Y-%m-%d")
+            raw_status = str(log.get("status") or "").lower()
+            event_type = str(log.get("event_type") or "").lower()
+
+            if raw_status == "sent" or event_type == "accepted_by_provider":
+                accepted_by_provider += 1
+                if log_date >= today:
+                    sent_today += 1
+                if log_date >= start_of_week:
+                    sent_week += 1
+                if log_date >= start_of_month:
+                    sent_month += 1
+                if day_str in daily_trends:
+                    daily_trends[day_str]["accepted"] += 1
+            elif raw_status == "failed" or event_type in ("hard_bounced", "soft_bounced", "rejected", "failed"):
+                resolved_evt = event_type
+                if not resolved_evt or resolved_evt == "failed":
+                    resolved_evt = classify_smtp_error(str(log.get("error") or ""))["event_type"]
+
+                if resolved_evt == "hard_bounced":
+                    hard_bounced += 1
+                    if day_str in daily_trends:
+                        daily_trends[day_str]["bounced"] += 1
+                elif resolved_evt == "soft_bounced":
+                    soft_bounced += 1
+                    if day_str in daily_trends:
+                        daily_trends[day_str]["bounced"] += 1
+                elif resolved_evt == "rejected":
+                    rejected += 1
+                    if day_str in daily_trends:
+                        daily_trends[day_str]["rejected"] += 1
+                else:
+                    failed += 1
+                    if day_str in daily_trends:
                         daily_trends[day_str]["failed"] += 1
-                        
+            elif raw_status == "skipped":
+                skipped += 1
+
             if (log.get("duration") or 0) > 0:
-                total_duration += log["duration"]
+                total_duration += float(log["duration"])
                 valid_durations_count += 1
-                
-    total = total_sent + total_failed
-    success_rate = (total_sent / total * 100) if total > 0 else 0.0
-    
-    trends_list = sorted(list(daily_trends.values()), key=lambda x: x["date"])[-14:] # last 14 days
-    
+
+    # Aggregate confirmed delivery / engagement / bounce / complaint events from email_events & email_tracking
+    tracking_docs = await db["email_tracking"].find(
+        {"$or": user_match, "created_at": {"$gte": window_start}}
+    ).to_list(None)
+
+    opened = 0
+    clicked = 0
+    replied = 0
+    unsubscribed = 0
+    complained = 0
+    tracking_bounced = 0
+
+    for td in tracking_docs:
+        if td.get("opened"):
+            opened += 1
+            o_dt = _parse_dt(td.get("opened_at") or td.get("created_at"))
+            if o_dt:
+                d_str = o_dt.strftime("%Y-%m-%d")
+                if d_str in daily_trends:
+                    daily_trends[d_str]["opened"] += 1
+        if td.get("clicked"):
+            clicked += 1
+        if td.get("replied"):
+            replied += 1
+            r_dt = _parse_dt(td.get("replied_at") or td.get("created_at"))
+            if r_dt:
+                d_str = r_dt.strftime("%Y-%m-%d")
+                if d_str in daily_trends:
+                    daily_trends[d_str]["replied"] += 1
+        if td.get("unsubscribed"):
+            unsubscribed += 1
+        if td.get("complained"):
+            complained += 1
+        if td.get("bounced"):
+            tracking_bounced += 1
+
+    # Check webhook-confirmed deliveries in email_events
+    confirmed_delivered = await db["email_events"].count_documents({
+        "$or": user_match,
+        "event_type": "delivered",
+        "timestamp": {"$gte": window_start},
+    })
+    if confirmed_delivered > 0:
+        delivered_events = await db["email_events"].find(
+            {"$or": user_match, "event_type": "delivered", "timestamp": {"$gte": window_start}},
+            {"date": 1}
+        ).to_list(None)
+        for de in delivered_events:
+            d_str = de.get("date")
+            if d_str in daily_trends:
+                daily_trends[d_str]["delivered"] += 1
+
+    # Pending queue count
+    pending_count = await db["email_ai_queue"].count_documents({
+        "$or": user_match,
+        "status": {"$in": ["Pending", "Waiting", "Preparing", "Connecting", "Sending"]},
+    })
+
+    total_bounced = hard_bounced + soft_bounced + tracking_bounced
+    total_failed_all = total_bounced + rejected + failed
+    eligible_attempts = accepted_by_provider + rejected + failed + hard_bounced + soft_bounced
+
+    # Explicit rate calculations with documented denominators
+    acceptance_rate = round((accepted_by_provider / eligible_attempts * 100), 1) if eligible_attempts > 0 else 0.0
+    delivery_rate = round((confirmed_delivered / eligible_attempts * 100), 1) if (eligible_attempts > 0 and confirmed_delivered > 0) else None
+    bounce_rate = round((total_bounced / eligible_attempts * 100), 1) if eligible_attempts > 0 else 0.0
+    open_rate = round((opened / accepted_by_provider * 100), 1) if accepted_by_provider > 0 else 0.0
+    reply_rate = round((replied / accepted_by_provider * 100), 1) if accepted_by_provider > 0 else 0.0
+
+    trends_list = sorted(daily_trends.values(), key=lambda x: x["date"])
+
     return {
-        "success_rate": round(success_rate, 1),
+        "days": days,
+        "window_start": window_start.isoformat(),
+        "window_end": now.isoformat(),
+        "delivery_confirmation_supported": confirmed_delivered > 0,
+        "total_attempted": eligible_attempts,
+        "accepted_by_provider": accepted_by_provider,
+        "delivered": confirmed_delivered,
+        "pending": pending_count,
+        "bounced": total_bounced,
+        "soft_bounced": soft_bounced,
+        "hard_bounced": hard_bounced + tracking_bounced,
+        "rejected": rejected,
+        "failed": failed,
+        "skipped": skipped,
+        "opened": opened,
+        "clicked": clicked,
+        "replied": replied,
+        "unsubscribed": unsubscribed,
+        "complained": complained,
+        "acceptance_rate": acceptance_rate,
+        "delivery_rate": delivery_rate,
+        "bounce_rate": bounce_rate,
+        "open_rate": open_rate,
+        "reply_rate": reply_rate,
+        "definitions": {
+            "acceptance_rate": f"Accepted by SMTP / Eligible Attempts ({accepted_by_provider} / {eligible_attempts})",
+            "delivery_rate": (
+                f"Confirmed Delivered / Eligible Attempts ({confirmed_delivered} / {eligible_attempts})"
+                if confirmed_delivered > 0
+                else "SMTP relays confirm acceptance (250 OK), not inbox delivery. Connect a delivery webhook for confirmed delivery rate."
+            ),
+            "bounce_rate": f"(Hard + Soft Bounces) / Eligible Attempts ({total_bounced} / {eligible_attempts})",
+            "open_rate": f"Opened / Accepted by SMTP ({opened} / {accepted_by_provider})",
+            "reply_rate": f"Replied / Accepted by SMTP ({replied} / {accepted_by_provider})",
+        },
+        # Backward-compatible keys
+        "success_rate": acceptance_rate,
         "avg_send_time": round((total_duration / valid_durations_count), 2) if valid_durations_count > 0 else 0.0,
         "total_campaigns": total_campaigns,
         "messages_sent_today": sent_today,
         "messages_sent_week": sent_week,
         "messages_sent_month": sent_month,
-        "total_sent": total_sent,
-        "total_failed": total_failed,
-        "daily_trends": trends_list
+        "total_sent": accepted_by_provider,
+        "total_failed": total_failed_all,
+        "daily_trends": trends_list,
     }
 
 @router.get("/analytics/smtp")
@@ -1740,3 +2086,266 @@ async def get_all_leads_for_email_ai(
     ids = [str(lead["_id"]) async for lead in leads_cursor]
     
     return {"ids": ids, "total": len(ids)}
+
+
+# ---------------------------------------------------------------------------
+# Suppression List, Audit Logs & Delivery Event Webhooks
+# ---------------------------------------------------------------------------
+
+class SuppressionAddRequest(BaseModel):
+    email: str = Field(..., description="Email address to suppress")
+    reason: str = Field("manual", description="Reason: manual, unsubscribe, hard_bounce, complaint")
+    notes: Optional[str] = Field(None, description="Optional context")
+
+
+@router.get("/suppression")
+async def list_suppressed_recipients(
+    skip: int = 0,
+    limit: int = 50,
+    search: Optional[str] = Query(None),
+    current_user: UserInDB = Depends(require_email_automation_access),
+    db=Depends(get_db),
+):
+    """List suppressed recipients for the authenticated user."""
+    uid_str = str(current_user.id)
+    query: Dict[str, Any] = {"user_id": uid_str, "is_active": {"$ne": False}}
+    if search and search.strip():
+        query["email"] = {"$regex": re.escape(search.strip().lower()), "$options": "i"}
+
+    docs = await db["email_ai_suppression"].find(query).sort("updated_at", -1).skip(skip).limit(limit).to_list(limit)
+    total = await db["email_ai_suppression"].count_documents(query)
+    for d in docs:
+        d["_id"] = str(d["_id"])
+    return {"data": docs, "total": total}
+
+
+@router.post("/suppression")
+async def add_suppressed_recipient(
+    payload: SuppressionAddRequest,
+    current_user: UserInDB = Depends(require_email_automation_access),
+    db=Depends(get_db),
+):
+    """Add or update an email address on the centralized suppression list."""
+    from app.services.email_ai.deliverability import record_email_audit_log
+
+    clean_email = (payload.email or "").strip().lower()
+    if not clean_email or not re.match(r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$", clean_email):
+        raise HTTPException(status_code=400, detail="Valid email address is required.")
+
+    allowed_reasons = {"manual", "unsubscribe", "hard_bounce", "complaint"}
+    reason = payload.reason.strip().lower() if payload.reason else "manual"
+    if reason not in allowed_reasons:
+        reason = "manual"
+
+    uid_str = str(current_user.id)
+    now = datetime.now(timezone.utc)
+    await db["email_ai_suppression"].update_one(
+        {"user_id": uid_str, "email": clean_email},
+        {
+            "$set": {
+                "user_id": uid_str,
+                "email": clean_email,
+                "reason": reason,
+                "notes": (payload.notes or "").strip()[:300] or None,
+                "source": "manual_ui",
+                "is_active": True,
+                "updated_at": now,
+            },
+            "$setOnInsert": {"created_at": now},
+        },
+        upsert=True,
+    )
+    await record_email_audit_log(
+        db,
+        user_id=uid_str,
+        action="SUPPRESSION_ADDED",
+        resource_type="Suppression",
+        resource_id=clean_email,
+        details={"email": clean_email, "reason": reason},
+        performed_by=str(current_user.email or uid_str),
+    )
+    return {"success": True, "email": clean_email, "reason": reason}
+
+
+@router.delete("/suppression/{email_or_id}")
+async def remove_suppressed_recipient(
+    email_or_id: str,
+    current_user: UserInDB = Depends(require_email_automation_access),
+    db=Depends(get_db),
+):
+    """Remove an address from the suppression list and record an audit trail."""
+    from app.services.email_ai.deliverability import record_email_audit_log
+
+    uid_str = str(current_user.id)
+    target = unquote_plus(email_or_id).strip()
+    cond: Dict[str, Any] = {"user_id": uid_str}
+    if ObjectId.is_valid(target):
+        cond["_id"] = ObjectId(target)
+    else:
+        cond["email"] = target.lower()
+
+    existing = await db["email_ai_suppression"].find_one(cond)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Suppression entry not found.")
+
+    await db["email_ai_suppression"].delete_one({"_id": existing["_id"]})
+    await record_email_audit_log(
+        db,
+        user_id=uid_str,
+        action="SUPPRESSION_REMOVED",
+        resource_type="Suppression",
+        resource_id=existing.get("email"),
+        details={"email": existing.get("email"), "previous_reason": existing.get("reason")},
+        performed_by=str(current_user.email or uid_str),
+    )
+    return {"success": True, "email": existing.get("email")}
+
+
+@router.get("/audit-logs")
+async def get_email_audit_logs(
+    skip: int = 0,
+    limit: int = 50,
+    current_user: UserInDB = Depends(require_email_automation_access),
+    db=Depends(get_db),
+):
+    """Return redacted audit logs for Mail Sender & Email AI operations."""
+    from app.services.email_ai.deliverability import redact_secrets
+
+    uid_str = str(current_user.id)
+    query: Dict[str, Any] = {"user_id": uid_str}
+    logs = await db["email_ai_audit_logs"].find(query).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
+    total = await db["email_ai_audit_logs"].count_documents(query)
+    sanitized = []
+    for entry in logs:
+        entry["_id"] = str(entry["_id"])
+        sanitized.append(redact_secrets(entry))
+    return {"data": sanitized, "total": total}
+
+
+class ProviderWebhookEvent(BaseModel):
+    event_id: Optional[str] = None
+    event_type: str
+    tracking_id: Optional[str] = None
+    recipient_email: Optional[str] = None
+    reason: Optional[str] = None
+    timestamp: Optional[datetime] = None
+
+
+@router.post("/webhooks/events")
+async def ingest_provider_webhook_event(
+    payload: ProviderWebhookEvent,
+    request: Request,
+    db=Depends(get_db),
+):
+    """
+    Authenticated, idempotent webhook endpoint for provider delivery/bounce/complaint events.
+    Validates X-Webhook-Secret against EMAIL_WEBHOOK_SECRET if configured, and deduplicates by event_id.
+    """
+    import hmac
+    from app.services.email_ai.deliverability import record_email_event, record_email_audit_log, redact_secrets
+
+    configured_secret = os.getenv("EMAIL_WEBHOOK_SECRET", "").strip()
+    if configured_secret:
+        provided = (request.headers.get("x-webhook-secret") or "").strip()
+        if not provided or not hmac.compare_digest(provided, configured_secret):
+            raise HTTPException(status_code=401, detail="Invalid webhook secret.")
+
+    evt = (payload.event_type or "").strip().lower()
+    allowed_webhook_events = {
+        "delivered",
+        "soft_bounced",
+        "hard_bounced",
+        "rejected",
+        "complained",
+        "unsubscribed",
+        "opened",
+        "clicked",
+        "replied",
+    }
+    if evt not in allowed_webhook_events:
+        raise HTTPException(status_code=400, detail=f"Unsupported webhook event_type '{evt}'.")
+
+    tracking_doc = None
+    if payload.tracking_id:
+        tracking_doc = await db["email_tracking"].find_one({"tracking_id": payload.tracking_id})
+    elif payload.recipient_email:
+        tracking_doc = await db["email_tracking"].find_one(
+            {"recipient_email": payload.recipient_email.strip().lower()},
+            sort=[("created_at", -1)],
+        )
+
+    uid_str = str((tracking_doc or {}).get("user_id") or "")
+    campaign_id = (tracking_doc or {}).get("campaign_id")
+    lead_id = (tracking_doc or {}).get("lead_id")
+    rec_email = (payload.recipient_email or (tracking_doc or {}).get("recipient_email") or "").strip().lower() or None
+    tid = payload.tracking_id or (tracking_doc or {}).get("tracking_id")
+
+    dedupe_key = f"webhook:{payload.event_id}" if payload.event_id else None
+    inserted = await record_email_event(
+        db,
+        user_id=uid_str,
+        event_type=evt,
+        campaign_id=campaign_id,
+        lead_id=lead_id,
+        recipient_email=rec_email,
+        tracking_id=tid,
+        provider="webhook",
+        dedupe_key=dedupe_key,
+        details=redact_secrets({"reason": payload.reason}),
+        timestamp=payload.timestamp or datetime.now(timezone.utc),
+    )
+    if not inserted:
+        return {"success": True, "deduplicated": True}
+
+    now = datetime.now(timezone.utc)
+    if tracking_doc:
+        update_set: Dict[str, Any] = {"updated_at": now}
+        if evt == "delivered":
+            update_set["delivered"] = True
+            update_set["delivered_at"] = now
+        elif evt in ("hard_bounced", "soft_bounced"):
+            update_set["bounced"] = True
+            update_set["bounced_at"] = now
+            update_set["status"] = "BOUNCED"
+        elif evt == "complained":
+            update_set["complained"] = True
+            update_set["complained_at"] = now
+        elif evt == "unsubscribed":
+            update_set["unsubscribed"] = True
+            update_set["unsubscribed_at"] = now
+            update_set["status"] = "UNSUBSCRIBED"
+        await db["email_tracking"].update_one({"_id": tracking_doc["_id"]}, {"$set": update_set})
+
+    # Auto-suppress hard bounces, complaints, and unsubscribes
+    if evt in ("hard_bounced", "complained", "unsubscribed") and rec_email and uid_str:
+        reason_map = {
+            "hard_bounced": "hard_bounce",
+            "complained": "complaint",
+            "unsubscribed": "unsubscribe",
+        }
+        await db["email_ai_suppression"].update_one(
+            {"user_id": uid_str, "email": rec_email},
+            {
+                "$set": {
+                    "user_id": uid_str,
+                    "email": rec_email,
+                    "reason": reason_map[evt],
+                    "source": "webhook",
+                    "is_active": True,
+                    "updated_at": now,
+                },
+                "$setOnInsert": {"created_at": now},
+            },
+            upsert=True,
+        )
+        await record_email_audit_log(
+            db,
+            user_id=uid_str,
+            action=f"WEBHOOK_{evt.upper()}",
+            resource_type="Suppression",
+            resource_id=rec_email,
+            details={"email": rec_email, "reason": payload.reason},
+            performed_by="webhook",
+        )
+
+    return {"success": True, "deduplicated": False, "event_type": evt}

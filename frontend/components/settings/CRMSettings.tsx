@@ -1,232 +1,425 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Save, Target, ArrowRightLeft, ListTodo, Route, AlertTriangle, Trash2 } from 'lucide-react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  Loader2,
+  ArrowUp,
+  ArrowDown,
+  Trash2,
+  Plus,
+  SlidersHorizontal,
+  Lock,
+  AlertTriangle,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/src/lib/axios';
 
+interface ScoringFactor {
+  key: string;
+  label: string;
+  weight: number;
+}
+
 export default function CRMSettings({ setHasUnsavedChanges }: { setHasUnsavedChanges: (val: boolean) => void }) {
   const queryClient = useQueryClient();
-  const [settings, setSettings] = useState({
-    lead_score_threshold: 70,
-    auto_assignment: true,
-    default_status: 'New Lead',
-    pipeline_stages: ['New Lead', 'Website Analyzed', 'Needs Review', 'Contact Ready', 'Email Sent', 'Meeting Scheduled', 'Won', 'Lost'],
-  });
-  const [originalSettings, setOriginalSettings] = useState<any>(null);
 
-  useEffect(() => {
-    // Mock fetch
-    setOriginalSettings(settings);
-  }, []);
-
-  const handleChange = (key: string, value: any) => {
-    setSettings(prev => ({ ...prev, [key]: value }));
-  };
-
-  useEffect(() => {
-    if (originalSettings) {
-      const isDirty = JSON.stringify(settings) !== JSON.stringify(originalSettings);
-      setHasUnsavedChanges(isDirty);
-    }
-  }, [settings, originalSettings, setHasUnsavedChanges]);
-
-  const updateMutation = useMutation({
-    mutationFn: async (payload: any) => {
-      return new Promise((resolve) => setTimeout(resolve, 800));
-    },
-    onSuccess: () => {
-      toast.success('CRM Settings updated successfully');
-      setOriginalSettings(settings);
-      setHasUnsavedChanges(false);
-    },
-    onError: () => toast.error('Failed to update CRM Settings')
-  });
-
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    updateMutation.mutate(settings);
-  };
-
-  const deleteLeadsMutation = useMutation({
-    mutationFn: async () => {
-      const res = await api.post('/leads/export-and-delete');
+  const { data: workspaceConfig, isLoading } = useQuery({
+    queryKey: ['crmWorkspaceSettings'],
+    queryFn: async () => {
+      const res = await api.get('/crm/workspace-settings');
       return res.data;
     },
-    onSuccess: (data) => {
-      toast.success(`Successfully deleted ${data.deleted_count} leads. Backup saved.`);
-      queryClient.invalidateQueries({ queryKey: ['leads'] });
-      
-      if (data.backup_file) {
-        api.get(`/leads/download-backup?filename=${data.backup_file}`, { responseType: 'blob' })
-          .then(response => {
-            const url = window.URL.createObjectURL(new Blob([response.data]));
-            const link = document.createElement('a');
-            link.href = url;
-            link.setAttribute('download', data.backup_file);
-            document.body.appendChild(link);
-            link.click();
-            link.parentNode?.removeChild(link);
-          })
-          .catch(err => {
-            console.error('Failed to download backup:', err);
-            toast.error('Failed to download backup automatically.');
-          });
-      }
-    },
-    onError: (err: any) => {
-      toast.error(err.response?.data?.detail || 'Failed to delete leads');
-    }
+    refetchOnWindowFocus: false,
   });
 
-  const handleDeleteAllLeads = () => {
-    if (window.confirm("DANGER: Are you sure you want to nuke the database (delete ALL leads and search history)? This action cannot be undone. A backup Excel file will be downloaded before deletion.")) {
-      deleteLeadsMutation.mutate();
+  const [salesStages, setSalesStages] = useState<string[]>(['Qualified', 'Contacted', 'Meeting Scheduled', 'Won', 'Lost']);
+  const [threshold, setThreshold] = useState<number>(70);
+  const [autoAssignment, setAutoAssignment] = useState<boolean>(true);
+  const [wonDefinition, setWonDefinition] = useState<string>('');
+  const [stageChangeRoles, setStageChangeRoles] = useState<string[]>(['ADMIN', 'MANAGER', 'USER']);
+  const [stageMigrations, setStageMigrations] = useState<Record<string, string>>({});
+  const [newStageName, setNewStageName] = useState<string>('');
+  const [originalSnapshot, setOriginalSnapshot] = useState<string>('');
+
+  useEffect(() => {
+    if (!workspaceConfig) return;
+    const stages = workspaceConfig.sales_stages || ['Qualified', 'Contacted', 'Meeting Scheduled', 'Won', 'Lost'];
+    const thresh = Number(workspaceConfig.lead_score_threshold ?? 70);
+    const autoAssign = Boolean(workspaceConfig.auto_assignment ?? true);
+    const wonDef = workspaceConfig.won_definition || '';
+    const roles = workspaceConfig.stage_change_roles || ['ADMIN', 'MANAGER', 'USER'];
+
+    setSalesStages(stages);
+    setThreshold(thresh);
+    setAutoAssignment(autoAssign);
+    setWonDefinition(wonDef);
+    setStageChangeRoles(roles);
+    setStageMigrations({});
+    setOriginalSnapshot(JSON.stringify({ stages, thresh, autoAssign, wonDef, roles }));
+    setHasUnsavedChanges(false);
+  }, [workspaceConfig, setHasUnsavedChanges]);
+
+  useEffect(() => {
+    if (!originalSnapshot) return;
+    const currentSnapshot = JSON.stringify({
+      stages: salesStages,
+      thresh: threshold,
+      autoAssign: autoAssignment,
+      wonDef: wonDefinition,
+      roles: stageChangeRoles,
+    });
+    setHasUnsavedChanges(currentSnapshot !== originalSnapshot);
+  }, [salesStages, threshold, autoAssignment, wonDefinition, stageChangeRoles, originalSnapshot, setHasUnsavedChanges]);
+
+  const enrichmentStages: string[] = workspaceConfig?.enrichment_stages || ['Discovered', 'Enriched'];
+  const scoringFactors: ScoringFactor[] = workspaceConfig?.scoring_factors || [];
+  const stageCounts: Record<string, number> = workspaceConfig?.stage_counts || {};
+  const originalStages: string[] = workspaceConfig?.sales_stages || [];
+
+  const removedStagesWithLeads = originalStages.filter(
+    (s) => !salesStages.includes(s) && (stageCounts[s] || 0) > 0
+  );
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const res = await api.put('/crm/workspace-settings', {
+        sales_stages: salesStages,
+        lead_score_threshold: threshold,
+        auto_assignment: autoAssignment,
+        won_definition: wonDefinition,
+        stage_change_roles: stageChangeRoles,
+        stage_migrations: stageMigrations,
+      });
+      return res.data;
+    },
+    onSuccess: () => {
+      toast.success('Workspace CRM & scoring settings saved.');
+      queryClient.invalidateQueries({ queryKey: ['crmWorkspaceSettings'] });
+      setHasUnsavedChanges(false);
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.detail || 'Failed to save CRM settings');
+    },
+  });
+
+  useEffect(() => {
+    const handleGlobalSave = (e: Event) => {
+      const customEvent = e as CustomEvent<{ tab?: string }>;
+      if (customEvent.detail?.tab === 'crm') {
+        saveMutation.mutate();
+      }
+    };
+    const handleGlobalReset = (e: Event) => {
+      const customEvent = e as CustomEvent<{ tab?: string }>;
+      if (customEvent.detail?.tab === 'crm' && originalSnapshot) {
+        const parsed = JSON.parse(originalSnapshot);
+        setSalesStages(parsed.stages);
+        setThreshold(parsed.thresh);
+        setAutoAssignment(parsed.autoAssign);
+        setWonDefinition(parsed.wonDef);
+        setStageChangeRoles(parsed.roles);
+        setStageMigrations({});
+      }
+    };
+    window.addEventListener('save-active-settings-tab', handleGlobalSave);
+    window.addEventListener('reset-active-settings-tab', handleGlobalReset);
+    return () => {
+      window.removeEventListener('save-active-settings-tab', handleGlobalSave);
+      window.removeEventListener('reset-active-settings-tab', handleGlobalReset);
+    };
+  }, [originalSnapshot, salesStages, threshold, autoAssignment, wonDefinition, stageChangeRoles, stageMigrations]);
+
+  const moveStage = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= salesStages.length) return;
+    const updated = [...salesStages];
+    [updated[index], updated[target]] = [updated[target], updated[index]];
+    setSalesStages(updated);
+  };
+
+  const handleAddStage = () => {
+    const name = newStageName.trim();
+    if (!name) return;
+    if (enrichmentStages.some((s) => s.toLowerCase() === name.toLowerCase())) {
+      toast.error(`"${name}" is a data-enrichment stage and cannot be mixed into the sales pipeline.`);
+      return;
+    }
+    if (salesStages.some((s) => s.toLowerCase() === name.toLowerCase())) {
+      toast.error(`Stage "${name}" already exists.`);
+      return;
+    }
+    setSalesStages([...salesStages, name]);
+    setNewStageName('');
+  };
+
+  const handleDeleteStage = (stage: string) => {
+    if (salesStages.length <= 1) {
+      toast.error('At least one sales stage is required.');
+      return;
+    }
+    const remaining = salesStages.filter((s) => s !== stage);
+    setSalesStages(remaining);
+    if ((stageCounts[stage] || 0) > 0 && !stageMigrations[stage]) {
+      setStageMigrations((prev) => ({ ...prev, [stage]: remaining[0] }));
     }
   };
 
-  const ToggleRow = ({ label, description, checked, onChange, icon: Icon }: any) => (
-    <div className="flex items-center justify-between p-4 hover:bg-gray-50/50 rounded-xl transition-colors">
-      <div className="flex items-center gap-4">
-        <div className="h-10 w-10 rounded-lg bg-gray-50 border border-gray-100 flex items-center justify-center text-gray-500">
-          <Icon className="h-5 w-5" />
-        </div>
-        <div>
-          <p className="text-sm font-bold text-gray-900">{label}</p>
-          <p className="text-xs text-gray-500 mt-0.5">{description}</p>
-        </div>
+  const toggleRole = (role: string) => {
+    setStageChangeRoles((prev) =>
+      prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role]
+    );
+  };
+
+  if (isLoading) {
+    return (
+      <div className="bg-white border border-slate-200/70 rounded-2xl p-12 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex justify-center">
+        <Loader2 className="w-6 h-6 animate-spin text-slate-400" />
       </div>
-      <button
-        type="button"
-        onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-4 focus:ring-blue-100 ${
-          checked ? 'bg-blue-600' : 'bg-gray-200'
-        }`}
-      >
-        <span
-          className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-            checked ? 'translate-x-5' : 'translate-x-0'
-          }`}
-        />
-      </button>
-    </div>
-  );
+    );
+  }
 
   return (
-    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div>
-        <h2 className="text-xl font-bold text-gray-900">CRM Configuration</h2>
-        <p className="text-sm text-gray-500 mt-1">Manage lead routing, pipeline stages, and automated scoring rules.</p>
-      </div>
-
-      <form onSubmit={handleSave} className="space-y-8">
-        
-        <section className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-          <div className="border-b border-gray-100 px-6 py-5 bg-gray-50/50">
-            <h3 className="text-sm font-bold text-gray-900">Automations & Scoring</h3>
-          </div>
-          <div className="p-4 sm:p-6 space-y-2 border-b border-gray-100">
-             <ToggleRow 
-                label="Auto-Assign Leads" 
-                description="Automatically assign incoming hot leads to available team members." 
-                checked={settings.auto_assignment} 
-                onChange={(v: boolean) => handleChange('auto_assignment', v)} 
-                icon={ArrowRightLeft} 
-              />
-          </div>
-          <div className="p-6 sm:p-8 space-y-6">
-            <div>
-              <label className="flex items-center justify-between text-sm font-medium text-gray-700 mb-3">
-                <span className="flex items-center gap-2"><Target className="h-4 w-4 text-gray-400"/> Lead Score Threshold (Hot Lead)</span>
-                <span className="text-gray-500 font-mono bg-gray-100 px-2 py-0.5 rounded text-xs">{settings.lead_score_threshold}%</span>
-              </label>
-              <input
-                type="range"
-                min="0"
-                max="100"
-                step="1"
-                value={settings.lead_score_threshold}
-                onChange={(e) => handleChange('lead_score_threshold', parseInt(e.target.value))}
-                className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
-              />
-              <p className="mt-3 text-xs text-gray-500">Leads with a calculated score above this threshold will automatically bypass review stages.</p>
-            </div>
-          </div>
-        </section>
-
-        <section className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-          <div className="border-b border-gray-100 px-6 py-5 bg-gray-50/50">
-            <h3 className="text-sm font-bold text-gray-900">Pipeline & Statuses</h3>
-          </div>
-          <div className="p-6 sm:p-8 space-y-6">
-             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Default New Lead Status</label>
-              <div className="relative">
-                <ListTodo className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                <select
-                  value={settings.default_status}
-                  onChange={(e) => handleChange('default_status', e.target.value)}
-                  className="w-full rounded-xl border border-gray-200 bg-white py-2.5 pl-10 pr-4 text-sm text-gray-900 outline-none transition-all focus:border-gray-300 focus:ring-4 focus:ring-gray-100 appearance-none"
-                >
-                  {settings.pipeline_stages.map(stage => (
-                    <option key={stage} value={stage}>{stage}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="pt-4 border-t border-gray-100">
-               <label className="block text-sm font-medium text-gray-700 mb-4">Pipeline Stages (Draggable)</label>
-               <div className="space-y-2">
-                 {settings.pipeline_stages.map((stage, i) => (
-                   <div key={stage} className="flex items-center gap-3 p-3 bg-gray-50 border border-gray-200 rounded-xl cursor-move hover:bg-white hover:border-gray-300 transition-colors">
-                     <Route className="h-4 w-4 text-gray-400" />
-                     <span className="text-sm font-medium text-gray-900">{i + 1}. {stage}</span>
-                   </div>
-                 ))}
-               </div>
-               <button type="button" className="mt-4 text-sm font-medium text-blue-600 hover:text-blue-700 transition-colors">+ Add Stage</button>
-            </div>
-          </div>
-          
-          <div className="border-t border-gray-100 bg-gray-50/50 px-6 py-4 flex justify-end">
-              <button
-              type="submit"
-              disabled={updateMutation.isPending || (originalSettings && JSON.stringify(settings) === JSON.stringify(originalSettings))}
-              className="w-full sm:w-auto rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white transition-all hover:bg-blue-700 disabled:opacity-50 shadow-sm active:scale-95 flex items-center gap-2 justify-center"
-            >
-              {updateMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-              Save CRM Config
-            </button>
-          </div>
-        </section>
-      </form>
-
-      {/* Danger Zone */}
-      <section className="bg-red-50 rounded-2xl border border-red-100 shadow-sm overflow-hidden mt-8">
-        <div className="border-b border-red-100 px-6 py-5 bg-red-100/50 flex items-center gap-2">
-          <AlertTriangle className="h-5 w-5 text-red-600" />
-          <h3 className="text-sm font-bold text-red-900">Danger Zone</h3>
+    <div className="space-y-4">
+      {/* 1. SEPARATED WORKFLOWS: DATA ENRICHMENT vs COMMERCIAL SALES */}
+      <section className="bg-white border border-slate-200/70 rounded-2xl p-5 sm:p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-5">
+        <div>
+          <h2 className="text-base font-bold text-slate-900">Data Enrichment vs. Sales Pipeline</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Data-processing stages are system-managed and kept separate from your commercial sales stages.
+          </p>
         </div>
-        <div className="p-6 sm:p-8 space-y-6">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div>
-              <h4 className="text-sm font-bold text-gray-900">Nuke Database (Delete All Leads & Search History)</h4>
-              <p className="text-xs text-gray-600 mt-1">
-                This will permanently remove all leads and your entire search history from the database. A backup of all leads will be automatically downloaded as an Excel file before deletion.
-              </p>
-            </div>
+
+        {/* Read-Only Enrichment Stages */}
+        <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-4 space-y-2.5">
+          <div className="flex items-center gap-2">
+            <Lock className="w-3.5 h-3.5 text-slate-400" />
+            <span className="text-xs font-bold text-slate-800">Data Enrichment Workflow (System-Managed)</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {enrichmentStages.map((stage) => (
+              <span
+                key={stage}
+                className="px-3 py-1 rounded-full text-xs font-semibold bg-white text-slate-600 border border-slate-200/80"
+              >
+                {stage}
+              </span>
+            ))}
+          </div>
+          <p className="text-[11px] text-slate-400">
+            Tracks raw discovery and AI/contact enrichment before commercial qualification.
+          </p>
+        </div>
+
+        {/* Configurable Sales Stages */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-800">Commercial Sales Pipeline</span>
+            <span className="text-[11px] text-slate-400">{salesStages.length} stages</span>
+          </div>
+
+          <div className="space-y-2">
+            {salesStages.map((stage, idx) => {
+              const count = stageCounts[stage] || 0;
+              return (
+                <div
+                  key={stage}
+                  className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-slate-200/80 bg-white"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="text-[11px] font-bold text-slate-400 w-5">{idx + 1}.</span>
+                    <span className="text-xs font-semibold text-slate-900 truncate">{stage}</span>
+                    {count > 0 && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-100">
+                        {count} lead{count === 1 ? '' : 's'}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => moveStage(idx, -1)}
+                      disabled={idx === 0}
+                      aria-label={`Move ${stage} up`}
+                      className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveStage(idx, 1)}
+                      disabled={idx === salesStages.length - 1}
+                      aria-label={`Move ${stage} down`}
+                      className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteStage(stage)}
+                      aria-label={`Delete ${stage}`}
+                      className="p-1.5 rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Add New Stage */}
+          <div className="flex gap-2 pt-1">
+            <input
+              type="text"
+              value={newStageName}
+              onChange={(e) => setNewStageName(e.target.value)}
+              placeholder="Add sales stage (e.g. Proposal Sent)"
+              className="flex-1 rounded-xl border border-slate-200 bg-white py-2 px-3.5 text-xs text-slate-900 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/15"
+            />
             <button
               type="button"
-              onClick={handleDeleteAllLeads}
-              disabled={deleteLeadsMutation.isPending}
-              className="w-full sm:w-auto rounded-lg bg-red-600 px-5 py-2.5 text-sm font-bold text-white transition-all hover:bg-red-700 disabled:opacity-50 focus:outline-none focus:ring-4 focus:ring-red-200 flex items-center gap-2 justify-center shrink-0"
+              onClick={handleAddStage}
+              className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"
             >
-              {deleteLeadsMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-              {deleteLeadsMutation.isPending ? 'Processing...' : 'Nuke Database'}
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add stage</span>
             </button>
           </div>
+
+          {/* Existing-Record Migration Prompt when deleting a stage with leads */}
+          {removedStagesWithLeads.length > 0 && (
+            <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 p-4 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-amber-800">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Existing-Record Migration Required</span>
+              </div>
+              {removedStagesWithLeads.map((removed) => (
+                <div key={removed} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                  <span className="text-amber-900">
+                    Move <strong>{stageCounts[removed]}</strong> lead(s) from <strong>{removed}</strong> to:
+                  </span>
+                  <select
+                    value={stageMigrations[removed] || ''}
+                    onChange={(e) =>
+                      setStageMigrations((prev) => ({ ...prev, [removed]: e.target.value }))
+                    }
+                    className="rounded-lg border border-amber-300 bg-white py-1.5 px-2.5 text-xs font-semibold text-slate-800"
+                  >
+                    {salesStages.map((target) => (
+                      <option key={target} value={target}>
+                        {target}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Won Definition & Who Can Change Deal Stages */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2 border-t border-slate-100">
+          <div className="space-y-1.5">
+            <label htmlFor="crm-won-def" className="block text-xs font-semibold text-slate-800">
+              Definition of &quot;Won&quot;
+            </label>
+            <textarea
+              id="crm-won-def"
+              rows={2}
+              value={wonDefinition}
+              onChange={(e) => setWonDefinition(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-900 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/15"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <span className="block text-xs font-semibold text-slate-800">
+              Roles allowed to change deal stages
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {['ADMIN', 'MANAGER', 'USER'].map((role) => {
+                const checked = stageChangeRoles.includes(role);
+                return (
+                  <button
+                    key={role}
+                    type="button"
+                    onClick={() => toggleRole(role)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                      checked
+                        ? 'bg-blue-50 text-blue-700 border-blue-200'
+                        : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {role}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-slate-400">
+              All stage changes are logged to the workspace audit trail.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. EXPLAINABLE & WORKSPACE-CONFIGURABLE SCORE THRESHOLD */}
+      <section className="bg-white border border-slate-200/70 rounded-2xl p-5 sm:p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <SlidersHorizontal className="w-4 h-4 text-blue-600" />
+              <span>Workspace Lead Score Threshold</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Configure the minimum advisory score used to highlight high-readiness leads.
+            </p>
+          </div>
+          <span className="px-3 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-100 text-xs font-bold self-start sm:self-auto">
+            Threshold: {threshold} / 100
+          </span>
+        </div>
+
+        <input
+          type="range"
+          min={0}
+          max={100}
+          value={threshold}
+          onChange={(e) => setThreshold(Number(e.target.value))}
+          aria-label="Workspace lead score threshold"
+          className="w-full accent-blue-600 cursor-pointer"
+        />
+
+        {/* Explainable Scoring Factors */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {scoringFactors.map((factor) => (
+            <div
+              key={factor.key}
+              className="rounded-xl border border-slate-200/70 bg-slate-50/40 p-3.5 space-y-1"
+            >
+              <div className="text-xs font-bold text-blue-700">{factor.weight}% weight</div>
+              <div className="text-xs font-semibold text-slate-800">{factor.label}</div>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+          <div>
+            <div className="text-xs font-semibold text-slate-800">Auto-assign qualified leads</div>
+            <p className="text-[11px] text-slate-400">
+              Automatically route leads meeting the threshold to active workspace members.
+            </p>
+          </div>
+          <label className="relative inline-flex items-center cursor-pointer shrink-0">
+            <input
+              type="checkbox"
+              checked={autoAssignment}
+              onChange={(e) => setAutoAssignment(e.target.checked)}
+              className="sr-only peer"
+            />
+            <div className="w-10 h-5.5 bg-slate-200 rounded-full peer peer-checked:after:translate-x-4.5 peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4.5 after:w-4.5 after:transition-all peer-checked:bg-blue-600" />
+          </label>
         </div>
       </section>
     </div>

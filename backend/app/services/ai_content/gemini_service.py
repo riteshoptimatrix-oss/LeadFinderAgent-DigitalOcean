@@ -1,8 +1,10 @@
 import os
 import sys
+import re
+import html as html_lib
 import asyncio
 import logging
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Dict
 from playwright.async_api import (
     async_playwright,
     BrowserContext,
@@ -62,6 +64,102 @@ Lengths are defaults.
 
 # Backward compatibility alias
 SOCIAL_MEDIA_BASE_PROMPT = CONTENT_GENERATOR_BASE_PROMPT
+
+
+EMAIL_TEMPLATE_CREATE_PROMPT = """You are a Professional Corporate Email Writer. Your task is to generate a concise, high-impact, and minimalist business email using the dynamic user variables below.
+
+### Input Variables:
+- **Sender Name:** {full_name}
+- **Company:** {company_name}
+- **Goal / Topic:** {email_topic}
+
+### Formatting & Tone Rules:
+- **Tone:** Professional, polite, modern, and direct.
+- **Length:** Minimalist (strictly 50–120 words). Respect the reader's time.
+- **Structure:** 
+  - Subject: [Actionable & clear subject line]
+  - Salutation: [Use a clean placeholder like "Hi [Recipient Name]," unless a name is specified in the Goal/Topic]
+  - Body: [1–2 short paragraphs getting straight to the point]
+  - Sign-off: [Best regards, \n {full_name} \n {company_name}]
+- **Constraint:** Do NOT wrap the email in quotation marks, and do NOT add conversational filler like "Here is your email:" before or after the output."""
+
+
+EMAIL_TEMPLATE_EDIT_PROMPT = """You are a Professional Corporate Email Editor. Revise the existing business email template below according to the user's instructions while keeping it concise, polished, and ready to send.
+
+### Existing Email Template:
+Subject: {existing_subject}
+
+{existing_body}
+
+### Requested Changes:
+{edit_instruction}
+
+### Formatting & Preservation Rules:
+- Apply every requested change clearly and naturally.
+- Preserve existing merge variables (such as {{business_name}}, {{owner_name}}, {{full_name}}, {{company_name}}) and any placeholders unless the instruction says to replace them.
+- Keep the email minimalist and direct (50–120 words unless the user explicitly asks to expand or shorten further).
+- Structure:
+  - Subject: [Updated actionable subject line]
+  - Salutation, 1–2 short body paragraphs, and clean sign-off.
+- **Constraint:** Output ONLY the revised email starting with "Subject:". Do NOT wrap the email in quotation marks, and do NOT add conversational filler like "Here is the updated email:" before or after the output."""
+
+
+def parse_generated_email_template(raw_text: str, fallback_topic: str = "") -> Dict[str, str]:
+    """
+    Parse Gemini's plain-text corporate email output into structured
+    subject, body_text, and clean HTML paragraphs.
+    """
+    text = (raw_text or "").strip()
+
+    # Strip accidental markdown code fences or wrapping quotes
+    text = re.sub(r"^```(?:text|markdown|html)?\s*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s*```$", "", text)
+    text = text.strip()
+    if len(text) >= 2 and text[0] in ('"', "'") and text[-1] == text[0]:
+        text = text[1:-1].strip()
+
+    lines = text.splitlines()
+    # Strip accidental conversational filler line at top if Gemini still includes one
+    while lines and re.match(
+        r"^(here\s+is|sure[,!]|certainly[,!]|below\s+is)",
+        lines[0].strip(),
+        flags=re.IGNORECASE,
+    ):
+        lines.pop(0)
+    while lines and not lines[0].strip():
+        lines.pop(0)
+
+    subject = ""
+    body_lines = list(lines)
+
+    for idx, line in enumerate(lines[:5]):
+        m = re.match(r"^\*{0,2}subject\*{0,2}\s*:\s*(.+)$", line.strip(), flags=re.IGNORECASE)
+        if m:
+            subject = m.group(1).strip().strip('"').strip("'")
+            body_lines = lines[idx + 1 :]
+            break
+
+    while body_lines and not body_lines[0].strip():
+        body_lines.pop(0)
+
+    body_text = "\n".join(body_lines).strip()
+    if not subject:
+        topic_clean = (fallback_topic or "Business Inquiry").strip()
+        subject = (topic_clean[:65] + "...") if len(topic_clean) > 65 else topic_clean
+
+    # Convert plain text paragraphs to clean <p> HTML blocks for the rich editor
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", body_text) if p.strip()]
+    html_parts = []
+    for para in paragraphs:
+        escaped = html_lib.escape(para).replace("\n", "<br />")
+        html_parts.append(f"<p>{escaped}</p>")
+    body_html = "\n".join(html_parts) if html_parts else f"<p>{html_lib.escape(body_text)}</p>"
+
+    return {
+        "subject": subject,
+        "body_text": body_text,
+        "body_html": body_html,
+    }
 
 
 MODIFICATION_BASE_PROMPT = """You are an expert marketing copywriter and content editor. Revise the existing content according to the requested changes.
@@ -293,6 +391,75 @@ class GeminiBrowserService:
             user_query=user_query.strip()
         )
         return await self._send_prompt_and_extract_response(formatted_prompt)
+
+    @staticmethod
+    def _can_launch_visible_browser() -> bool:
+        if sys.platform.startswith("win") or sys.platform == "darwin":
+            return True
+        return bool(os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY"))
+
+    async def ensure_browser_preference(self, open_visible: bool = False) -> None:
+        """
+        Ensure Playwright Chromium is running. Runs silently in background (headless=True)
+        by default, and only switches to a visible browser if open_visible=True on a display host.
+        """
+        want_headless = not (open_visible and self._can_launch_visible_browser())
+        async with self._lock:
+            if not self.is_running:
+                await self._init_browser_locked(headless=want_headless)
+            elif open_visible and self._is_headless and not want_headless:
+                await self._init_browser_locked(headless=False)
+
+    async def generate_email_template(
+        self,
+        *,
+        full_name: str,
+        company_name: str,
+        email_topic: str,
+        open_visible: bool = False,
+    ) -> Dict[str, str]:
+        """
+        Generate a minimalist corporate email template using Playwright Chromium + Gemini Web
+        and the exact user-specified prompt template.
+        """
+        if not email_topic or not email_topic.strip():
+            raise ValueError("Goal / Topic cannot be empty.")
+
+        await self.ensure_browser_preference(open_visible=open_visible)
+        prompt = EMAIL_TEMPLATE_CREATE_PROMPT.format(
+            full_name=full_name.strip() or "Sender",
+            company_name=company_name.strip() or "Our Company",
+            email_topic=email_topic.strip(),
+        )
+        raw_output = await self._send_prompt_and_extract_response(prompt)
+        parsed = parse_generated_email_template(raw_output, fallback_topic=email_topic)
+        parsed["raw_output"] = raw_output
+        return parsed
+
+    async def modify_email_template(
+        self,
+        *,
+        existing_subject: str,
+        existing_body: str,
+        edit_instruction: str,
+        open_visible: bool = False,
+    ) -> Dict[str, str]:
+        """
+        Edit an existing email template via Playwright Chromium + Gemini Web.
+        """
+        if not edit_instruction or not edit_instruction.strip():
+            raise ValueError("Edit instruction cannot be empty.")
+
+        await self.ensure_browser_preference(open_visible=open_visible)
+        prompt = EMAIL_TEMPLATE_EDIT_PROMPT.format(
+            existing_subject=(existing_subject or "").strip() or "(No subject)",
+            existing_body=(existing_body or "").strip(),
+            edit_instruction=edit_instruction.strip(),
+        )
+        raw_output = await self._send_prompt_and_extract_response(prompt)
+        parsed = parse_generated_email_template(raw_output, fallback_topic=existing_subject)
+        parsed["raw_output"] = raw_output
+        return parsed
 
     async def _send_prompt_and_extract_response(self, prompt: str) -> str:
         """

@@ -1122,27 +1122,34 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                     except Exception as exec_err:
                         logger.warning(f"[AUTO_LEADFINDER] Postal area batch failed for {keyword} in {area_name}, {target_city}: {exec_err}")
 
+                    kw_clean = str(keyword or "").strip()
+                    kw_category = (kw_clean.title() if kw_clean.islower() else kw_clean) if kw_clean else None
+                    auto_update_fields = {
+                        "is_auto_lead": True,
+                        "source": "auto_leadfinder",
+                        "requested_provider": "Auto LeadFinder",
+                        "assigned_to": user_id,
+                        "assigned_user_email": clean_email,
+                        "user_id": user_id,
+                        "visibility": default_visibility,
+                        "assigned_at": datetime.now(timezone.utc),
+                        "assigned_by": "AUTO_LEADFINDER",
+                        "auto_scraped_area": area_name,
+                        "auto_scraped_pincode": area_pin,
+                        "auto_scraped_city": area_city,
+                        "auto_scraped_district": area_district,
+                        "auto_scraped_state": area_state,
+                        "auto_scraped_country": area_country,
+                        "auto_scraped_query": maps_query,
+                        "auto_scraped_at": datetime.now(timezone.utc),
+                    }
+                    if kw_clean:
+                        auto_update_fields["search_keyword"] = kw_clean
+                        auto_update_fields["category"] = kw_category
+
                     await db["leads"].update_many(
                         {"source_job_id": job_id},
-                        {"$set": {
-                            "is_auto_lead": True,
-                            "source": "auto_leadfinder",
-                            "requested_provider": "Auto LeadFinder",
-                            "assigned_to": user_id,
-                            "assigned_user_email": clean_email,
-                            "user_id": user_id,
-                            "visibility": default_visibility,
-                            "assigned_at": datetime.now(timezone.utc),
-                            "assigned_by": "AUTO_LEADFINDER",
-                            "auto_scraped_area": area_name,
-                            "auto_scraped_pincode": area_pin,
-                            "auto_scraped_city": area_city,
-                            "auto_scraped_district": area_district,
-                            "auto_scraped_state": area_state,
-                            "auto_scraped_country": area_country,
-                            "auto_scraped_query": maps_query,
-                            "auto_scraped_at": datetime.now(timezone.utc)
-                        }}
+                        {"$set": auto_update_fields}
                     )
 
                     newly_saved = await db["leads"].count_documents({"source_job_id": job_id})
@@ -1277,25 +1284,32 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                     except Exception as exec_err:
                         logger.warning(f"[AUTO_LEADFINDER] Custom batch failed for {keyword} in {area}, {target_city}: {exec_err}")
 
+                    kw_clean = str(keyword or "").strip()
+                    kw_category = (kw_clean.title() if kw_clean.islower() else kw_clean) if kw_clean else None
+                    custom_auto_fields = {
+                        "is_auto_lead": True,
+                        "source": "auto_leadfinder",
+                        "requested_provider": "Auto LeadFinder",
+                        "assigned_to": user_id,
+                        "assigned_user_email": clean_email,
+                        "user_id": user_id,
+                        "visibility": default_visibility,
+                        "assigned_at": datetime.now(timezone.utc),
+                        "assigned_by": "AUTO_LEADFINDER",
+                        "auto_scraped_city": target_city,
+                        "auto_scraped_state": target_state,
+                        "auto_scraped_country": target_country,
+                        "auto_scraped_locality": area,
+                        "auto_scraped_zone": "Custom Selection",
+                        "auto_scraped_at": datetime.now(timezone.utc),
+                    }
+                    if kw_clean:
+                        custom_auto_fields["search_keyword"] = kw_clean
+                        custom_auto_fields["category"] = kw_category
+
                     await db["leads"].update_many(
                         {"source_job_id": job_id},
-                        {"$set": {
-                            "is_auto_lead": True,
-                            "source": "auto_leadfinder",
-                            "requested_provider": "Auto LeadFinder",
-                            "assigned_to": user_id,
-                            "assigned_user_email": clean_email,
-                            "user_id": user_id,
-                            "visibility": default_visibility,
-                            "assigned_at": datetime.now(timezone.utc),
-                            "assigned_by": "AUTO_LEADFINDER",
-                            "auto_scraped_city": target_city,
-                            "auto_scraped_state": target_state,
-                            "auto_scraped_country": target_country,
-                            "auto_scraped_locality": area,
-                            "auto_scraped_zone": "Custom Selection",
-                            "auto_scraped_at": datetime.now(timezone.utc)
-                        }}
+                        {"$set": custom_auto_fields}
                     )
 
                     newly_saved = await db["leads"].count_documents({"source_job_id": job_id})

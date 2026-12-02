@@ -28,6 +28,10 @@ from app.services.email_provider_registry import (
     list_all_providers,
     get_provider_by_id
 )
+from app.services.email_ai.deliverability import (
+    check_domain_dns_health_async,
+    record_email_audit_log,
+)
 from app.core.security_crypto import encrypt_string
 
 router = APIRouter()
@@ -52,6 +56,18 @@ async def get_email_provider_registry(
 ):
     """List all supported email providers and their default configurations."""
     return {"providers": list_all_providers()}
+
+
+@router.get("/email-provider/dns-health")
+async def check_email_domain_dns_health(
+    email: Optional[str] = Query(None, description="Sender email address or domain"),
+    dkim_selector: Optional[str] = Query(None, description="Optional DKIM selector"),
+    current_user: UserInDB = Depends(require_email_automation_access),
+):
+    """Verify SPF, DKIM, DMARC, and MX DNS records for the sender domain."""
+    target = (email or current_user.email or "").strip().lower()
+    domain = target.split("@", 1)[1] if "@" in target else target
+    return await check_domain_dns_health_async(domain, dkim_selector=dkim_selector)
 
 # ─────────────────────────────────────────────────────────────
 # Dedicated SMTP / IMAP Configuration & Testing Endpoints
@@ -159,6 +175,23 @@ async def update_smtp_settings(
         data["auth_method"] = provider_info.get("recommended_auth", "smtp_auth")
 
     updated_config = await save_user_smtp_config(db, str(current_user.id), data)
+    await record_email_audit_log(
+        db,
+        user_id=str(current_user.id),
+        action="SENDER_CONFIG_UPDATED",
+        resource_type="SMTP",
+        resource_id=str(current_user.id),
+        details={
+            "smtp_host": updated_config.get("smtp_host"),
+            "smtp_port": updated_config.get("smtp_port"),
+            "smtp_user": updated_config.get("smtp_user"),
+            "smtp_from_email": updated_config.get("smtp_from_email"),
+            "auth_method": updated_config.get("auth_method"),
+            "daily_limit": updated_config.get("daily_limit"),
+            "password_updated": bool(data.get("smtp_pass")),
+        },
+        performed_by=str(current_user.email or current_user.id),
+    )
     return SMTPSettingsResponse(
         smtp_host=updated_config.get("smtp_host") or "smtp.gmail.com",
         smtp_port=updated_config.get("smtp_port") or 587,

@@ -2,36 +2,16 @@
 
 import React, { useState, useEffect, useMemo, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { motion, AnimatePresence } from 'framer-motion';
-import { PageHeader } from '@/src/components/common/PageHeader';
 import {
+  Palette,
+  Check,
+  Loader2,
+  Settings2,
   User,
   Shield,
-  Bell,
-  Palette,
-  Search,
-  BrainCircuit,
   Users,
   Mail,
   MessageSquare,
-  Code,
-  Link2,
-  Database,
-  Settings2,
-  Cpu,
-  Info,
-  Save,
-  RotateCcw,
-  AlertTriangle,
-  CheckCircle2,
-  ChevronRight,
-  ShieldCheck,
-  Zap,
-  Activity,
-  Layers,
-  Sparkles,
-  SlidersHorizontal,
-  Lock
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/src/lib/utils';
@@ -42,8 +22,6 @@ import { useAuthStore } from '@/src/features/auth/store';
 const ProfileSettings = React.lazy(() => import('@/components/settings/ProfileSettings'));
 const AccountSettings = React.lazy(() => import('@/components/settings/AccountSettings'));
 const SecuritySettings = React.lazy(() => import('@/components/settings/SecuritySettings'));
-const AIAnalysisSettings = React.lazy(() => import('@/components/settings/AIAnalysisSettings'));
-const SearchEngineSettings = React.lazy(() => import('@/components/settings/SearchEngineSettings'));
 const CRMSettings = React.lazy(() => import('@/components/settings/CRMSettings'));
 const EmailSettings = React.lazy(() => import('@/components/settings/EmailSettings'));
 const WhatsAppSettings = React.lazy(() => import('@/components/settings/WhatsAppSettings'));
@@ -60,9 +38,7 @@ const TABS: SettingTab[] = [
   { id: 'profile', label: 'Profile', icon: User, group: 'Personal', desc: 'Personal info & avatar' },
   { id: 'account', label: 'Account', icon: Settings2, group: 'Personal', desc: 'Locale & data export' },
   { id: 'security', label: 'Security', icon: Shield, group: 'Personal', desc: 'Password & compliance' },
-  { id: 'search', label: 'Search Engine', icon: Search, group: 'Workspace', desc: 'Google & scraping limits' },
-  { id: 'ai', label: 'AI Intelligence', icon: BrainCircuit, group: 'Workspace', desc: 'Opti Matrix models & scoring' },
-  { id: 'crm', label: 'CRM & Pipeline', icon: Users, group: 'Workspace', desc: 'Webhooks & lead sync' },
+  { id: 'crm', label: 'CRM & Scoring', icon: Users, group: 'Workspace', desc: 'Sales pipeline & score thresholds' },
   { id: 'email', label: 'Mail Sender', icon: Mail, group: 'Integrations', desc: 'SMTP & tracking rules' },
   { id: 'whatsapp', label: 'WhatsApp Gateway', icon: MessageSquare, group: 'Integrations', desc: 'Cloud API credentials' }
 ];
@@ -104,14 +80,14 @@ export default function SettingsDashboard() {
   // Dynamically filter tabs based on user permissions
   const visibleTabs = useMemo(() => {
     return TABS.filter((tab) => {
+      if (tab.id === 'crm' && !isAdmin) return false;
       if (tab.id === 'email' && !hasEmailAccess) return false;
       if (tab.id === 'whatsapp' && !hasWhatsAppAccess) return false;
       return true;
     });
-  }, [hasEmailAccess, hasWhatsAppAccess]);
+  }, [isAdmin, hasEmailAccess, hasWhatsAppAccess]);
 
   const [activeTab, setActiveTab] = useState(searchParams.get('tab') || 'profile');
-  const [searchQuery, setSearchQuery] = useState('');
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -120,8 +96,8 @@ export default function SettingsDashboard() {
     const tab = searchParams.get('tab');
     if (tab && visibleTabs.some((t) => t.id === tab)) {
       setActiveTab(tab);
-    } else if (tab && (tab === 'email' || tab === 'whatsapp') && !visibleTabs.some((t) => t.id === tab)) {
-      // User tried to directly access a disabled tab via query param - redirect to profile
+    } else if (tab && !visibleTabs.some((t) => t.id === tab)) {
+      // Redirect unknown or disabled tab query param to profile
       setActiveTab('profile');
       router.replace('/dashboard/settings?tab=profile');
     }
@@ -136,18 +112,6 @@ export default function SettingsDashboard() {
     router.push(`/dashboard/settings?tab=${id}`);
   };
 
-  // Search logic to jump to tabs
-  useEffect(() => {
-    if (!searchQuery.trim()) return;
-    const q = searchQuery.toLowerCase();
-    const matchedTab = visibleTabs.find(
-      (t) => t.label.toLowerCase().includes(q) || t.id.toLowerCase().includes(q) || t.desc.toLowerCase().includes(q)
-    );
-    if (matchedTab && matchedTab.id !== activeTab) {
-      handleTabChange(matchedTab.id);
-    }
-  }, [searchQuery, visibleTabs]);
-
   const handleSave = async () => {
     setIsSaving(true);
     // Dispatch save event to the active tab's dedicated save mutation
@@ -158,6 +122,7 @@ export default function SettingsDashboard() {
   };
 
   const handleReset = () => {
+    window.dispatchEvent(new CustomEvent('reset-active-settings-tab', { detail: { tab: activeTab } }));
     setHasUnsavedChanges(false);
     toast.info('Changes discarded');
   };
@@ -166,138 +131,51 @@ export default function SettingsDashboard() {
     return visibleTabs.find((t) => t.id === activeTab) || visibleTabs[0] || TABS[0];
   }, [activeTab, visibleTabs]);
 
+  const supportsGlobalActions = ['profile', 'security', 'crm', 'email', 'whatsapp'].includes(activeTab);
+
   return (
-    <div className="w-full flex flex-col pb-16">
-      {/* Executive Header */}
-      <div className="flex-none mb-6">
-        <PageHeader
-          breadcrumbs={[{ label: 'System', href: '#' }, { label: 'Settings' }]}
-          title="Workspace Settings"
-          description="Manage personal credentials, security policies, AI scoring parameters, search scraping engines, and third-party integrations."
-        />
-
-        {/* Live System Health & Telemetry Strip */}
-        <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-sm flex items-center gap-3.5">
-            <div className="p-3 rounded-xl bg-blue-50 text-blue-600">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Security State</div>
-              <div className="text-base font-black text-slate-900">SOC-2 &amp; TLS 1.3</div>
-              <div className="text-[11px] text-emerald-600 font-semibold flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                Active Session Secured
-              </div>
-            </div>
+    <div className="w-full space-y-5 pb-12">
+      {/* TOP HEADER (Matches Leads Page minimal white card theme) */}
+      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center shrink-0">
+            <Settings2 className="w-4 h-4" />
           </div>
-
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-sm flex items-center gap-3.5">
-            <div className="p-3 rounded-xl bg-indigo-50 text-indigo-600">
-              <BrainCircuit className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">AI Intelligence</div>
-              <div className="text-base font-black text-slate-900">Opti Matrix 1.5 Pro</div>
-              <div className="text-[11px] text-indigo-600 font-semibold">Autonomous Lead Scoring</div>
-            </div>
-          </div>
-
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-sm flex items-center gap-3.5">
-            <div className="p-3 rounded-xl bg-purple-50 text-purple-600">
-              <Zap className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Active Integrations</div>
-              <div className="text-base font-black text-slate-900">CRM + Email + WA</div>
-              <div className="text-[11px] text-slate-500 font-medium">Auto-Sync Operational</div>
-            </div>
-          </div>
-
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-sm flex items-center gap-3.5">
-            <div className="p-3 rounded-xl bg-emerald-50 text-emerald-600">
-              <Activity className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Platform Health</div>
-              <div className="text-base font-black text-slate-900">100% Operational</div>
-              <div className="text-[11px] text-emerald-600 font-semibold">Latency &lt; 45ms</div>
-            </div>
+          <div>
+            <h1 className="text-lg lg:text-xl font-bold text-slate-900 tracking-tight">Settings</h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Manage your profile and workspace. Changes apply only after you press Save.
+            </p>
           </div>
         </div>
+      </div>
 
-        {/* Global Toolbar: Search & Unsaved Changes Alert */}
-        <div className="mt-6 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4 bg-white border border-slate-200 rounded-2xl p-3.5 shadow-sm">
-          <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Search preferences, API keys, AI models, CRM..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-            />
-          </div>
-
-          <div className="flex items-center justify-between md:justify-end gap-3">
-            <AnimatePresence>
-              {hasUnsavedChanges && (
-                <motion.div
-                  initial={{ opacity: 0, x: 20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 20 }}
-                  className="flex items-center gap-2"
-                >
-                  <div className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-50 text-amber-700 border border-amber-200 text-xs font-bold">
-                    <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
-                    Unsaved Edits
-                  </div>
-                  <button
-                    onClick={handleReset}
-                    className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 transition-colors shadow-xs"
-                    title="Discard Changes"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    onClick={handleSave}
-                    disabled={isSaving}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition-all active:scale-95 disabled:opacity-50"
-                  >
-                    {isSaving ? (
-                      <RotateCcw className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Save className="h-3.5 w-3.5" />
-                    )}
-                    Save
-                  </button>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            <span className="text-xs text-slate-400 font-medium hidden sm:inline-block">
-              Active Category: <strong className="text-slate-700">{activeTabMeta.label}</strong>
-            </span>
-          </div>
-        </div>
-
-        {/* Modern Segmented Navigation Tabs */}
-        <div className="mt-4 flex items-center gap-1.5 p-1.5 bg-slate-100/70 backdrop-blur-md rounded-2xl border border-slate-200/70 overflow-x-auto w-full max-w-full">
+      {/* CLEAN HORIZONTAL TAB BAR */}
+      <div className="bg-white border border-slate-200/70 rounded-2xl px-3 sm:px-4 py-1.5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+        <div
+          role="tablist"
+          aria-label="Settings sections"
+          className="flex items-center gap-1.5 overflow-x-auto"
+        >
           {visibleTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
+                id={`settings-tab-${tab.id}`}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
                 onClick={() => handleTabChange(tab.id)}
                 className={cn(
-                  'flex items-center gap-2 px-3.5 py-2.5 rounded-xl transition-all duration-200 text-xs font-semibold whitespace-nowrap',
+                  'relative inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-[13px] whitespace-nowrap transition-all duration-150 cursor-pointer flex-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600',
                   isActive
-                    ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/80 font-bold'
-                    : 'text-slate-500 hover:text-slate-800 hover:bg-white/50'
+                    ? 'bg-blue-50/80 text-blue-700 font-semibold after:content-[""] after:absolute after:inset-x-2.5 after:bottom-0 after:h-0.5 after:bg-blue-600 after:rounded-full'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 font-medium'
                 )}
               >
-                <Icon className={cn('w-4 h-4', isActive ? 'text-blue-600' : 'text-slate-400')} />
+                <Icon className={cn('w-3.5 h-3.5 transition-colors', isActive ? 'text-blue-600' : 'text-slate-400')} />
                 <span>{tab.label}</span>
               </button>
             );
@@ -305,39 +183,80 @@ export default function SettingsDashboard() {
         </div>
       </div>
 
-      {/* Main Settings Card Workspace */}
-      <div className="flex-1 bg-white rounded-[2rem] border border-slate-200/80 shadow-sm p-6 lg:p-8 relative">
+      {/* TAB PANEL */}
+      <div
+        role="tabpanel"
+        aria-labelledby={`settings-tab-${activeTabMeta.id}`}
+        tabIndex={0}
+        className="focus:outline-none"
+      >
         <Suspense
           fallback={
-            <div className="flex flex-col gap-6 animate-pulse">
-              <div className="h-8 w-1/3 bg-slate-100 rounded-lg"></div>
-              <div className="h-40 w-full bg-slate-50 border border-slate-100 rounded-2xl"></div>
-              <div className="h-64 w-full bg-slate-50 border border-slate-100 rounded-2xl"></div>
+            <div className="bg-white border border-slate-200/70 rounded-2xl p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col gap-5 animate-pulse">
+              <div className="h-20 w-full bg-slate-50 border border-slate-100 rounded-2xl" />
+              <div className="h-56 w-full bg-slate-50 border border-slate-100 rounded-2xl" />
             </div>
           }
         >
           {activeTab === 'profile' && <ProfileSettings setHasUnsavedChanges={setHasUnsavedChanges} />}
           {activeTab === 'account' && <AccountSettings setHasUnsavedChanges={setHasUnsavedChanges} />}
           {activeTab === 'security' && <SecuritySettings setHasUnsavedChanges={setHasUnsavedChanges} />}
-          {activeTab === 'ai' && <AIAnalysisSettings />}
-          {activeTab === 'search' && <SearchEngineSettings />}
           {activeTab === 'crm' && <CRMSettings setHasUnsavedChanges={setHasUnsavedChanges} />}
           {activeTab === 'email' && <EmailSettings setHasUnsavedChanges={setHasUnsavedChanges} />}
           {activeTab === 'whatsapp' && <WhatsAppSettings setHasUnsavedChanges={setHasUnsavedChanges} />}
 
-          {!['profile', 'account', 'security', 'ai', 'search', 'crm', 'email', 'whatsapp'].includes(activeTab) && (
-            <div className="flex flex-col items-center justify-center py-20 text-center">
-              <div className="h-16 w-16 rounded-2xl bg-slate-50 border border-slate-200 shadow-xs flex items-center justify-center mb-4">
-                <Palette className="h-8 w-8 text-slate-400" />
+          {!['profile', 'account', 'security', 'crm', 'email', 'whatsapp'].includes(activeTab) && (
+            <div className="bg-white border border-slate-200/70 rounded-2xl p-12 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col items-center justify-center text-center">
+              <div className="h-12 w-12 rounded-full bg-slate-50 border border-slate-200/80 flex items-center justify-center mb-3">
+                <Palette className="h-5 w-5 text-slate-400" />
               </div>
-              <h3 className="text-base font-bold text-slate-900 mb-1">Section in Preparation</h3>
+              <h2 className="text-sm font-bold text-slate-900 mb-1">Section in Preparation</h2>
               <p className="text-xs text-slate-500 max-w-sm">
-                The <strong>{activeTabMeta.label}</strong> configuration suite is being upgraded for the enterprise experience.
+                The <strong>{activeTabMeta.label}</strong> configuration section is not available yet.
               </p>
             </div>
           )}
         </Suspense>
       </div>
+
+      {/* BOTTOM ACTION BAR (Matches reference UI/UX) */}
+      {supportsGlobalActions && (
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pt-1">
+          <div role="status" className="flex items-center gap-1.5 text-xs font-medium">
+            {hasUnsavedChanges ? (
+              <span className="inline-flex items-center gap-1.5 text-amber-600 font-semibold">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                Unsaved changes
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-emerald-600">
+                <Check className="w-3.5 h-3.5" />
+                All changes saved
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2.5 self-end sm:self-auto">
+            <button
+              type="button"
+              onClick={handleReset}
+              disabled={!hasUnsavedChanges || isSaving}
+              className="px-4 py-2 rounded-xl text-xs font-semibold bg-white border border-slate-200/80 text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-2xs"
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={!hasUnsavedChanges || isSaving}
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm transition-all cursor-pointer active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>{isSaving ? 'Saving...' : 'Save changes'}</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

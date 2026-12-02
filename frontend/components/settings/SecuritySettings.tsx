@@ -1,12 +1,12 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
-import { ShieldCheck, KeyRound, Lock, Activity, FileCheck2, Fingerprint, Loader2 } from 'lucide-react';
+import { KeyRound, Lock, Activity, Fingerprint, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 const passwordSchema = z.object({
@@ -15,7 +15,7 @@ const passwordSchema = z.object({
   confirm_password: z.string().min(1, 'Please confirm your new password'),
 }).refine((data) => data.new_password === data.confirm_password, {
   message: "Passwords don't match",
-  path: ["confirm_password"],
+  path: ['confirm_password'],
 });
 
 type PasswordFormValues = z.infer<typeof passwordSchema>;
@@ -35,8 +35,8 @@ export default function SecuritySettings({ setHasUnsavedChanges }: { setHasUnsav
     resolver: zodResolver(passwordSchema),
   });
 
-  const newPassword = watch("new_password", "");
-  
+  const newPassword = watch('new_password', '');
+
   const getPasswordStrength = (pw: string) => {
     if (!pw) return 0;
     let score = 0;
@@ -47,15 +47,15 @@ export default function SecuritySettings({ setHasUnsavedChanges }: { setHasUnsav
     if (/[^A-Za-z0-9]/.test(pw)) score += 20;
     return Math.min(100, score);
   };
-  
+
   const strength = getPasswordStrength(newPassword);
-  
+
   const getStrengthColor = (score: number) => {
-    if (score < 40) return 'bg-red-500';
+    if (score < 40) return 'bg-rose-500';
     if (score < 70) return 'bg-amber-500';
-    return 'bg-green-500';
+    return 'bg-emerald-500';
   };
-  
+
   const getStrengthLabel = (score: number) => {
     if (score === 0) return '';
     if (score < 40) return 'Weak';
@@ -63,7 +63,7 @@ export default function SecuritySettings({ setHasUnsavedChanges }: { setHasUnsav
     return 'Strong';
   };
 
-  React.useEffect(() => {
+  useEffect(() => {
     setHasUnsavedChanges(isDirty);
   }, [isDirty, setHasUnsavedChanges]);
 
@@ -90,205 +90,206 @@ export default function SecuritySettings({ setHasUnsavedChanges }: { setHasUnsav
     });
   };
 
+  useEffect(() => {
+    const handleGlobalSave = (e: Event) => {
+      const customEvent = e as CustomEvent<{ tab?: string }>;
+      if (customEvent.detail?.tab === 'security') {
+        handleSubmit(onSubmit)();
+      }
+    };
+    const handleGlobalReset = (e: Event) => {
+      const customEvent = e as CustomEvent<{ tab?: string }>;
+      if (customEvent.detail?.tab === 'security') {
+        reset();
+      }
+    };
+
+    window.addEventListener('save-active-settings-tab', handleGlobalSave);
+    window.addEventListener('reset-active-settings-tab', handleGlobalReset);
+    return () => {
+      window.removeEventListener('save-active-settings-tab', handleGlobalSave);
+      window.removeEventListener('reset-active-settings-tab', handleGlobalReset);
+    };
+  }, [handleSubmit, reset]);
+
   return (
-    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div>
-        <h2 className="text-xl font-bold text-gray-900">Security Settings</h2>
-        <p className="text-sm text-gray-500 mt-1">Manage your password, two-factor authentication, API keys, and active sessions.</p>
-      </div>
-
+    <div className="space-y-4">
+      {/* Change Password */}
       <form onSubmit={handleSubmit(onSubmit)}>
-        <section className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-          <div className="border-b border-gray-100 px-6 py-5 bg-gray-50/50 flex items-center justify-between">
-            <h3 className="text-sm font-bold text-gray-900">Change Password</h3>
+        <section className="bg-white border border-slate-200/70 rounded-2xl p-5 sm:p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-5">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">Change password</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Use a strong password with at least 8 characters.
+            </p>
           </div>
-          <div className="p-6 sm:p-8 space-y-6">
-            <div className="max-w-md space-y-5">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Current Password</label>
-                <div className="relative">
-                  <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                  <input
-                    type="password"
-                    {...register('old_password')}
-                    className="w-full rounded-xl border border-gray-200 bg-white py-2.5 pl-10 pr-4 text-sm text-gray-900 outline-none transition-all focus:border-gray-300 focus:ring-4 focus:ring-gray-100"
-                  />
-                </div>
-                {errors.old_password && <p className="mt-1.5 text-xs text-red-500">{errors.old_password.message}</p>}
-              </div>
 
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">New Password</label>
-                <div className="relative">
-                  <ShieldCheck className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                  <input
-                    type="password"
-                    {...register('new_password')}
-                    className="w-full rounded-xl border border-gray-200 bg-white py-2.5 pl-10 pr-4 text-sm text-gray-900 outline-none transition-all focus:border-gray-300 focus:ring-4 focus:ring-gray-100"
-                  />
-                </div>
-                {newPassword && (
-                  <div className="mt-2.5">
-                    <div className="flex items-center justify-between text-xs mb-1">
-                      <span className="text-gray-500 font-medium">Password strength</span>
-                      <span className={`font-bold ${strength < 40 ? 'text-red-600' : strength < 70 ? 'text-amber-600' : 'text-green-600'}`}>
-                        {getStrengthLabel(strength)}
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full bg-gray-100 rounded-full overflow-hidden">
-                      <div className={`h-full transition-all duration-300 ${getStrengthColor(strength)}`} style={{ width: `${strength}%` }}></div>
-                    </div>
-                  </div>
-                )}
-                {errors.new_password && <p className="mt-1.5 text-xs text-red-500">{errors.new_password.message}</p>}
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Confirm New Password</label>
-                <div className="relative">
-                  <ShieldCheck className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                  <input
-                    type="password"
-                    {...register('confirm_password')}
-                    className="w-full rounded-xl border border-gray-200 bg-white py-2.5 pl-10 pr-4 text-sm text-gray-900 outline-none transition-all focus:border-gray-300 focus:ring-4 focus:ring-gray-100"
-                  />
-                </div>
-                {errors.confirm_password && <p className="mt-1.5 text-xs text-red-500">{errors.confirm_password.message}</p>}
-              </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            <div className="space-y-1.5">
+              <label htmlFor="sec-old-pw" className="block text-xs font-semibold text-slate-800">
+                Current password
+              </label>
+              <input
+                id="sec-old-pw"
+                type="password"
+                autoComplete="current-password"
+                {...register('old_password')}
+                className="w-full rounded-xl border border-slate-200 bg-white py-2.5 px-3.5 text-sm text-slate-900 outline-none transition-all focus:border-blue-400 focus:ring-2 focus:ring-blue-500/15"
+              />
+              {errors.old_password && <p className="text-[11px] text-rose-600">{errors.old_password.message}</p>}
             </div>
-          </div>
-          
-          <div className="border-t border-gray-100 bg-gray-50/50 px-6 py-4 flex justify-start">
-            <button
-              type="submit"
-              disabled={!isDirty || pwMutation.isPending}
-              className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white transition-all hover:bg-blue-700 disabled:opacity-50 shadow-sm active:scale-95"
-            >
-              {pwMutation.isPending ? 'Updating...' : 'Update Password'}
-            </button>
+
+            <div className="space-y-1.5">
+              <label htmlFor="sec-new-pw" className="block text-xs font-semibold text-slate-800">
+                New password
+              </label>
+              <input
+                id="sec-new-pw"
+                type="password"
+                autoComplete="new-password"
+                {...register('new_password')}
+                className="w-full rounded-xl border border-slate-200 bg-white py-2.5 px-3.5 text-sm text-slate-900 outline-none transition-all focus:border-blue-400 focus:ring-2 focus:ring-blue-500/15"
+              />
+              {newPassword && (
+                <div className="pt-1 space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-400">Strength</span>
+                    <span className={`font-semibold ${strength < 40 ? 'text-rose-600' : strength < 70 ? 'text-amber-600' : 'text-emerald-600'}`}>
+                      {getStrengthLabel(strength)}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                    <div className={`h-full transition-all duration-300 ${getStrengthColor(strength)}`} style={{ width: `${strength}%` }} />
+                  </div>
+                </div>
+              )}
+              {errors.new_password && <p className="text-[11px] text-rose-600">{errors.new_password.message}</p>}
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="sec-confirm-pw" className="block text-xs font-semibold text-slate-800">
+                Confirm new password
+              </label>
+              <input
+                id="sec-confirm-pw"
+                type="password"
+                autoComplete="new-password"
+                {...register('confirm_password')}
+                className="w-full rounded-xl border border-slate-200 bg-white py-2.5 px-3.5 text-sm text-slate-900 outline-none transition-all focus:border-blue-400 focus:ring-2 focus:ring-blue-500/15"
+              />
+              {errors.confirm_password && <p className="text-[11px] text-rose-600">{errors.confirm_password.message}</p>}
+            </div>
           </div>
         </section>
       </form>
 
       {/* Two-Factor Authentication */}
-      <section className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-        <div className="border-b border-gray-100 px-6 py-5 bg-gray-50/50">
-          <h3 className="text-sm font-bold text-gray-900">Two-Factor Authentication (2FA)</h3>
+      <section className="bg-white border border-slate-200/70 rounded-2xl p-5 sm:p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-base font-bold text-slate-900">Two-factor authentication</h2>
+          <p className="text-xs text-slate-500 mt-0.5 max-w-xl">
+            Add an extra layer of security with a verification code from an authenticator app.
+          </p>
         </div>
-        <div className="p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
-          <div>
-            <p className="text-sm font-medium text-gray-900">Protect your account with an extra layer of security</p>
-            <p className="text-sm text-gray-500 mt-1 max-w-xl">
-              Require a time-based verification code from an authenticator app (like Google Authenticator or Authy) when you log in.
-            </p>
-          </div>
-          <button type="button" className="px-5 py-2.5 bg-white border border-gray-200 rounded-lg text-sm font-medium hover:bg-gray-50 transition-colors whitespace-nowrap shadow-sm">
-            Enable 2FA
-          </button>
-        </div>
+        <button
+          type="button"
+          className="shrink-0 px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+        >
+          Enable 2FA
+        </button>
       </section>
 
       {/* Data Privacy & Compliance */}
-      <section className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-        <div className="border-b border-gray-100 px-6 py-5 bg-gray-50/50 flex items-center gap-3">
-          <FileCheck2 className="h-5 w-5 text-gray-500" />
-          <h3 className="text-sm font-bold text-gray-900">Data Privacy & Compliance</h3>
+      <section className="bg-white border border-slate-200/70 rounded-2xl p-5 sm:p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-4">
+        <div>
+          <h2 className="text-base font-bold text-slate-900">Privacy &amp; compliance</h2>
+          <p className="text-xs text-slate-500 mt-0.5">Control data retention and anonymous workspace telemetry.</p>
         </div>
-        <div className="p-6 sm:p-8 space-y-6">
-          <div className="flex items-center justify-between gap-6">
+
+        <div className="divide-y divide-slate-100">
+          <div className="flex items-center justify-between gap-4 py-3 first:pt-0">
             <div>
-              <h4 className="text-sm font-medium text-gray-900">Strict GDPR Compliance Mode</h4>
-              <p className="text-xs text-gray-500 mt-1 max-w-xl">
-                When enabled, the scraper automatically drops personally identifiable information (PII) from European regions and enforces strict data retention limits.
+              <h3 className="text-xs font-semibold text-slate-800">Strict GDPR compliance mode</h3>
+              <p className="text-[11px] text-slate-400 mt-0.5 max-w-xl">
+                Automatically drop PII from European regions and enforce retention limits.
               </p>
             </div>
             <label className="relative inline-flex items-center cursor-pointer shrink-0">
               <input type="checkbox" className="sr-only peer" defaultChecked />
-              <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-100 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+              <div className="w-10 h-5.5 bg-slate-200 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-blue-500/20 rounded-full peer peer-checked:after:translate-x-4.5 peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4.5 after:w-4.5 after:transition-all peer-checked:bg-blue-600" />
             </label>
           </div>
-          
-          <div className="h-px w-full bg-gray-100" />
-          
-          <div className="flex items-center justify-between gap-6">
+
+          <div className="flex items-center justify-between gap-4 pt-3">
             <div>
-              <h4 className="text-sm font-medium text-gray-900">Workspace Telemetry</h4>
-              <p className="text-xs text-gray-500 mt-1 max-w-xl">
-                Allow Opti Matrix to collect anonymous usage data to help improve our AI algorithms and scraping reliability.
+              <h3 className="text-xs font-semibold text-slate-800">Workspace telemetry</h3>
+              <p className="text-[11px] text-slate-400 mt-0.5 max-w-xl">
+                Share anonymous usage metrics to improve scraping reliability.
               </p>
             </div>
             <label className="relative inline-flex items-center cursor-pointer shrink-0">
               <input type="checkbox" className="sr-only peer" />
-              <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-100 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
+              <div className="w-10 h-5.5 bg-slate-200 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-blue-500/20 rounded-full peer peer-checked:after:translate-x-4.5 peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4.5 after:w-4.5 after:transition-all peer-checked:bg-blue-600" />
             </label>
           </div>
         </div>
       </section>
 
       {/* Security Activity Log */}
-      <section className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-        <div className="border-b border-gray-100 px-6 py-5 bg-gray-50/50 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Activity className="h-5 w-5 text-gray-500" />
-            <div>
-              <h3 className="text-sm font-bold text-gray-900">Security Activity Log</h3>
-              <p className="text-xs text-gray-500 mt-1">Recent security events and authentication attempts on your account.</p>
-            </div>
-          </div>
+      <section className="bg-white border border-slate-200/70 rounded-2xl p-5 sm:p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-4">
+        <div>
+          <h2 className="text-base font-bold text-slate-900">Security activity</h2>
+          <p className="text-xs text-slate-500 mt-0.5">Recent authentication and security events on your account.</p>
         </div>
-        <div className="p-0">
-          {loadingLogs ? (
-            <div className="flex justify-center py-10">
-              <Loader2 className="w-6 h-6 animate-spin text-gray-400" />
-            </div>
-          ) : (
-            <ul className="divide-y divide-gray-100">
-              {securityLogs?.map((log: any) => {
-                let icon = Activity;
-                let color = 'text-gray-600';
-                let bg = 'bg-gray-50';
-                
-                if (log.action.includes('Login')) {
-                  icon = Fingerprint;
-                  color = 'text-green-600';
-                  bg = 'bg-green-50';
-                } else if (log.action.includes('Password')) {
-                  icon = KeyRound;
-                  color = 'text-blue-600';
-                  bg = 'bg-blue-50';
-                } else if (log.action.includes('Export')) {
-                  icon = Lock;
-                  color = 'text-amber-600';
-                  bg = 'bg-amber-50';
-                }
 
-                const Icon = icon;
-                return (
-                  <li key={log._id || log.id || Math.random().toString()} className="flex items-center justify-between p-6 hover:bg-gray-50/50 transition-colors">
-                    <div className="flex items-center gap-4">
-                      <div className={`h-10 w-10 rounded-full ${bg} border border-gray-100 flex items-center justify-center shrink-0`}>
-                        <Icon className={`h-5 w-5 ${color}`} />
-                      </div>
-                      <div>
-                        <p className="text-sm font-bold text-gray-900">{log.action}</p>
-                        <div className="mt-1 flex items-center gap-3 text-xs text-gray-500">
-                          <span>IP: {log.ip_address || 'Unknown'}</span>
-                          <span>•</span>
-                          <span>{new Date(log.created_at).toLocaleString()}</span>
-                        </div>
-                      </div>
+        {loadingLogs ? (
+          <div className="flex justify-center py-8">
+            <Loader2 className="w-5 h-5 animate-spin text-slate-400" />
+          </div>
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {securityLogs?.map((log: any, idx: number) => {
+              let Icon = Activity;
+              let color = 'text-slate-600';
+              let bg = 'bg-slate-50';
+
+              if (log.action?.includes('Login')) {
+                Icon = Fingerprint;
+                color = 'text-emerald-600';
+                bg = 'bg-emerald-50';
+              } else if (log.action?.includes('Password')) {
+                Icon = KeyRound;
+                color = 'text-blue-600';
+                bg = 'bg-blue-50';
+              } else if (log.action?.includes('Export')) {
+                Icon = Lock;
+                color = 'text-amber-600';
+                bg = 'bg-amber-50';
+              }
+
+              return (
+                <li key={log._id || log.id || idx} className="flex items-center justify-between py-3 first:pt-0 last:pb-0">
+                  <div className="flex items-center gap-3">
+                    <div className={`h-9 w-9 rounded-full ${bg} border border-slate-200/60 flex items-center justify-center shrink-0`}>
+                      <Icon className={`h-4 w-4 ${color}`} />
                     </div>
-                  </li>
-                );
-              })}
-              {(!securityLogs || securityLogs.length === 0) && (
-                <div className="py-10 text-center text-sm text-gray-500">
-                  No security activity found.
-                </div>
-              )}
-            </ul>
-          )}
-        </div>
+                    <div>
+                      <p className="text-xs font-semibold text-slate-900">{log.action}</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        IP: {log.ip_address || 'Unknown'} · {new Date(log.created_at).toLocaleString()}
+                      </p>
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+            {(!securityLogs || securityLogs.length === 0) && (
+              <li className="py-8 text-center text-xs text-slate-400">
+                No security activity found.
+              </li>
+            )}
+          </ul>
+        )}
       </section>
     </div>
   );

@@ -319,6 +319,8 @@ def build_lead_filters(
     area: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    lifecycle_status: Optional[str] = None,
+    is_duplicate: Optional[bool] = None,
 ) -> dict:
     """Build the Mongo query used to filter leads on the /leads page."""
     query: dict = {}
@@ -533,9 +535,25 @@ def build_lead_filters(
     if visibility:
         query["visibility"] = visibility
 
-    # Category filter
+    # Category / keyword filter
     if category and category.strip():
-        query["category"] = {"$regex": re.escape(category.strip()), "$options": "i"}
+        cat_clean = category.strip()
+        if cat_clean.upper() == "UNCATEGORIZED":
+            filter_clauses.append({
+                "$and": [
+                    {"$or": [{"category": {"$in": [None, ""]}}, {"category": {"$regex": "^uncategorized$", "$options": "i"}}]},
+                    {"$or": [{"search_keyword": {"$in": [None, ""]}}, {"search_keyword": {"$exists": False}}]},
+                ]
+            })
+        else:
+            cat_regex = {"$regex": re.escape(cat_clean), "$options": "i"}
+            filter_clauses.append({
+                "$or": [
+                    {"category": cat_regex},
+                    {"search_keyword": cat_regex},
+                    {"keyword": cat_regex},
+                ]
+            })
 
     if has_website is True:
         query["website"] = {"$nin": [None, ""]}
@@ -552,6 +570,28 @@ def build_lead_filters(
 
     if status and status != "ALL" and status.strip():
         query["status"] = {"$regex": f"^{re.escape(status.strip())}$", "$options": "i"}
+
+    if lifecycle_status and lifecycle_status != "ALL" and lifecycle_status.strip():
+        ls_val = lifecycle_status.strip().lower()
+        if ls_val == "discovered":
+            filter_clauses.append({
+                "$or": [
+                    {"lifecycle_status": "discovered"},
+                    {"lifecycle_status": {"$exists": False}},
+                    {"lifecycle_status": None},
+                    {"lifecycle_status": ""},
+                ]
+            })
+        else:
+            query["lifecycle_status"] = ls_val
+
+    if is_duplicate is True:
+        query["is_duplicate"] = True
+    elif is_duplicate is False:
+        query["is_duplicate"] = {"$ne": True}
+
+    if filter_clauses and "$and" not in query:
+        query["$and"] = filter_clauses
 
     return query
 
@@ -662,8 +702,14 @@ async def get_lead_filter_options(
                     {"$limit": 100},
                 ],
                 "categories": [
-                    {"$match": {"category": {"$nin": [None, ""]}}},
+                    {"$match": {"category": {"$nin": [None, "", "Uncategorized", "uncategorized", "UNCATEGORIZED"]}}},
                     {"$group": {"_id": "$category"}},
+                    {"$sort": {"_id": 1}},
+                    {"$limit": 200},
+                ],
+                "search_keywords": [
+                    {"$match": {"search_keyword": {"$nin": [None, "", "Uncategorized", "uncategorized", "UNCATEGORIZED"]}}},
+                    {"$group": {"_id": "$search_keyword"}},
                     {"$sort": {"_id": 1}},
                     {"$limit": 200},
                 ],
@@ -679,11 +725,13 @@ async def get_lead_filter_options(
     facets = await db["leads"].aggregate(pipeline).to_list(1)
     facet = facets[0] if facets else {}
 
-    def _clean(items: list) -> List[str]:
+    def _clean(items: list, exclude_uncategorized: bool = False) -> List[str]:
         seen = set()
         out = []
         for item in items:
             val = str(item.get("_id") or "").strip()
+            if exclude_uncategorized and val.upper() == "UNCATEGORIZED":
+                continue
             if val and val.lower() not in seen:
                 seen.add(val.lower())
                 out.append(val)
@@ -692,12 +740,17 @@ async def get_lead_filter_options(
     cities = _clean(facet.get("cities", []))
     states = _clean(facet.get("states", []))
     locations = cities + [s for s in states if s.lower() not in {c.lower() for c in cities}]
+    merged_categories = _clean(
+        facet.get("categories", []) + facet.get("search_keywords", []),
+        exclude_uncategorized=True,
+    )
+    merged_categories.sort(key=lambda s: s.lower())
 
     return {
         "cities": cities,
         "states": states,
         "locations": locations,
-        "categories": _clean(facet.get("categories", [])),
+        "categories": merged_categories,
         "statuses": _clean(facet.get("statuses", [])),
     }
 
@@ -782,6 +835,100 @@ async def get_location_hierarchy(
     return {"level": level, "items": items}
 
 
+@router.get("/summary")
+async def get_leads_summary(
+    search: Optional[str] = None,
+    keyword: Optional[str] = None,
+    job_id: Optional[str] = None,
+    state: Optional[str] = None,
+    district: Optional[str] = None,
+    city: Optional[str] = None,
+    location: Optional[str] = None,
+    category: Optional[str] = None,
+    assigned_to: Optional[str] = None,
+    is_auto_lead: Optional[bool] = None,
+    visibility: Optional[str] = None,
+    area: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    current_user: UserInDB = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Return real-time lead counts by lifecycle stage and duplicate status."""
+    search_term = keyword if keyword is not None else search
+    user_id_alias = None
+    if assigned_to and assigned_to.strip() and assigned_to.strip().lower() != "unassigned":
+        val = assigned_to.strip()
+        if "@" in val:
+            matched_user = await db["users"].find_one(
+                {"email": {"$regex": f"^{re.escape(val)}$", "$options": "i"}},
+                {"_id": 1},
+            )
+            if matched_user:
+                user_id_alias = str(matched_user["_id"])
+
+    base_query = build_lead_filters(
+        search_term=search_term,
+        job_id=job_id,
+        state=state,
+        district=district,
+        city=city,
+        location=location,
+        category=category,
+        assigned_to=assigned_to,
+        is_auto_lead=is_auto_lead,
+        visibility=visibility,
+        user_id_alias=user_id_alias,
+        area=area,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    _apply_ownership_visibility_filter(base_query, current_user)
+
+    pipeline = [
+        {"$match": base_query},
+        {
+            "$facet": {
+                "total": [{"$count": "count"}],
+                "discovered": [
+                    {
+                        "$match": {
+                            "$or": [
+                                {"lifecycle_status": "discovered"},
+                                {"lifecycle_status": {"$exists": False}},
+                                {"lifecycle_status": None},
+                                {"lifecycle_status": ""},
+                            ]
+                        }
+                    },
+                    {"$count": "count"},
+                ],
+                "enriched": [{"$match": {"lifecycle_status": "enriched"}}, {"$count": "count"}],
+                "qualified": [{"$match": {"lifecycle_status": "qualified"}}, {"$count": "count"}],
+                "contacted": [{"$match": {"lifecycle_status": "contacted"}}, {"$count": "count"}],
+                "excluded": [{"$match": {"lifecycle_status": "excluded"}}, {"$count": "count"}],
+                "duplicates": [{"$match": {"is_duplicate": True}}, {"$count": "count"}],
+            }
+        },
+    ]
+    res = await db["leads"].aggregate(pipeline).to_list(1)
+    facet = res[0] if res else {}
+
+    def _cnt(key: str) -> int:
+        arr = facet.get(key) or []
+        return int(arr[0].get("count", 0)) if arr else 0
+
+    return {
+        "total": _cnt("total"),
+        "discovered": _cnt("discovered"),
+        "enriched": _cnt("enriched"),
+        "qualified": _cnt("qualified"),
+        "contacted": _cnt("contacted"),
+        "excluded": _cnt("excluded"),
+        "duplicates": _cnt("duplicates"),
+    }
+
+
 # Register both "" and "/" so GET /api/v1/leads (no trailing slash) resolves
 # directly instead of issuing a 307 redirect. Behind nginx the redirect gets
 # rewritten to /api/v1/api/v1/leads/ (double prefix) and 404s, which made the
@@ -810,6 +957,8 @@ async def get_leads(
     area: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    lifecycle_status: Optional[str] = None,
+    is_duplicate: Optional[bool] = None,
     sort_by: str = "created_at",
     sort_order: int = -1,
     current_user: UserInDB = Depends(get_current_user),
@@ -844,6 +993,8 @@ async def get_leads(
         area=area,
         date_from=date_from,
         date_to=date_to,
+        lifecycle_status=lifecycle_status,
+        is_duplicate=is_duplicate,
     )
     _apply_ownership_visibility_filter(query, current_user)
 
@@ -854,6 +1005,51 @@ async def get_leads(
     cursor = db["leads"].find(query).sort(sort_by, sort_order).skip(skip).limit(limit)
     raw_leads = await cursor.to_list(length=limit)
     reconciled_leads = await asyncio.gather(*[_reconcile_lead_ai_status(l, db) for l in raw_leads])
+
+    # Backfill & persist missing category/search_keyword from search_jobs for legacy scraped leads
+    missing_cat_job_ids = set()
+    missing_cat_job_strs = set()
+    for l in reconciled_leads:
+        cat = str(l.get("category") or "").strip()
+        if (not cat or cat.upper() == "UNCATEGORIZED") and not l.get("search_keyword"):
+            jid = l.get("source_job_id") or l.get("job_id") or l.get("search_job_id")
+            if jid:
+                jid_str = str(jid)
+                missing_cat_job_strs.add(jid_str)
+                if ObjectId.is_valid(jid_str):
+                    missing_cat_job_ids.add(ObjectId(jid_str))
+    if missing_cat_job_strs:
+        job_keywords = {}
+        id_candidates = list(missing_cat_job_ids) + list(missing_cat_job_strs)
+        async for job_doc in db["search_jobs"].find(
+            {"_id": {"$in": id_candidates}},
+            {"keyword": 1, "niche": 1},
+        ):
+            kw = str(job_doc.get("keyword") or job_doc.get("niche") or "").strip()
+            if kw:
+                job_keywords[str(job_doc["_id"])] = kw
+        if job_keywords:
+            healed_lead_updates = []
+            for l in reconciled_leads:
+                cat = str(l.get("category") or "").strip()
+                if (not cat or cat.upper() == "UNCATEGORIZED") and not l.get("search_keyword"):
+                    jid = str(l.get("source_job_id") or l.get("job_id") or l.get("search_job_id") or "")
+                    if jid in job_keywords:
+                        kw_val = job_keywords[jid]
+                        formatted_cat = kw_val.title() if kw_val.islower() else kw_val
+                        l["search_keyword"] = kw_val
+                        l["category"] = formatted_cat
+                        if l.get("_id"):
+                            healed_lead_updates.append((l["_id"], kw_val, formatted_cat))
+            # Persist healed category/search_keyword in MongoDB so filters & exports stay accurate
+            for lid, kw_val, formatted_cat in healed_lead_updates:
+                try:
+                    await db["leads"].update_one(
+                        {"_id": lid},
+                        {"$set": {"category": formatted_cat, "search_keyword": kw_val}},
+                    )
+                except Exception as heal_err:
+                    logger.debug(f"Failed to persist healed category for lead {lid}: {heal_err}")
 
     leads = []
     warnings: list = []
@@ -882,13 +1078,53 @@ async def get_leads(
     )
     return PaginatedLeadResponse(data=leads, total=total, warnings=warnings)
 
-@router.get("/export")
-async def export_leads(
-    format: str = "excel",
+@router.get("/permissions-quota")
+async def get_lead_permissions_quota(
     current_user: UserInDB = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db)
 ):
-    query = {}
+    role_val = str(getattr(current_user.role, "value", current_user.role) or "USER").upper()
+    is_viewer = role_val == "VIEWER"
+    is_admin_or_mgr = role_val in ("ADMIN", "MANAGER")
+
+    daily_limit = 10000 if role_val == "ADMIN" else (500 if role_val == "MANAGER" else (0 if is_viewer else 100))
+    export_limit = 10000 if is_admin_or_mgr else (0 if is_viewer else 1000)
+
+    today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    used_today = await db["ai_analysis_jobs"].count_documents({
+        "user_id": str(current_user.id),
+        "created_at": {"$gte": today_start},
+    })
+    remaining = max(0, daily_limit - used_today)
+
+    return {
+        "role": role_val,
+        "can_bulk_analyze": (not is_viewer) and remaining > 0,
+        "can_bulk_delete": not is_viewer,
+        "can_bulk_assign": role_val == "ADMIN",
+        "can_bulk_export": not is_viewer,
+        "can_edit_lifecycle": not is_viewer,
+        "daily_analysis_limit": daily_limit,
+        "daily_analysis_used": used_today,
+        "daily_analysis_remaining": remaining,
+        "export_limit": export_limit,
+    }
+
+
+@router.get("/export")
+async def export_leads(
+    format: str = "excel",
+    lead_ids: Optional[str] = None,
+    lifecycle_status: Optional[str] = None,
+    columns: Optional[str] = None,
+    current_user: UserInDB = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db)
+):
+    role_val = str(getattr(current_user.role, "value", current_user.role) or "USER").upper()
+    if role_val == "VIEWER":
+        raise HTTPException(status_code=403, detail="Viewers do not have permission to export leads.")
+
+    query: dict = {}
     if current_user.role != "ADMIN":
         query["$and"] = [
             {
@@ -900,9 +1136,26 @@ async def export_leads(
             },
             {"visibility": {"$ne": "hidden"}},
         ]
+    if lead_ids:
+        oid_list = [ObjectId(lid.strip()) for lid in lead_ids.split(",") if ObjectId.is_valid(lid.strip())]
+        if oid_list:
+            query["_id"] = {"$in": oid_list}
+    if lifecycle_status and lifecycle_status != "ALL":
+        ls_val = lifecycle_status.strip().lower()
+        if ls_val == "discovered":
+            query.setdefault("$and", []).append({
+                "$or": [
+                    {"lifecycle_status": "discovered"},
+                    {"lifecycle_status": {"$exists": False}},
+                    {"lifecycle_status": None},
+                ]
+            })
+        else:
+            query["lifecycle_status"] = ls_val
+
     cursor = db["leads"].find(query)
-    leads = await cursor.to_list(length=None)
-    
+    leads = await cursor.to_list(length=10000 if role_val in ("ADMIN", "MANAGER") else 1000)
+
     # Fetch job keywords to populate Category column with module name
     job_ids = list(set(
         lead.get("job_id") or lead.get("search_job_id") or lead.get("source_job_id")
@@ -910,56 +1163,105 @@ async def export_leads(
     ))
     jobs = await db["search_jobs"].find({"_id": {"$in": [ObjectId(jid) for jid in job_ids if ObjectId.is_valid(jid)]}}).to_list(length=None)
     job_keywords = {str(job["_id"]): job.get("keyword", "") for job in jobs}
-    
-    headers = [
-        "Lead Name",
-        "Lead Category (Searched Keyword)",
-        "Phone Number",
-        "Website",
-        "Country",
-        "State",
-        "Address",
-    ]
 
-    def _get_phone(lead: dict) -> str:
-        for key in ("phone", "primary_phone", "whatsapp_number"):
-            value = lead.get(key)
-            if value:
-                return str(value).strip()
-        for key in ("phones", "all_phones", "contact_discovery"):
-            value = lead.get(key)
-            if isinstance(value, list):
-                for p in value:
-                    if p:
-                        return str(p).strip()
-            elif isinstance(value, dict):
-                for p in (value.get("primary_phone"), value.get("secondary_phones") or []):
-                    if isinstance(p, list):
-                        for item in p:
-                            if item:
-                                return str(item).strip()
-                    elif p:
-                        return str(p).strip()
-        return ""
+    export_column_defs = [
+        ("name", "Lead Name"),
+        ("category", "Category"),
+        ("search_keyword", "Search Keyword"),
+        ("lifecycle_status", "Lifecycle Status"),
+        ("source", "Source"),
+        ("collected_at", "Collected Date"),
+        ("last_verified_at", "Last Verified Date"),
+        ("phone", "Primary Phone"),
+        ("all_phones", "All Phones"),
+        ("whatsapp_number", "WhatsApp Number"),
+        ("email", "Primary Email"),
+        ("all_emails", "All Emails"),
+        ("website", "Website"),
+        ("social_links", "Social Links"),
+        ("google_rating", "Google Rating"),
+        ("review_count", "Reviews Count"),
+        ("completeness_score", "Completeness (%)"),
+        ("ai_score", "AI Score"),
+        ("ai_status", "AI Analysis Status"),
+        ("ai_summary", "AI Executive Summary"),
+        ("next_action", "Next Action"),
+        ("is_duplicate", "Duplicate Flag"),
+        ("assigned_user_email", "Assigned Owner"),
+        ("country", "Country"),
+        ("state", "State"),
+        ("district", "District"),
+        ("city", "City"),
+        ("area", "Area"),
+        ("address", "Address"),
+        ("google_maps_url", "Google Maps URL"),
+    ]
+    if columns:
+        requested = [c.strip() for c in columns.split(",") if c.strip()]
+        col_map = dict(export_column_defs)
+        active_cols = [(c, col_map[c]) for c in requested if c in col_map]
+        if not active_cols:
+            active_cols = export_column_defs
+    else:
+        active_cols = export_column_defs
+
+    headers = [label for _, label in active_cols]
+
+    def _fmt_dt(val: Any) -> str:
+        if not val:
+            return ""
+        if isinstance(val, datetime):
+            return val.strftime("%Y-%m-%d %H:%M")
+        return str(val)[:16]
 
     def _build_row(lead: dict) -> list:
+        normalized, _ = build_lead_response(lead)
         job_id = str(lead.get("job_id") or lead.get("search_job_id") or lead.get("source_job_id") or "")
         module_name = (
             job_keywords.get(job_id)
             or lead.get("search_keyword")
             or lead.get("category")
-            or ""
+            or "Uncategorized"
         )
-        country = lead.get("country") or (lead.get("website_information") or {}).get("country") or ""
-        return [
-            lead.get("name") or lead.get("business_name") or "",
-            module_name,
-            _get_phone(lead),
-            lead.get("website") or "",
-            country,
-            lead.get("state") or "",
-            lead.get("address") or "",
-        ]
+        source_val = lead.get("source") or ("Auto LeadFinder" if lead.get("is_auto_lead") else "Google Maps / Search")
+        ai_meta = lead.get("ai_analysis") if isinstance(lead.get("ai_analysis"), dict) else {}
+        social_raw = ai_meta.get("social_links") or lead.get("social_links") or {}
+        social_vals = [str(v).strip() for v in social_raw.values() if isinstance(v, str) and v.strip()] if isinstance(social_raw, dict) else []
+        ai_status_val = str(ai_meta.get("analysis_status") or ai_meta.get("status") or ("Completed" if (normalized.ai_score or normalized.lead_score) else "Not Analyzed"))
+        ai_summary_val = str(ai_meta.get("executive_summary") or ai_meta.get("summary") or "")
+        row_values = {
+            "name": normalized.name or normalized.business_name or "",
+            "category": module_name,
+            "search_keyword": lead.get("search_keyword") or job_keywords.get(job_id) or "",
+            "lifecycle_status": (normalized.lifecycle_status or "discovered").title(),
+            "source": source_val,
+            "collected_at": _fmt_dt(normalized.collected_at or normalized.created_at),
+            "last_verified_at": _fmt_dt(normalized.last_verified_at),
+            "phone": normalized.primary_phone or normalized.phone or "",
+            "all_phones": ", ".join(normalized.all_phones or []),
+            "whatsapp_number": normalized.whatsapp_number or normalized.primary_phone or normalized.phone or "",
+            "email": normalized.primary_email or normalized.email or "",
+            "all_emails": ", ".join(normalized.all_emails or []),
+            "website": normalized.website or "",
+            "social_links": ", ".join(social_vals),
+            "google_rating": normalized.google_rating if normalized.google_rating is not None else "",
+            "review_count": normalized.review_count if normalized.review_count is not None else "",
+            "completeness_score": normalized.completeness_score or 0,
+            "ai_score": normalized.ai_score or normalized.lead_score or 0,
+            "ai_status": ai_status_val,
+            "ai_summary": ai_summary_val,
+            "next_action": normalized.next_action or "",
+            "is_duplicate": f"Duplicate ({normalized.duplicate_reason or 'matched'})" if normalized.is_duplicate else "Unique",
+            "assigned_user_email": normalized.assigned_user_email or "Unassigned",
+            "country": normalized.country or (lead.get("website_information") or {}).get("country") or "",
+            "state": normalized.state or "",
+            "district": lead.get("district") or lead.get("auto_scraped_district") or "",
+            "city": normalized.city or "",
+            "area": lead.get("area") or lead.get("auto_scraped_area") or "",
+            "address": normalized.address or "",
+            "google_maps_url": normalized.google_maps_url or "",
+        }
+        return [row_values[key] for key, _ in active_cols]
     
     if format.lower() == "csv":
         import csv
@@ -1021,6 +1323,9 @@ async def bulk_delete(
     current_user: UserInDB = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db)
 ):
+    role_val = str(getattr(current_user.role, "value", current_user.role) or "USER").upper()
+    if role_val == "VIEWER":
+        raise HTTPException(status_code=403, detail="Viewers do not have permission to delete leads.")
     valid_ids = [ObjectId(lid) for lid in data.lead_ids if ObjectId.is_valid(lid)]
     if current_user.role != "ADMIN":
         await db["leads"].delete_many({
@@ -1034,6 +1339,169 @@ async def bulk_delete(
     else:
         await db["leads"].delete_many({"_id": {"$in": valid_ids}})
     return {"success": True}
+
+
+class BulkLifecycleUpdate(BaseModel):
+    lead_ids: List[str]
+    lifecycle_status: str
+    excluded_reason: Optional[str] = None
+    verify_now: bool = False
+
+
+@router.post("/bulk-lifecycle")
+async def bulk_update_lifecycle(
+    data: BulkLifecycleUpdate,
+    current_user: UserInDB = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db)
+):
+    role_val = str(getattr(current_user.role, "value", current_user.role) or "USER").upper()
+    if role_val == "VIEWER":
+        raise HTTPException(status_code=403, detail="Viewers do not have permission to modify lead statuses.")
+
+    valid_statuses = {"discovered", "enriched", "qualified", "contacted", "excluded"}
+    target_status = data.lifecycle_status.strip().lower()
+    if target_status not in valid_statuses:
+        raise HTTPException(status_code=400, detail=f"Invalid lifecycle_status. Must be one of {sorted(valid_statuses)}")
+
+    valid_ids = [ObjectId(lid) for lid in data.lead_ids if ObjectId.is_valid(lid)]
+    if not valid_ids:
+        raise HTTPException(status_code=400, detail="No valid lead IDs provided.")
+
+    now = datetime.now(timezone.utc)
+    update_fields: Dict[str, Any] = {
+        "lifecycle_status": target_status,
+        "updated_at": now,
+    }
+    if target_status == "excluded" and data.excluded_reason:
+        update_fields["excluded_reason"] = data.excluded_reason.strip()
+    elif target_status != "excluded":
+        update_fields["excluded_reason"] = None
+    if data.verify_now:
+        update_fields["last_verified_at"] = now
+    if target_status == "contacted":
+        update_fields["last_contacted_at"] = now
+
+    query: Dict[str, Any] = {"_id": {"$in": valid_ids}}
+    if current_user.role != "ADMIN":
+        query["$or"] = [
+            {"user_id": current_user.id},
+            {"assigned_to": current_user.id},
+            {"assigned_user_email": current_user.email},
+        ]
+
+    res = await db["leads"].update_many(query, {"$set": update_fields})
+    return {"success": True, "modified_count": res.modified_count, "lifecycle_status": target_status}
+
+
+class SingleLifecycleUpdate(BaseModel):
+    lifecycle_status: Optional[str] = None
+    excluded_reason: Optional[str] = None
+    verify_now: bool = False
+
+
+@router.patch("/{id}/lifecycle")
+async def patch_lead_lifecycle(
+    id: str,
+    data: SingleLifecycleUpdate,
+    current_user: UserInDB = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db)
+):
+    role_val = str(getattr(current_user.role, "value", current_user.role) or "USER").upper()
+    if role_val == "VIEWER":
+        raise HTTPException(status_code=403, detail="Viewers do not have permission to modify leads.")
+    if not ObjectId.is_valid(id):
+        raise HTTPException(status_code=400, detail="Invalid lead ID.")
+
+    now = datetime.now(timezone.utc)
+    update_fields: Dict[str, Any] = {"updated_at": now}
+    if data.lifecycle_status is not None:
+        target_status = data.lifecycle_status.strip().lower()
+        if target_status not in {"discovered", "enriched", "qualified", "contacted", "excluded"}:
+            raise HTTPException(status_code=400, detail="Invalid lifecycle_status.")
+        update_fields["lifecycle_status"] = target_status
+        if target_status == "excluded" and data.excluded_reason:
+            update_fields["excluded_reason"] = data.excluded_reason.strip()
+        elif target_status != "excluded":
+            update_fields["excluded_reason"] = None
+        if target_status == "contacted":
+            update_fields["last_contacted_at"] = now
+    if data.verify_now:
+        update_fields["last_verified_at"] = now
+
+    query: Dict[str, Any] = {"_id": ObjectId(id)}
+    if current_user.role != "ADMIN":
+        query["$or"] = [
+            {"user_id": current_user.id},
+            {"assigned_to": current_user.id},
+            {"assigned_user_email": current_user.email},
+        ]
+    res = await db["leads"].update_one(query, {"$set": update_fields})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Lead not found.")
+    return {"success": True, **update_fields}
+
+
+@router.post("/detect-duplicates")
+async def detect_duplicate_leads(
+    current_user: UserInDB = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db)
+):
+    role_val = str(getattr(current_user.role, "value", current_user.role) or "USER").upper()
+    if role_val == "VIEWER":
+        raise HTTPException(status_code=403, detail="Viewers cannot run duplicate detection.")
+
+    query: Dict[str, Any] = {}
+    _apply_ownership_visibility_filter(query, current_user)
+    cursor = db["leads"].find(query).sort("created_at", 1)
+    leads = await cursor.to_list(length=5000)
+
+    seen_place: Dict[str, str] = {}
+    seen_phone: Dict[str, str] = {}
+    seen_email: Dict[str, str] = {}
+    flagged = 0
+    cleared = 0
+
+    for doc in leads:
+        lid = str(doc["_id"])
+        place_id = str(doc.get("place_id") or "").strip()
+        raw_phone = doc.get("primary_phone") or doc.get("phone") or ""
+        phone_digits = re.sub(r"[^\d]", "", str(raw_phone))[-10:] if raw_phone else ""
+        email_val = str(doc.get("primary_email") or doc.get("email") or "").strip().lower()
+
+        dup_of = None
+        dup_reason = None
+        if place_id and place_id in seen_place:
+            dup_of = seen_place[place_id]
+            dup_reason = "place_id"
+        elif len(phone_digits) >= 7 and phone_digits in seen_phone:
+            dup_of = seen_phone[phone_digits]
+            dup_reason = "phone"
+        elif email_val and "@" in email_val and email_val in seen_email:
+            dup_of = seen_email[email_val]
+            dup_reason = "email"
+
+        if dup_of and dup_of != lid:
+            if not doc.get("is_duplicate") or doc.get("duplicate_of") != dup_of:
+                await db["leads"].update_one(
+                    {"_id": doc["_id"]},
+                    {"$set": {"is_duplicate": True, "duplicate_of": dup_of, "duplicate_reason": dup_reason}}
+                )
+            flagged += 1
+        else:
+            if doc.get("is_duplicate"):
+                await db["leads"].update_one(
+                    {"_id": doc["_id"]},
+                    {"$set": {"is_duplicate": False, "duplicate_of": None, "duplicate_reason": None}}
+                )
+                cleared += 1
+            if place_id:
+                seen_place[place_id] = lid
+            if len(phone_digits) >= 7:
+                seen_phone[phone_digits] = lid
+            if email_val and "@" in email_val:
+                seen_email[email_val] = lid
+
+    return {"success": True, "scanned": len(leads), "duplicates_flagged": flagged, "cleared": cleared}
 
 @router.get("/ids", response_model=LeadIdsResponse)
 async def get_lead_ids(
@@ -1056,6 +1524,8 @@ async def get_lead_ids(
     area: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    lifecycle_status: Optional[str] = None,
+    is_duplicate: Optional[bool] = None,
     current_user: UserInDB = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db)
 ):
@@ -1087,6 +1557,8 @@ async def get_lead_ids(
         area=area,
         date_from=date_from,
         date_to=date_to,
+        lifecycle_status=lifecycle_status,
+        is_duplicate=is_duplicate,
     )
     _apply_ownership_visibility_filter(query, current_user)
 
@@ -1421,6 +1893,26 @@ async def get_lead(
         raise HTTPException(404, detail="Lead not found")
 
     lead = await _reconcile_lead_ai_status(lead, db)
+    cat_val = str(lead.get("category") or "").strip()
+    if (not cat_val or cat_val.upper() == "UNCATEGORIZED") and not lead.get("search_keyword"):
+        jid = lead.get("source_job_id") or lead.get("job_id") or lead.get("search_job_id")
+        if jid:
+            jid_str = str(jid)
+            job_lookup = {"$in": [ObjectId(jid_str), jid_str]} if ObjectId.is_valid(jid_str) else jid_str
+            job_doc = await db["search_jobs"].find_one({"_id": job_lookup}, {"keyword": 1, "niche": 1})
+            if job_doc:
+                kw = str(job_doc.get("keyword") or job_doc.get("niche") or "").strip()
+                if kw:
+                    formatted_cat = kw.title() if kw.islower() else kw
+                    lead["search_keyword"] = kw
+                    lead["category"] = formatted_cat
+                    try:
+                        await db["leads"].update_one(
+                            {"_id": lead["_id"]},
+                            {"$set": {"category": formatted_cat, "search_keyword": kw}},
+                        )
+                    except Exception:
+                        pass
     lead["_id"] = str(lead["_id"])
     try:
         normalized, warnings = build_lead_response(lead, logger=logger)

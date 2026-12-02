@@ -1,5 +1,6 @@
 export type LeadAnalysisDisplayStatus =
   | 'not_analyzed'
+  | 'not_eligible'
   | 'pending'
   | 'queued'
   | 'analyzing'
@@ -13,6 +14,8 @@ export interface LeadAnalysisDisplayState {
   startedAt: string | null;
   isActive: boolean;
   isTerminal: boolean;
+  canAnalyze: boolean;
+  reason?: string | null;
   rawStatus: string;
 }
 
@@ -21,6 +24,8 @@ export interface LeadAnalysisInput {
   ai_score?: unknown;
   lead_score?: unknown;
   updated_at?: unknown;
+  website?: unknown;
+  analysis_skipped_reason?: unknown;
 }
 
 const COMPLETED_STATUSES = new Set([
@@ -88,7 +93,8 @@ function buildState(
   label: string,
   progress: number,
   startedAt: string | null,
-  rawStatus: string
+  rawStatus: string,
+  reason?: string | null
 ): LeadAnalysisDisplayState {
   return {
     status,
@@ -96,10 +102,14 @@ function buildState(
     progress: normalizeProgress(progress),
     startedAt,
     isActive: ACTIVE_ANALYSIS_DISPLAY_STATUSES.includes(status),
-    isTerminal: status === 'completed' || status === 'failed',
+    isTerminal: status === 'completed' || status === 'failed' || status === 'not_eligible',
+    canAnalyze: status !== 'not_eligible' && !ACTIVE_ANALYSIS_DISPLAY_STATUSES.includes(status),
+    reason: reason ?? null,
     rawStatus,
   };
 }
+
+const SKIPPED_STATUSES = new Set(['skipped', 'not_eligible', 'no_website']);
 
 /**
  * Backend-persisted analysis state. No age-based inference is done here:
@@ -139,12 +149,25 @@ export function getLeadAnalysisState(lead: LeadAnalysisInput): LeadAnalysisDispl
     return buildState('analyzing', 'Analyzing...', rawProgress, startedAt, rawStatus);
   }
 
+  const websiteStr = typeof lead?.website === 'string' ? lead.website.trim() : '';
+  const skippedReason = stringOrNull(lead?.analysis_skipped_reason) || stringOrNull(ai.failure_reason);
+  if (SKIPPED_STATUSES.has(rawStatus) || skippedReason === 'NO_PROFESSIONAL_WEBSITE' || (!websiteStr && !hasPositiveScore && rawStatus !== 'failed')) {
+    return buildState(
+      'not_eligible',
+      skippedReason === 'NO_PROFESSIONAL_WEBSITE' ? 'Social Only' : 'No Website',
+      0,
+      null,
+      rawStatus,
+      skippedReason || 'Website URL is required for AI analysis'
+    );
+  }
+
   // Legacy records without an explicit status can be inferred from the score.
   if (hasPositiveScore && (!rawStatus || rawStatus === 'not_analyzed' || rawStatus === 'none')) {
     return buildState('completed', 'Completed', 100, startedAt, rawStatus);
   }
 
-  return buildState('not_analyzed', 'Not Analyzed', 0, null, rawStatus);
+  return buildState('not_analyzed', 'Ready to Analyze', 0, null, rawStatus);
 }
 
 interface DisplayStateOptions {

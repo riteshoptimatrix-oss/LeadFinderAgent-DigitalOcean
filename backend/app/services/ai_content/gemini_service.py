@@ -280,7 +280,7 @@ class GeminiBrowserService:
 
             is_logged_in = await self._check_login_status()
             status = "ready" if is_logged_in else "needs_login"
-            message = "Gemini session is authenticated and ready." if is_logged_in else "Session active. Google login recommended for full personalization."
+            message = "OptiAI session is authenticated and ready." if is_logged_in else "Session active. Google login recommended for full personalization."
 
             return {
                 "success": True,
@@ -377,17 +377,25 @@ class GeminiBrowserService:
             self._page.set_default_timeout(20000)
 
             logger.info("Navigating to https://gemini.google.com/app...")
-            await self._page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=25000)
+            await self._goto_gemini_with_retry(self._page, timeout_ms=35000)
             await self._dismiss_optional_dialogs(self._page)
             # Wait directly for the editable prompt textbox instead of slow networkidle + sleep(2)
             try:
                 await self._page.wait_for_selector(
                     'div[role="textbox"][contenteditable="true"], rich-textarea div.ql-editor, div[role="textbox"], div.ql-editor, textarea',
                     state="visible",
-                    timeout=10000,
+                    timeout=12000,
                 )
             except Exception:
                 await asyncio.sleep(0.5)
+
+    async def _goto_gemini_with_retry(self, page: Page, timeout_ms: int = 35000) -> None:
+        """Navigate to Gemini Web with a retry on transient PlaywrightTimeout."""
+        try:
+            await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=timeout_ms)
+        except PlaywrightTimeout:
+            logger.warning("Initial navigation to Gemini timed out; retrying once...")
+            await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=timeout_ms)
 
     async def _check_login_status(self) -> bool:
         """Determines if the Gemini session has an active Google account login."""
@@ -545,43 +553,45 @@ class GeminiBrowserService:
         """Detect if Gemini redirected to Google sign-in, consent, or a verification gate."""
         current_url = (page.url or "").lower()
         if "accounts.google.com" in current_url:
-            return "Gemini redirected to Google Sign-In. Please sign in to the Gemini browser session."
+            return "OptiAI redirected to Google Sign-In. Please sign in to the OptiAI browser session."
         if "consent.google.com" in current_url:
-            return "Google consent page is blocking Gemini in the browser session."
+            return "Google consent page is blocking OptiAI in the browser session."
         try:
             has_captcha = await page.locator(
                 'iframe[src*="recaptcha"], iframe[title*="reCAPTCHA"], #captcha-form'
             ).count()
             if has_captcha > 0:
-                return "Gemini presented a verification/CAPTCHA challenge in the automated browser."
+                return "OptiAI presented a verification/CAPTCHA challenge in the automated browser."
         except Exception:
             pass
         return None
 
-    async def _send_prompt_and_extract_response(self, prompt: str, timeout_sec: int = 75) -> str:
+    async def _send_prompt_and_extract_response(self, prompt: str, timeout_sec: int = 80) -> str:
         """
         Submits prompt to Gemini Web and extracts the completed text response.
         Enforces locking to ensure serialized, crash-resilient browser execution.
         """
         async with self._lock:
-            # Ensure browser is running
-            if not self.is_running:
-                await self._init_browser_locked(headless=self._is_headless)
-
-            page = self._page
-            if page is None or page.is_closed():
-                raise RuntimeError("Browser page is not available.")
-
+            stage = "browser_init"
             try:
+                # Ensure browser is running
+                if not self.is_running:
+                    await self._init_browser_locked(headless=self._is_headless)
+
+                page = self._page
+                if page is None or page.is_closed():
+                    raise RuntimeError("Browser page is not available.")
+
+                stage = "navigation"
                 # Start a fresh chat for each request to avoid stale DOM/context bloat
                 current_url = page.url or ""
                 if "accounts.google.com" in current_url or "consent.google.com" in current_url:
-                    await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=20000)
+                    await self._goto_gemini_with_retry(page, timeout_ms=30000)
                     current_url = page.url or ""
 
                 if "gemini.google.com/app" not in current_url:
                     logger.info("Navigating back to https://gemini.google.com/app...")
-                    await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=20000)
+                    await self._goto_gemini_with_retry(page, timeout_ms=30000)
                 elif current_url.rstrip("/") != "https://gemini.google.com/app":
                     # Already in an existing /app/<chat_id> thread; click New chat or reload /app
                     started_new = False
@@ -600,7 +610,7 @@ class GeminiBrowserService:
                         except Exception:
                             continue
                     if not started_new:
-                        await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=20000)
+                        await self._goto_gemini_with_retry(page, timeout_ms=30000)
 
                 await self._dismiss_optional_dialogs(page)
 
@@ -608,13 +618,14 @@ class GeminiBrowserService:
                 if gate_error:
                     raise RuntimeError(gate_error)
 
+                stage = "locate_input"
                 # Locate prompt editor
                 editor = await self._locate_prompt_input(page)
                 if not editor:
                     gate_error = await self._check_for_gate(page)
                     if gate_error:
                         raise RuntimeError(gate_error)
-                    raise RuntimeError("Could not locate Gemini prompt input field. The Gemini UI may have changed or requires sign-in.")
+                    raise RuntimeError("Could not locate OptiAI prompt input field. The OptiAI UI may have changed or requires sign-in.")
 
                 # Count existing model responses and capture previous text to detect strictly new output
                 existing_responses = await self._get_response_elements(page)
@@ -626,38 +637,41 @@ class GeminiBrowserService:
                     except Exception:
                         previous_last_text = ""
 
+                stage = "input_prompt"
                 # Focus and input prompt reliably without 30s actionability hangs
                 await self._input_prompt(page, editor, prompt)
 
+                stage = "submit_prompt"
                 # Submit prompt and verify submission started
                 submitted = await self._submit_prompt(page, editor)
                 if not submitted:
-                    raise RuntimeError("Failed to submit prompt to Gemini.")
+                    raise RuntimeError("Failed to submit prompt to OptiAI.")
 
                 logger.info("Prompt submitted successfully. Awaiting Gemini response...")
 
+                stage = "await_response"
                 # Wait for response generation and extract
                 extracted_text = await self._await_and_extract_response(
                     page, initial_count, previous_last_text, timeout_sec=timeout_sec
                 )
                 if not extracted_text:
-                    raise RuntimeError("Gemini generated an empty response.")
+                    raise RuntimeError("OptiAI generated an empty response.")
 
                 return extracted_text
 
             except asyncio.CancelledError:
-                logger.warning("Gemini automation cancelled (outer timeout); resetting browser context.")
+                logger.warning(f"Gemini automation cancelled at stage={stage}; resetting browser context.")
                 await self._close_locked()
                 raise
             except PlaywrightTimeout as te:
-                logger.error(f"Timeout during Gemini web interaction: {te}")
+                logger.error(f"PlaywrightTimeout during Gemini interaction at stage={stage}: {te}")
                 await self._reset_page_locked()
-                raise TimeoutError("Gemini took too long to respond. Please try again.") from te
+                raise TimeoutError(f"OptiAI took too long to respond ({stage}). Please try again.") from te
             except TimeoutError:
                 await self._reset_page_locked()
                 raise
             except Exception as e:
-                logger.error(f"Error during Gemini automation: {e}", exc_info=True)
+                logger.error(f"Error during Gemini automation at stage={stage}: {e}", exc_info=True)
                 # If page is corrupted or disconnected, reset
                 if "Target closed" in str(e) or "Session closed" in str(e):
                     await self._close_locked()
@@ -672,8 +686,20 @@ class GeminiBrowserService:
             await self._close_locked()
 
     async def _input_prompt(self, page: Page, editor, prompt: str) -> None:
-        """Focuses the editable prompt box and inserts text quickly without 30s fill hangs."""
-        await editor.click(timeout=5000)
+        """Focuses the editable prompt box and inserts text quickly without click/fill hangs."""
+        try:
+            await editor.click(timeout=3000)
+        except Exception:
+            await self._dismiss_optional_dialogs(page)
+            try:
+                await page.keyboard.press("Escape")
+            except Exception:
+                pass
+            try:
+                await editor.click(force=True, timeout=3000)
+            except Exception:
+                await editor.evaluate("el => { el.scrollIntoView({block: 'center'}); el.focus(); el.click(); }")
+
         try:
             await editor.evaluate("el => el.focus()")
         except Exception:
@@ -839,11 +865,11 @@ class GeminiBrowserService:
                         stable_iterations = 0
                         last_text = cleaned_text
 
-            if not saw_activity and elapsed >= 25.0:
+            if not saw_activity and elapsed >= 30.0:
                 gate_error = await self._check_for_gate(page)
                 if gate_error:
                     raise RuntimeError(gate_error)
-                raise TimeoutError("Gemini did not start generating a response within 25s. Please ensure the session is signed in and try again.")
+                raise TimeoutError("OptiAI did not start generating a response within 30s. Please ensure the session is signed in and try again.")
 
             await asyncio.sleep(0.25)
 
@@ -851,7 +877,7 @@ class GeminiBrowserService:
             logger.warning("Reached maximum wait time, returning last captured response.")
             return last_text
 
-        raise TimeoutError("Timed out waiting for Gemini response generation to complete.")
+        raise TimeoutError("Timed out waiting for OptiAI response generation to complete.")
 
     def _clean_gemini_output(self, text: str) -> str:
         

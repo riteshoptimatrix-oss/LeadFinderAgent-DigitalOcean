@@ -214,13 +214,13 @@ class GeminiPlaywrightDiscoveryService:
         """Detect if Gemini redirected to sign-in or presented a verification gate."""
         current_url = (page.url or "").lower()
         if "accounts.google.com" in current_url:
-            return "Gemini redirected to Google Sign-In (accounts.google.com). An authenticated session is required."
+            return "OptiAI redirected to Google Sign-In (accounts.google.com). An authenticated session is required."
         try:
             has_captcha = await page.locator(
                 'iframe[src*="recaptcha"], iframe[title*="reCAPTCHA"], #captcha-form'
             ).count()
             if has_captcha > 0:
-                return "Gemini presented a verification challenge in the automated browser."
+                return "OptiAI presented a verification challenge in the automated browser."
         except Exception:
             pass
         return None
@@ -373,7 +373,7 @@ class GeminiPlaywrightDiscoveryService:
                     return last_text
 
                 raise PlaywrightTimeout(
-                    f"Timed out after {timeout_seconds}s waiting for Gemini response."
+                    f"Timed out after {timeout_seconds}s waiting for OptiAI response."
                 )
             finally:
                 if context:
@@ -403,7 +403,7 @@ class GeminiPlaywrightDiscoveryService:
         clean_state = (state or "").strip()
         clean_country = (country or "").strip()
         if not clean_city or not clean_state or not clean_country:
-            raise ValueError("Country, State, and City are all required for Gemini discovery.")
+            raise ValueError("Country, State, and City are all required for OptiAI discovery.")
 
         cache_key = f"{clean_country.lower()}::{clean_state.lower()}::{clean_city.lower()}"
         db = _get_raw_database()
@@ -436,7 +436,7 @@ class GeminiPlaywrightDiscoveryService:
 
         if not area_names:
             raise RuntimeError(
-                f"Gemini returned a response for {clean_city}, but no valid areas could be parsed."
+                f"OptiAI returned a response for {clean_city}, but no valid areas could be parsed."
             )
 
         structured_areas: List[Dict[str, Any]] = []

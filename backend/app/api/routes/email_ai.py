@@ -706,7 +706,7 @@ async def optiai_generate_template(
             open_visible=payload.open_browser,
         )
     except TimeoutError as te:
-        raise HTTPException(status_code=504, detail="OptiAI timed out waiting for Gemini. Please ensure you are signed in and try again.") from te
+        raise HTTPException(status_code=504, detail="OptiAI timed out while generating the template. Please ensure you are signed in and try again.") from te
     except Exception as ex:
         logger.error(f"[OptiAI-Template] Generate failed: {ex}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"OptiAI generation failed: {str(ex)}") from ex
@@ -864,7 +864,7 @@ async def optiai_edit_template(
                 open_visible=payload.open_browser,
             )
     except TimeoutError as te:
-        raise HTTPException(status_code=504, detail="OptiAI timed out waiting for Gemini. Please try again.") from te
+        raise HTTPException(status_code=504, detail="OptiAI timed out while modifying the template. Please try again.") from te
     except Exception as ex:
         logger.error(f"[OptiAI-Template] Edit failed: {ex}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"OptiAI edit failed: {str(ex)}") from ex

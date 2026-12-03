@@ -847,7 +847,7 @@ export default function EmailTemplateManager({ targetUserId }: { targetUserId?: 
                     type="button"
                     onClick={() => setOptiAIMode('edit')}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-full text-xs font-semibold shadow-xs transition-all cursor-pointer active:scale-[0.98]"
-                    title="Revise this email template using OptiAI Playwright Gemini"
+                    title="Revise this email template using OptiAI"
                   >
                     <Wand2 className="w-3.5 h-3.5" />
                     <span>Edit Template with Opti AI</span>

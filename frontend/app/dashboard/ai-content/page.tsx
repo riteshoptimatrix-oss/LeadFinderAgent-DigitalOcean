@@ -211,7 +211,7 @@ export default function AIContentGeneratorPage() {
         toast.error(errMsg);
       }
     } catch (err: unknown) {
-      const errMsg = extractApiError(err, 'Network error or Gemini automation failure.');
+      const errMsg = extractApiError(err, 'Network error or OptiAI automation failure.');
       setError(errMsg);
       setMessages((prev) => [
         ...prev,

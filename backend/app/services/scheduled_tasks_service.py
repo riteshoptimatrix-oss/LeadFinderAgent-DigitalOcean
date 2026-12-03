@@ -509,8 +509,9 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
             discovered_areas = [
                 {
                     "name": loc["locality"],
+                    "city": loc["city"],
                     "pincode": loc.get("pincode", "370001"),
-                    "maps_query": format_clean_location(loc['locality'], target_city, target_district, target_state, target_country)
+                    "maps_query": format_clean_location(loc['locality'], loc['city'], target_district, target_state, target_country)
                 }
                 for loc in KUTCH_LOCALITIES_CATALOG
             ]

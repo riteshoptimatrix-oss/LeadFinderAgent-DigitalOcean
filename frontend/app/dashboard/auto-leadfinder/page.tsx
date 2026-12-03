@@ -260,6 +260,7 @@ export default function AutoLeadFinderPage() {
   // Clear transient form state when switching users
   useEffect(() => {
     setHasInitializedMode(false);
+    setIsEditingConfig(false);
     if (!isKutchUser) {
       setKeywordInput('');
       setCity('');
@@ -661,6 +662,23 @@ export default function AutoLeadFinderPage() {
           </button>
         </div>
       </div>
+
+      {/* SETTINGS FETCH ERROR BANNER */}
+      {settingsError && (
+        <div className="bg-rose-50/80 border border-rose-200 rounded-2xl p-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-rose-800">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>Unable to load Auto LeadFinder configuration. Please retry.</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => refetchSettings()}
+            className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* DASHBOARD SUMMARY CARDS (Matches Leads Page 1:1) */}
       <section aria-label="Auto LeadFinder summary" className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">

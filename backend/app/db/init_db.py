@@ -397,6 +397,14 @@ async def init_indexes():
         # Reports
         await db["reports"].create_index([("lead_id", pymongo.ASCENDING), ("report_type", pymongo.ASCENDING)])
 
+        # Auto LeadFinder indexes
+        await _create_index_safe(db["auto_leadfinder_settings"], "user_email")
+        await _create_index_safe(db["auto_leadfinder_settings"], "is_active")
+        await _create_index_safe(db["auto_leadfinder_runs"], [("user_email", pymongo.ASCENDING), ("started_at", pymongo.DESCENDING)])
+        await _create_index_safe(db["auto_leadfinder_runs"], [("user_email", pymongo.ASCENDING), ("status", pymongo.ASCENDING)])
+        await _create_index_safe(db["leads"], "source_job_id", sparse=True)
+        await _create_index_safe(db["leads"], [("assigned_user_email", pymongo.ASCENDING), ("created_at", pymongo.DESCENDING)], sparse=True)
+
         logger.info("Queue, Worker & TTL indexes created")
         # ─────────────────────────────────────────────────────────────────────
         

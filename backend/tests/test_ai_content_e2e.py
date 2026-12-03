@@ -45,6 +45,88 @@ def test_ai_content_routes_exist():
     print("Empty modify validation verified!")
 
 
+def test_ai_content_async_jobs_flow(monkeypatch):
+    import time
+    from app.services.ai_content import gemini_service as gs_module
+
+    async def fake_generate(query: str) -> str:
+        return f"Generated: {query}"
+
+    async def fake_modify(existing: str, query: str) -> str:
+        return f"Modified({query}): {existing}"
+
+    monkeypatch.setattr(gs_module.gemini_service, "generate_content", fake_generate)
+    monkeypatch.setattr(gs_module.gemini_service, "modify_content", fake_modify)
+
+    client = TestClient(app)
+
+    # 1. Start async generate job
+    res = client.post("/api/v1/ai-content/generate-async", json={"user_query": "Launch post"})
+    assert res.status_code == 200
+    job_id = res.json()["job_id"]
+    assert job_id
+
+    # 2. Poll until completed
+    final_data = None
+    for _ in range(20):
+        poll = client.get(f"/api/v1/ai-content/jobs/{job_id}")
+        assert poll.status_code == 200
+        data = poll.json()
+        if data["status"] in ("completed", "failed"):
+            final_data = data
+            break
+        time.sleep(0.05)
+
+    assert final_data is not None
+    assert final_data["status"] == "completed"
+    assert final_data["success"] is True
+    assert final_data["response"] == "Generated: Launch post"
+
+    # 3. Start async modify job
+    mod_res = client.post(
+        "/api/v1/ai-content/modify-async",
+        json={"response": "Old text", "user_query": "Make shorter"},
+    )
+    assert mod_res.status_code == 200
+    mod_job_id = mod_res.json()["job_id"]
+
+    mod_final = None
+    for _ in range(20):
+        poll = client.get(f"/api/v1/ai-content/jobs/{mod_job_id}")
+        assert poll.status_code == 200
+        data = poll.json()
+        if data["status"] in ("completed", "failed"):
+            mod_final = data
+            break
+        time.sleep(0.05)
+
+    assert mod_final is not None
+    assert mod_final["status"] == "completed"
+    assert mod_final["response"] == "Modified(Make shorter): Old text"
+
+    # 4. Non-existent job returns 404
+    missing = client.get("/api/v1/ai-content/jobs/does_not_exist")
+    assert missing.status_code == 404
+
+
+@pytest.mark.anyio
+async def test_hidden_stop_button_does_not_hang():
+    from app.services.ai_content.gemini_service import GeminiBrowserService
+
+    class FakeBtn:
+        def __init__(self, visible: bool):
+            self._visible = visible
+        async def is_visible(self):
+            return self._visible
+
+    class FakePage:
+        async def query_selector_all(self, selector: str):
+            return [FakeBtn(False)]
+
+    svc = GeminiBrowserService()
+    assert await svc._is_stop_button_visible(FakePage()) is False
+
+
 @pytest.mark.anyio
 async def test_full_playwright_e2e():
     from app.services.ai_content.gemini_service import gemini_service

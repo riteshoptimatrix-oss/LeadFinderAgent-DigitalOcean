@@ -45,3 +45,16 @@ class SessionStatusResponse(BaseModel):
     is_logged_in: bool
     browser_running: bool
     message: Optional[str] = None
+
+
+class ContentJobCreateResponse(BaseModel):
+    job_id: str
+    status: str
+
+
+class ContentJobStatusResponse(BaseModel):
+    job_id: str
+    status: str  # pending, running, completed, failed
+    success: Optional[bool] = None
+    response: Optional[str] = None
+    error: Optional[str] = None

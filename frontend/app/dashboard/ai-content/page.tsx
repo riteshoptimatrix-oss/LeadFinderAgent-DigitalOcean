@@ -20,6 +20,53 @@ import type {
 const HISTORY_STORAGE_KEY = 'optimatrix_ai_content_history_v1';
 const TEMPLATES_STORAGE_KEY = 'optimatrix_ai_content_templates_v1';
 
+interface ContentJobResult {
+  success: boolean;
+  response?: string | null;
+  error?: string | null;
+}
+
+async function runContentJob(
+  endpoint: string,
+  payload: Record<string, unknown>,
+  maxWaitMs = 130000
+): Promise<ContentJobResult> {
+  const startRes = await api.post<{ job_id: string; status: string }>(endpoint, payload, {
+    timeout: 15000,
+  });
+  const jobId = startRes.data?.job_id;
+  if (!jobId) {
+    throw new Error('Failed to start AI content job.');
+  }
+
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const statusRes = await api.get<{
+      job_id: string;
+      status: string;
+      success?: boolean | null;
+      response?: string | null;
+      error?: string | null;
+    }>(`/ai-content/jobs/${jobId}`, { timeout: 10000 });
+
+    const job = statusRes.data;
+    if (job.status === 'completed' || job.status === 'failed') {
+      return {
+        success: Boolean(job.success),
+        response: job.response,
+        error: job.error,
+      };
+    }
+  }
+
+  return {
+    success: false,
+    response: null,
+    error: 'OptiAI timed out while generating content. Please try again.',
+  };
+}
+
 function extractApiError(err: unknown, fallback: string): string {
   const errorObj = err as {
     response?: { data?: { detail?: string; error?: string } };
@@ -106,10 +153,10 @@ export default function AIContentGeneratorPage() {
     ]);
 
     try {
-      const res = await api.post('/ai-content/generate', { user_query: query });
+      const jobResult = await runContentJob('/ai-content/generate-async', { user_query: query });
 
-      if (res.data?.success && res.data?.response) {
-        const generatedText = String(res.data.response);
+      if (jobResult.success && jobResult.response) {
+        const generatedText = String(jobResult.response);
         const aiTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
         setMessages((prev) => [
@@ -149,7 +196,7 @@ export default function AIContentGeneratorPage() {
 
         toast.success('Content generated successfully!');
       } else {
-        const errMsg = res.data?.error || 'Content generation failed. Please try again.';
+        const errMsg = jobResult.error || 'Content generation failed. Please try again.';
         setError(errMsg);
         setMessages((prev) => [
           ...prev,
@@ -191,11 +238,11 @@ export default function AIContentGeneratorPage() {
     setIsGenerating(true);
 
     try {
-      const res = await api.post('/ai-content/generate', {
+      const jobResult = await runContentJob('/ai-content/generate-async', {
         user_query: `${lastQuery}\n\nProvide a fresh, alternative version.`,
       });
-      if (res.data?.success && res.data?.response) {
-        const regenerated = String(res.data.response);
+      if (jobResult.success && jobResult.response) {
+        const regenerated = String(jobResult.response);
         const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         setVariations((prev) =>
           prev.map((item, idx) =>
@@ -207,7 +254,7 @@ export default function AIContentGeneratorPage() {
         setGenerationsUsed((c) => c + 1);
         toast.success('Variation regenerated!');
       } else {
-        const errMsg = res.data?.error || 'Failed to regenerate content.';
+        const errMsg = jobResult.error || 'Failed to regenerate content.';
         setError(errMsg);
         toast.error(errMsg);
       }
@@ -227,11 +274,11 @@ export default function AIContentGeneratorPage() {
 
     try {
       const nextNum = variations.length + 1;
-      const res = await api.post('/ai-content/generate', {
+      const jobResult = await runContentJob('/ai-content/generate-async', {
         user_query: `${lastQuery}\n\nCreate Variation #${nextNum} with a distinct hook and angle.`,
       });
-      if (res.data?.success && res.data?.response) {
-        const text = String(res.data.response);
+      if (jobResult.success && jobResult.response) {
+        const text = String(jobResult.response);
         const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         const nextVariations: ContentVariation[] = [
           ...variations,
@@ -247,7 +294,7 @@ export default function AIContentGeneratorPage() {
         setGenerationsUsed((c) => c + 1);
         toast.success(`Added Variation ${nextNum}`);
       } else {
-        toast.error(res.data?.error || 'Could not generate additional variation.');
+        toast.error(jobResult.error || 'Could not generate additional variation.');
       }
     } catch (err: unknown) {
       toast.error(extractApiError(err, 'Could not generate additional variation.'));
@@ -278,13 +325,13 @@ export default function AIContentGeneratorPage() {
     ]);
 
     try {
-      const res = await api.post('/ai-content/modify', {
+      const jobResult = await runContentJob('/ai-content/modify-async', {
         response: active.content,
         user_query: modificationQuery,
       });
 
-      if (res.data?.success && res.data?.response) {
-        const updatedText = String(res.data.response);
+      if (jobResult.success && jobResult.response) {
+        const updatedText = String(jobResult.response);
         const aiTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
         setVariations((prev) =>
@@ -307,7 +354,7 @@ export default function AIContentGeneratorPage() {
         ]);
         toast.success('Content modified successfully!');
       } else {
-        const errMsg = res.data?.error || 'Modification failed. Retained previous output.';
+        const errMsg = jobResult.error || 'Modification failed. Retained previous output.';
         toast.error(errMsg);
         throw new Error(errMsg);
       }

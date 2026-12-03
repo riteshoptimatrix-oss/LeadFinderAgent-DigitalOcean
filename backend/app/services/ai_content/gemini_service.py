@@ -510,7 +510,7 @@ class GeminiBrowserService:
         parsed["raw_output"] = raw_output
         return parsed
 
-    async def _send_prompt_and_extract_response(self, prompt: str) -> str:
+    async def _send_prompt_and_extract_response(self, prompt: str, timeout_sec: int = 90) -> str:
         """
         Submits prompt to Gemini Web and extracts the completed text response.
         Enforces locking to ensure serialized, crash-resilient browser execution.
@@ -525,18 +525,45 @@ class GeminiBrowserService:
                 raise RuntimeError("Browser page is not available.")
 
             try:
-                # Ensure we are on the app page
-                if "gemini.google.com/app" not in page.url:
-                    logger.info("Navigating back to https://gemini.google.com/app...")
-                    await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=30000)
+                # Start a fresh chat for each request to avoid stale DOM/context bloat
+                current_url = page.url or ""
+                if "accounts.google.com" in current_url or "consent.google.com" in current_url:
+                    await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=25000)
+                    current_url = page.url or ""
 
-                # Locate prompt editor first (using combined selector for zero fallback delay)
+                if "gemini.google.com/app" not in current_url:
+                    logger.info("Navigating back to https://gemini.google.com/app...")
+                    await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=25000)
+                elif current_url.rstrip("/") != "https://gemini.google.com/app":
+                    # Already in an existing /app/<chat_id> thread; click New chat or reload /app
+                    started_new = False
+                    for new_chat_sel in (
+                        'button[aria-label*="New chat"]',
+                        'a[aria-label*="New chat"]',
+                        '[data-test-id="new-chat-button"]',
+                    ):
+                        try:
+                            btn = await page.query_selector(new_chat_sel)
+                            if btn and await btn.is_visible() and await btn.is_enabled():
+                                await btn.click(timeout=3000)
+                                await asyncio.sleep(0.3)
+                                started_new = True
+                                break
+                        except Exception:
+                            continue
+                    if not started_new:
+                        await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=25000)
+
+                if "accounts.google.com" in (page.url or ""):
+                    raise RuntimeError("Google account sign-in is required in the Gemini browser session.")
+
+                # Locate prompt editor
                 editor = await self._locate_prompt_input(page)
                 if not editor:
                     raise RuntimeError("Could not locate Gemini prompt input field. The Gemini UI may have changed.")
 
                 # Count existing model responses and capture previous text to detect strictly new output
-                existing_responses = await page.query_selector_all('message-content, .model-response-text, div.markdown')
+                existing_responses = await self._get_response_elements(page)
                 initial_count = len(existing_responses)
                 previous_last_text = ""
                 if existing_responses:
@@ -545,25 +572,20 @@ class GeminiBrowserService:
                     except Exception:
                         previous_last_text = ""
 
-                # Clear and input prompt quickly (fallback to keyboard.insert_text if element rejects .fill)
-                await editor.click()
-                await asyncio.sleep(0.08)
-                try:
-                    await editor.fill(prompt)
-                except Exception:
-                    await page.keyboard.press("Control+A")
-                    await page.keyboard.insert_text(prompt)
-                await asyncio.sleep(0.15)
+                # Focus and input prompt reliably without 30s actionability hangs
+                await self._input_prompt(page, editor, prompt)
 
-                # Submit prompt
-                submitted = await self._submit_prompt(page)
+                # Submit prompt and verify submission started
+                submitted = await self._submit_prompt(page, editor)
                 if not submitted:
                     raise RuntimeError("Failed to submit prompt to Gemini.")
 
                 logger.info("Prompt submitted successfully. Awaiting Gemini response...")
 
                 # Wait for response generation and extract
-                extracted_text = await self._await_and_extract_response(page, initial_count, previous_last_text)
+                extracted_text = await self._await_and_extract_response(
+                    page, initial_count, previous_last_text, timeout_sec=timeout_sec
+                )
                 if not extracted_text:
                     raise RuntimeError("Gemini generated an empty response.")
 
@@ -571,7 +593,11 @@ class GeminiBrowserService:
 
             except PlaywrightTimeout as te:
                 logger.error(f"Timeout during Gemini web interaction: {te}")
+                await self._reset_page_locked()
                 raise TimeoutError("Gemini took too long to respond. Please try again.") from te
+            except TimeoutError:
+                await self._reset_page_locked()
+                raise
             except Exception as e:
                 logger.error(f"Error during Gemini automation: {e}", exc_info=True)
                 # If page is corrupted or disconnected, reset
@@ -579,55 +605,137 @@ class GeminiBrowserService:
                     await self._close_locked()
                 raise e
 
+    async def _reset_page_locked(self):
+        """Reloads the Gemini app page after a timeout so the next request starts clean."""
+        try:
+            if self._page and not self._page.is_closed():
+                await self._page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=15000)
+        except Exception:
+            await self._close_locked()
+
+    async def _input_prompt(self, page: Page, editor, prompt: str) -> None:
+        """Focuses the editable prompt box and inserts text quickly without 30s fill hangs."""
+        await editor.click(timeout=5000)
+        try:
+            await editor.evaluate("el => el.focus()")
+        except Exception:
+            pass
+        await asyncio.sleep(0.05)
+
+        is_fillable = False
+        try:
+            is_fillable = await editor.evaluate(
+                "el => el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.getAttribute('contenteditable') === 'true'"
+            )
+        except Exception:
+            is_fillable = False
+
+        if is_fillable:
+            try:
+                await editor.fill(prompt, timeout=3000)
+                await asyncio.sleep(0.1)
+                return
+            except Exception:
+                pass
+
+        await page.keyboard.press("Control+A")
+        await page.keyboard.press("Backspace")
+        await page.keyboard.insert_text(prompt)
+        await asyncio.sleep(0.15)
+
     async def _locate_prompt_input(self, page: Page):
         """Reliably finds the actual editable prompt input on Gemini (never the outer rich-textarea wrapper)."""
-        combined_selector = (
+        editable_selector = (
             'div[role="textbox"][contenteditable="true"], '
-            'rich-textarea div.ql-editor, '
-            'div[role="textbox"], '
-            'div.ql-editor, '
+            'rich-textarea div.ql-editor[contenteditable="true"], '
+            'div.ql-editor[contenteditable="true"], '
             'textarea'
         )
+        fallback_selector = 'div[role="textbox"], div.ql-editor'
         try:
-            el = await page.wait_for_selector(combined_selector, state="visible", timeout=15000)
+            el = await page.wait_for_selector(editable_selector, state="visible", timeout=12000)
+            if el:
+                return el
+        except Exception:
+            pass
+        try:
+            el = await page.wait_for_selector(fallback_selector, state="visible", timeout=3000)
             if el:
                 return el
         except Exception:
             pass
         return None
 
-    async def _submit_prompt(self, page: Page) -> bool:
-        """Clicks the send button or triggers Enter to submit the prompt."""
+    async def _submit_prompt(self, page: Page, editor=None) -> bool:
+        """Waits briefly for the send button to enable and clicks it, or falls back to Enter."""
         send_selectors = [
             'button[aria-label="Send message"]',
             'button[aria-label*="Send"]',
             'button.send-button',
-            '[data-testid="send-button"]'
+            '[data-testid="send-button"]',
+            'button[mattooltip*="Send"]',
         ]
 
-        for sel in send_selectors:
-            try:
-                btn = await page.query_selector(sel)
-                if btn and await btn.is_visible() and await btn.is_enabled():
-                    await btn.click()
-                    return True
-            except Exception:
-                continue
+        # Poll up to 2.5s for send button to become enabled after text insertion
+        for _ in range(25):
+            for sel in send_selectors:
+                try:
+                    btn = await page.query_selector(sel)
+                    if btn and await btn.is_visible() and await btn.is_enabled():
+                        await btn.click(timeout=3000)
+                        return True
+                except Exception:
+                    continue
+            await asyncio.sleep(0.1)
 
-        # Fallback: Press Enter key
+        # Fallback: focus editor and press Enter
         try:
+            if editor is not None:
+                try:
+                    await editor.focus()
+                except Exception:
+                    pass
             await page.keyboard.press("Enter")
+            await asyncio.sleep(0.3)
+            # If stop button appeared or editor cleared, submission worked
+            if await self._is_stop_button_visible(page):
+                return True
+            if editor is not None:
+                remaining = (await editor.inner_text()).strip()
+                if not remaining:
+                    return True
+                # Try Ctrl+Enter as last resort
+                await page.keyboard.press("Control+Enter")
+                await asyncio.sleep(0.3)
             return True
         except Exception as e:
             logger.warning(f"Fallback enter key submission failed: {e}")
             return False
+
+    async def _get_response_elements(self, page: Page):
+        """Returns model response elements without double-counting nested markdown containers."""
+        elements = await page.query_selector_all('message-content')
+        if elements:
+            return elements
+        return await page.query_selector_all('.model-response-text, div.markdown')
+
+    async def _is_stop_button_visible(self, page: Page) -> bool:
+        """Checks whether a visible Stop-generating button is currently active."""
+        buttons = await page.query_selector_all('button[aria-label*="Stop"], button.stop-button')
+        for btn in buttons:
+            try:
+                if await btn.is_visible():
+                    return True
+            except Exception:
+                continue
+        return False
 
     async def _await_and_extract_response(
         self,
         page: Page,
         initial_count: int,
         previous_last_text: str = "",
-        timeout_sec: int = 60,
+        timeout_sec: int = 90,
     ) -> str:
         """
         Polls rapidly (250ms) for response generation until streaming stops and text stabilizes.
@@ -638,18 +746,21 @@ class GeminiBrowserService:
         min_stable_required = 2  # 2 * 0.25s = 0.5s stability after stop button disappears
 
         while (asyncio.get_event_loop().time() - start_time) < timeout_sec:
-            stop_btn = await page.query_selector('button[aria-label*="Stop"], button.stop-button')
-            responses = await page.query_selector_all('message-content, .model-response-text, div.markdown')
+            stop_visible = await self._is_stop_button_visible(page)
+            responses = await self._get_response_elements(page)
 
             if responses and (len(responses) > initial_count or initial_count == 0):
                 latest = responses[-1]
-                raw_text = (await latest.inner_text()).strip()
+                try:
+                    raw_text = (await latest.inner_text()).strip()
+                except Exception:
+                    raw_text = ""
                 cleaned_text = self._clean_gemini_output(raw_text)
 
                 if cleaned_text and (len(responses) > initial_count or cleaned_text != previous_last_text):
                     if cleaned_text == last_text:
                         stable_iterations += 1
-                        if stable_iterations >= min_stable_required and not stop_btn:
+                        if stable_iterations >= min_stable_required and not stop_visible:
                             logger.info(f"Response finalized in {asyncio.get_event_loop().time() - start_time:.2f}s")
                             return cleaned_text
                     else:

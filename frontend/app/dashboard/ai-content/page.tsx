@@ -406,13 +406,13 @@ export default function AIContentGeneratorPage() {
         description="Generate marketing emails, LinkedIn posts, captions, blogs, and promotional content powered by Opti Matrix AI."
         action={
           <div className="flex flex-wrap items-center gap-2.5">
-            <span
+            {/* <span
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border bg-blue-50 text-blue-700 border-blue-200/80"
               title="Generations used this session"
             >
               <Sparkles className="w-3.5 h-3.5 text-blue-600" />
               <span>Credits: {Math.max(0, 50 - generationsUsed)} / 50</span>
-            </span>
+            </span> */}
 
             <button
               type="button"

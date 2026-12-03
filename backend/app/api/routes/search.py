@@ -155,6 +155,24 @@ async def stop_search_job(job_id: str, current_user: Any = Depends(get_current_u
 
     try:
         result = await search_api.stop_job(job_id)
+
+        # If this search job belongs to an active Auto LeadFinder run, stop the parent Auto LeadFinder run too
+        try:
+            raw_db = db._db if hasattr(db, "_db") else db
+            parent_run = await raw_db["auto_leadfinder_runs"].find_one({
+                "active_job_id": str(job_id),
+                "status": "RUNNING",
+            })
+            if parent_run and parent_run.get("user_email"):
+                from app.services.auto_leadfinder_service import stop_running_schedule
+                await stop_running_schedule(
+                    user_email=parent_run["user_email"],
+                    run_id=str(parent_run["_id"]),
+                    db=raw_db,
+                )
+        except Exception:
+            pass
+
         return result
     except Exception as e:
         raise HTTPException(

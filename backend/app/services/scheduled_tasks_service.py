@@ -494,6 +494,7 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
         is_kutch = clean_email == TARGET_USER_EMAIL.lower()
         is_configured = auto_settings.get("is_configured", True if is_kutch else False)
         is_active = auto_settings.get("is_active", True) and is_configured
+        schedules_cleared = bool(auto_settings.get("schedules_cleared", False))
 
         target_city = auto_settings.get("city", "")
         if target_city.lower().endswith(" district"):
@@ -570,7 +571,11 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
         schedule_created_str = settings_updated_utc.astimezone(KOLKATA_TZ).strftime("%d %b %Y, %I:%M:%S %p IST")
 
         # Case A: Normal user whose search preferences are not yet configured
-        if not is_configured or not target_city:
+        if schedules_cleared:
+            # User explicitly deleted all schedules; keep upcoming schedule list empty
+            # until they re-enable automation or restore schedules.
+            pass
+        elif not is_configured or not target_city:
             lead_schedules.append({
                 "id": "unconfigured_user_notice",
                 "day_number": 1,
@@ -824,8 +829,8 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
             else:
                 lead_schedules.append(run_item)
 
-        # Baseline completed schedule ONLY for Kutch Tour Guide if no runs exist yet
-        if not has_past_runs and is_kutch:
+        # Baseline completed schedule ONLY for Kutch Tour Guide if no runs exist yet and not cleared
+        if not has_past_runs and is_kutch and not schedules_cleared:
             baseline_time = now_ist.replace(hour=0, minute=0, second=0).strftime("%d %b %Y, 12:00:00 AM IST")
             lead_schedules.append({
                 "id": "completed_run_today",

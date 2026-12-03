@@ -424,7 +424,7 @@ def test_selective_delete_and_stop_running_schedule():
 
         class MockDB:
             def __getitem__(self, k):
-                return colls[k]
+                return colls.get(k) or MockColl(k)
 
         mock_db = MockDB()
 
@@ -443,5 +443,246 @@ def test_selective_delete_and_stop_running_schedule():
         assert del_res["deleted_runs"] == 1
         assert del_res["skipped_dates"] == ["2026-12-05"]
         assert "2026-12-05" in settings_doc["skipped_schedule_dates"]
+
+    asyncio.run(_run())
+
+
+def test_delete_all_user_schedules_is_user_scoped_and_clears_live_tasks():
+    async def _run():
+        from app.services.auto_leadfinder_service import delete_user_schedules, restore_user_schedules, TARGET_USER_EMAIL
+        from app.services.scheduled_tasks_service import get_live_scheduled_tasks
+
+        kutch_email = TARGET_USER_EMAIL.lower()
+        other_email = "other@example.com"
+
+        runs = [
+            {"_id": "run-kutch-1", "user_email": kutch_email, "status": "COMPLETED", "total_collected": 10},
+            {"_id": "run-other-1", "user_email": other_email, "status": "COMPLETED", "total_collected": 25},
+        ]
+        settings_by_email = {
+            kutch_email: {
+                "_id": "set-kutch",
+                "user_email": kutch_email,
+                "is_configured": True,
+                "is_active": True,
+                "city": "Kutch district",
+                "keyword": "Travel Agency",
+                "daily_limit": 500,
+                "skipped_schedule_dates": [],
+                "completed_areas": [],
+            },
+            other_email: {
+                "_id": "set-other",
+                "user_email": other_email,
+                "is_configured": True,
+                "is_active": True,
+                "city": "Surat",
+                "keyword": "Hotel",
+                "daily_limit": 100,
+                "discovered_areas": [{"name": "Adajan", "city": "Surat"}],
+                "skipped_schedule_dates": [],
+                "completed_areas": [],
+            },
+        }
+
+        def _extract_email(flt):
+            pat = flt.get("user_email")
+            if isinstance(pat, dict) and "$regex" in pat:
+                return pat["$regex"].lstrip("^").rstrip("$").replace("\\.", ".").replace("\\", "").lower()
+            if isinstance(pat, str):
+                return pat.lower()
+            return None
+
+        class MockColl:
+            def __init__(self, name):
+                self.name = name
+
+            async def find_one(self, flt, *args, **kwargs):
+                if self.name == "users":
+                    em = (flt.get("email") or "").lower() if isinstance(flt.get("email"), str) else _extract_email({"user_email": flt.get("email")})
+                    return {"_id": f"uid-{em}", "email": em or kutch_email, "role": "USER", "auto_leadfinder_access": True}
+                if self.name == "auto_leadfinder_settings":
+                    em = _extract_email(flt)
+                    return settings_by_email.get(em)
+                return None
+
+            def find(self, flt=None, *args, **kwargs):
+                if self.name != "auto_leadfinder_runs":
+                    matched = []
+                else:
+                    em = _extract_email(flt or {})
+                    status_flt = (flt or {}).get("status")
+                    matched = [
+                        r for r in runs
+                        if (em is None or r.get("user_email", "").lower() == em)
+                        and (status_flt is None or r.get("status") == status_flt)
+                    ]
+                    if not matched and flt and "$or" in flt:
+                        or_emails = {_extract_email(x) for x in flt["$or"] if _extract_email(x)}
+                        matched = [
+                            r for r in runs
+                            if r.get("user_email", "").lower() in or_emails
+                            and (status_flt is None or r.get("status") == status_flt)
+                        ]
+
+                class Cursor:
+                    def sort(self_c, *a, **kw):
+                        return self_c
+                    def limit(self_c, *a, **kw):
+                        return self_c
+                    async def to_list(self_c, length=50):
+                        return list(matched)
+                    def __aiter__(self_c):
+                        self_c._iter = iter(matched)
+                        return self_c
+                    async def __anext__(self_c):
+                        try:
+                            return next(self_c._iter)
+                        except StopIteration:
+                            raise StopAsyncIteration
+
+                return Cursor()
+
+            async def count_documents(self, flt):
+                return 0
+
+            async def update_one(self, flt, upd, *args, **kwargs):
+                if self.name == "auto_leadfinder_settings":
+                    em = _extract_email(flt)
+                    if em in settings_by_email and "$set" in upd:
+                        settings_by_email[em].update(upd["$set"])
+                return MagicMock(modified_count=1)
+
+            async def delete_one(self, flt):
+                return MagicMock(deleted_count=0)
+
+            async def delete_many(self, flt):
+                nonlocal runs
+                or_emails = {_extract_email(x) for x in flt.get("$or", []) if _extract_email(x)}
+                before = len(runs)
+                runs = [r for r in runs if r.get("user_email", "").lower() not in or_emails]
+                return MagicMock(deleted_count=before - len(runs))
+
+        colls = {
+            "auto_leadfinder_runs": MockColl("auto_leadfinder_runs"),
+            "auto_leadfinder_settings": MockColl("auto_leadfinder_settings"),
+            "users": MockColl("users"),
+            "leads": MockColl("leads"),
+            "eas_schedules": MockColl("eas_schedules"),
+            "scheduled_task_runs": MockColl("scheduled_task_runs"),
+        }
+
+        class MockDB:
+            def __getitem__(self, k):
+                return colls.get(k) or MockColl(k)
+
+        mock_db = MockDB()
+
+        # Delete all schedules ONLY for kutchtourguide@gmail.com
+        res = await delete_user_schedules(kutch_email, db=mock_db)
+        assert res["deleted_count"] == 1
+        assert settings_by_email[kutch_email]["is_active"] is False
+        assert settings_by_email[kutch_email]["schedules_cleared"] is True
+
+        # Other user's run & active schedules MUST remain untouched
+        assert len(runs) == 1 and runs[0]["user_email"] == other_email
+        assert settings_by_email[other_email]["is_active"] is True
+
+        # Kutch user's live scheduled tasks must be completely empty (0 scheduled, 0 completed)
+        with patch("app.services.auto_leadfinder_service.get_or_create_settings", AsyncMock(return_value=settings_by_email[kutch_email])), \
+             patch("app.services.auto_leadfinder_service.get_target_user", AsyncMock(return_value={"_id": "uid-kutch", "email": kutch_email, "role": "USER", "auto_leadfinder_access": True})):
+            live_kutch = await get_live_scheduled_tasks(user_email=kutch_email, db=mock_db)
+        assert live_kutch["lead_schedules"] == []
+        assert live_kutch["summary"]["scheduled"] == 0
+        assert live_kutch["summary"]["completed_runs"] == 0
+
+        # Other user still sees their scheduled tasks
+        with patch("app.services.auto_leadfinder_service.get_or_create_settings", AsyncMock(return_value=settings_by_email[other_email])), \
+             patch("app.services.auto_leadfinder_service.get_target_user", AsyncMock(return_value={"_id": "uid-other", "email": other_email, "role": "USER", "auto_leadfinder_access": True})):
+            live_other = await get_live_scheduled_tasks(user_email=other_email, db=mock_db)
+        assert live_other["summary"]["scheduled"] == 1
+
+        # Restoring schedules re-enables them for Kutch user
+        await restore_user_schedules(kutch_email, db=mock_db)
+        assert settings_by_email[kutch_email]["schedules_cleared"] is False
+        assert settings_by_email[kutch_email]["is_active"] is True
+
+    asyncio.run(_run())
+
+
+def test_bidirectional_stop_from_search_job_halts_auto_leadfinder_pipeline():
+    async def _run():
+        from app.api.routes.search import stop_search_job
+
+        # 1. Verify stopping a search job also stops the parent Auto LeadFinder run
+        parent_run = {
+            "_id": "507f1f77bcf86cd799439011",
+            "user_email": "test@example.com",
+            "active_job_id": "job-123",
+            "status": "RUNNING",
+        }
+        mock_search_jobs_coll = MagicMock()
+        mock_search_jobs_coll.find_one = AsyncMock(return_value={"_id": "job-123", "user_id": "uid-1"})
+        mock_runs_coll = MagicMock()
+        mock_runs_coll.find_one = AsyncMock(return_value=parent_run)
+
+        class MockRawDB:
+            def __getitem__(self, name):
+                return mock_search_jobs_coll if name == "search_jobs" else mock_runs_coll
+
+        mock_raw_db = MockRawDB()
+
+        with patch("app.api.routes.search.search_api") as mock_search_api, \
+             patch("app.db.database.get_db", return_value=mock_raw_db), \
+             patch("app.services.auto_leadfinder_service.stop_running_schedule", AsyncMock(return_value={"stopped_count": 1})) as mock_stop_sched:
+            mock_search_api.stop_job = AsyncMock(return_value={"status": "STOPPED"})
+
+            fake_user = MagicMock(id="uid-1", role="USER", email="test@example.com")
+            res = await stop_search_job("job-123", current_user=fake_user)
+
+        assert res["status"] == "STOPPED"
+        mock_stop_sched.assert_awaited_once_with(
+            user_email="test@example.com",
+            run_id="507f1f77bcf86cd799439011",
+            db=mock_raw_db,
+        )
+
+        # 2. Verify _run_single_user_pipeline_locked stops immediately when job status becomes STOPPED
+        settings_doc = {
+            "user_email": "test@example.com",
+            "is_configured": True,
+            "is_active": True,
+            "daily_limit": 200,
+            "city": "Bhuj",
+            "keyword": "Travel Agency",
+            "discovered_areas": [
+                {"name": "Bhuj", "city": "Bhuj"},
+                {"name": "New Bhuj", "city": "Bhuj"},
+            ],
+            "completed_areas": [],
+        }
+        mock_db, job_to_area, _ = _make_mock_db(settings_doc, already_today=0, yields_by_area={"Bhuj": 0, "New Bhuj": 50})
+        executed_areas = []
+
+        async def fake_create_job(**kwargs):
+            jid = f"job-{kwargs['area']}"
+            job_to_area[jid] = kwargs["area"]
+            return jid
+
+        async def fake_execute_job(**kwargs):
+            executed_areas.append(kwargs["area"])
+
+        with patch("app.services.auto_leadfinder_service.get_or_create_settings", AsyncMock(return_value=settings_doc)), \
+             patch("app.services.auto_leadfinder_service.get_target_user", AsyncMock(return_value={"_id": "uid-1", "email": "test@example.com", "auto_leadfinder_access": True, "role": "USER"})), \
+             patch("app.services.auto_leadfinder_service.Progress") as MockProgress, \
+             patch("app.services.auto_leadfinder_service._execute_job_with_heartbeat", side_effect=fake_execute_job):
+            MockProgress.return_value.create_job = AsyncMock(side_effect=fake_create_job)
+            MockProgress.return_value.get_job = AsyncMock(return_value={"status": "STOPPED", "duplicates": 0})
+
+            pipe_res = await _run_single_user_pipeline_locked("test@example.com", "MANUAL", mock_db)
+
+        assert executed_areas == ["Bhuj"]
+        assert pipe_res["status"] == "cancelled"
+        assert settings_doc["completed_areas"] == []
 
     asyncio.run(_run())

@@ -487,6 +487,8 @@ async def update_settings(payload: Dict[str, Any], user_email: Optional[str] = N
 
     if "is_active" in payload and payload["is_active"] is not None:
         update_data["is_active"] = bool(payload["is_active"])
+        if update_data["is_active"]:
+            update_data["schedules_cleared"] = False
 
     if "daily_limit" in payload and payload["daily_limit"] is not None:
         try:
@@ -641,6 +643,7 @@ async def delete_user_schedules(user_email: str, db = None) -> Dict[str, Any]:
         raise RuntimeError("Database unavailable")
 
     clean_email = user_email.strip().lower()
+    await get_or_create_settings(user_email=clean_email, db=db)
     user = await get_target_user(user_email=clean_email, db=db)
     user_id = str(user["_id"]) if user else None
 
@@ -655,17 +658,28 @@ async def delete_user_schedules(user_email: str, db = None) -> Dict[str, Any]:
     running_docs = await db["auto_leadfinder_runs"].find({"$or": del_filters, "status": "RUNNING"}).to_list(length=50)
     if running_docs:
         from app.services.search_engine.stop import stop_registry
+        from app.services.search_api import search_api
         for rdoc in running_docs:
             _stopped_runs.add(str(rdoc["_id"]))
             if rdoc.get("active_job_id"):
-                stop_registry.request_stop(str(rdoc["active_job_id"]))
+                active_jid = str(rdoc["active_job_id"])
+                stop_registry.request_stop(active_jid)
+                try:
+                    await search_api.stop_job(active_jid)
+                except Exception as stop_err:
+                    logger.warning(f"[AUTO_LEADFINDER] Failed stopping search job {active_jid} during delete_all: {stop_err}")
 
     del_result = await db["auto_leadfinder_runs"].delete_many({"$or": del_filters})
 
-    # Reset schedule queue pointers in user settings
+    # Pause automation and mark schedules_cleared for this user only so upcoming
+    # schedules are not immediately regenerated on next poll.
     await db["auto_leadfinder_settings"].update_one(
         {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
         {"$set": {
+            "is_active": False,
+            "is_running": False,
+            "active_run_id": None,
+            "schedules_cleared": True,
             "current_area_index": 0,
             "current_locality_index": 0,
             "skipped_schedule_dates": [],
@@ -674,6 +688,13 @@ async def delete_user_schedules(user_email: str, db = None) -> Dict[str, Any]:
             "updated_at": datetime.now(timezone.utc)
         }}
     )
+
+    try:
+        from app.main import scheduler
+        from app.services.scheduled_tasks_service import schedule_auto_leadfinder_job
+        schedule_auto_leadfinder_job(scheduler, user_email=clean_email, is_active=False)
+    except Exception as sched_rm_err:
+        logger.warning(f"[AUTO_LEADFINDER] Failed removing Auto LeadFinder scheduler job for {clean_email}: {sched_rm_err}")
 
     if user_id:
         await db["eas_schedules"].delete_one({"user_id": user_id})
@@ -819,7 +840,13 @@ async def stop_running_schedule(
         _stopped_runs.add(rid_str)
         stopped_ids.append(rid_str)
         if rdoc.get("active_job_id"):
-            stop_registry.request_stop(str(rdoc["active_job_id"]))
+            active_jid = str(rdoc["active_job_id"])
+            stop_registry.request_stop(active_jid)
+            try:
+                from app.services.search_engine.api import search_api
+                await search_api.stop_job(active_jid)
+            except Exception:
+                pass
 
         await db["auto_leadfinder_runs"].update_one(
             {"_id": rdoc["_id"]},
@@ -856,8 +883,12 @@ async def restore_user_schedules(
         raise RuntimeError("Database unavailable")
 
     clean_email = user_email.strip().lower()
-    await get_or_create_settings(user_email=clean_email, db=db)
-    update_fields: Dict[str, Any] = {"updated_at": datetime.now(timezone.utc)}
+    settings_doc = await get_or_create_settings(user_email=clean_email, db=db)
+    update_fields: Dict[str, Any] = {
+        "updated_at": datetime.now(timezone.utc),
+        "schedules_cleared": False,
+        "is_active": True,
+    }
     if restore_skipped_dates:
         update_fields["skipped_schedule_dates"] = []
     if reset_completed_areas:
@@ -868,6 +899,19 @@ async def restore_user_schedules(
         {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
         {"$set": update_fields},
     )
+
+    try:
+        from app.main import scheduler
+        from app.services.scheduled_tasks_service import schedule_auto_leadfinder_job
+        schedule_auto_leadfinder_job(
+            scheduler,
+            user_email=clean_email,
+            schedule_time=settings_doc.get("schedule_time") or "00:00",
+            is_active=True,
+            tz_name=settings_doc.get("timezone") or "Asia/Kolkata",
+        )
+    except Exception as sched_err:
+        logger.warning(f"[AUTO_LEADFINDER] Failed restoring scheduler job for {clean_email}: {sched_err}")
     logger.info(
         f"[AUTO_LEADFINDER] Restored schedules for {clean_email} "
         f"(skipped_dates={restore_skipped_dates}, completed_areas={reset_completed_areas})"
@@ -1766,12 +1810,16 @@ async def _run_single_user_pipeline_locked(
                         newly_saved = await db["leads"].count_documents({"source_job_id": job_id})
                         job_progress = await progress_service.get_job(job_id)
                         job_duplicates = job_progress.get("duplicates", 0) if job_progress else 0
+                        job_status_upper = str((job_progress or {}).get("status") or "").strip().upper()
 
                         area_saved += newly_saved
                         area_dups += job_duplicates
                         total_collected += newly_saved
                         total_duplicates += job_duplicates
                         batch_succeeded = True
+
+                        if job_status_upper in ("STOPPED", "CANCELLED") or await _check_cancelled():
+                            was_stopped = True
                         break
                     except Exception as exec_err:
                         last_err_msg = str(exec_err)
@@ -1837,7 +1885,7 @@ async def _run_single_user_pipeline_locked(
                 matched_idx = discovered_index_map.get((area_name.casefold(), area_city.casefold()))
                 if matched_idx is not None:
                     settings_update_ops["$set"]["current_area_index"] = (matched_idx + 1) % len(discovered_areas)
-            if area_status != "FAILED":
+            if area_status != "FAILED" and not was_stopped:
                 settings_update_ops["$addToSet"] = {
                     "completed_areas": {"name": area_name, "city": area_city}
                 }
@@ -1859,6 +1907,10 @@ async def _run_single_user_pipeline_locked(
                     "last_heartbeat": datetime.now(timezone.utc),
                 }},
             )
+
+            if was_stopped or await _check_cancelled():
+                was_stopped = True
+                break
 
             if remaining_after_area > 0 and next_area_item and area_execution_delay_seconds > 0:
                 await asyncio.sleep(area_execution_delay_seconds)

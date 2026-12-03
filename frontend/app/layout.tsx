@@ -5,7 +5,7 @@ import { Toaster } from "sonner";
 import PageLoader from "@/src/components/PageLoader";
 
 export const metadata: Metadata = {
-  title: "Lead Finder Agent",
+  title: "LeadFinderAgent",
   description: "Production-ready Lead Finder Agent",
   icons: {
     icon: [

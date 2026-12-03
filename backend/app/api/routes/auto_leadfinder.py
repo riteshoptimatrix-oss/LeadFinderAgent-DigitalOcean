@@ -471,6 +471,32 @@ async def delete_single_user_schedule(
         )
 
 
+@router.post("/runs/{run_id}/stop")
+async def stop_specific_run(
+    run_id: str,
+    user_email: Optional[str] = Query(None),
+    current_user: UserInDB = Depends(require_kutch_tour_guide)
+) -> Any:
+    """
+    Stop a currently running Auto LeadFinder execution immediately.
+    """
+    try:
+        target_email = resolve_target_user_email(current_user, user_email)
+        from app.services.auto_leadfinder_service import stop_running_schedule
+        result = await stop_running_schedule(user_email=target_email, run_id=run_id)
+        return {
+            "success": True,
+            "message": f"Stopped active scraping run for {target_email}.",
+            "data": result,
+        }
+    except Exception as e:
+        logger.error(f"[AUTO_LEADFINDER_API] Failed to stop run {run_id}: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to stop run: {str(e)}"
+        )
+
+
 @router.get("/history")
 async def get_history_endpoint(
     user_email: Optional[str] = Query(None),

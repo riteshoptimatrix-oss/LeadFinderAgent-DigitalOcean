@@ -73,7 +73,7 @@ export default function TimePicker({
     <div className={`space-y-2 ${className}`}>
       {label && (
         <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-          <Clock className="w-3.5 h-3.5 text-teal-600" />
+          <Clock className="w-3.5 h-3.5 text-blue-600" />
           <span>{label}</span>
           <span className="text-[10px] font-normal text-slate-400">(Asia/Kolkata IST)</span>
         </label>
@@ -84,11 +84,11 @@ export default function TimePicker({
         <div className="flex items-center justify-between gap-2.5 flex-wrap">
           {/* Digital Display */}
           <div className="flex items-center gap-1.5 bg-white border border-slate-200/90 rounded-lg px-2.5 py-1.5 shadow-2xs shrink-0">
-            <Clock className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+            <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             <span className="text-sm font-extrabold text-slate-900 tracking-wider">
               {String(hour12).padStart(2, '0')}:{String(minute).padStart(2, '0')}
             </span>
-            <span className="text-xs font-bold text-teal-700 ml-0.5">{period}</span>
+            <span className="text-xs font-bold text-blue-700 ml-0.5">{period}</span>
             <span className="text-[10px] font-medium text-slate-400 ml-0.5">IST</span>
           </div>
 
@@ -100,7 +100,7 @@ export default function TimePicker({
                 disabled={disabled}
                 value={hour12}
                 onChange={(e) => handleHourChange(parseInt(e.target.value, 10))}
-                className="bg-white border border-slate-200 text-xs font-bold text-slate-800 rounded-lg px-2 py-1.5 focus:outline-hidden focus:ring-2 focus:ring-teal-500/20 cursor-pointer disabled:opacity-50"
+                className="bg-white border border-slate-200 text-xs font-bold text-slate-800 rounded-lg px-2 py-1.5 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 cursor-pointer disabled:opacity-50"
               >
                 {hoursList.map((h) => (
                   <option key={h} value={h}>
@@ -118,7 +118,7 @@ export default function TimePicker({
                 disabled={disabled}
                 value={minute}
                 onChange={(e) => handleMinuteChange(parseInt(e.target.value, 10))}
-                className="bg-white border border-slate-200 text-xs font-bold text-slate-800 rounded-lg px-2 py-1.5 focus:outline-hidden focus:ring-2 focus:ring-teal-500/20 cursor-pointer disabled:opacity-50"
+                className="bg-white border border-slate-200 text-xs font-bold text-slate-800 rounded-lg px-2 py-1.5 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 cursor-pointer disabled:opacity-50"
               >
                 {minutesList.map((m) => (
                   <option key={m} value={m}>
@@ -136,7 +136,7 @@ export default function TimePicker({
                 onClick={() => handlePeriodChange('AM')}
                 className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
                   period === 'AM'
-                    ? 'bg-teal-600 text-white shadow-2xs'
+                    ? 'bg-blue-600 text-white shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
                 } disabled:opacity-50`}
               >
@@ -149,7 +149,7 @@ export default function TimePicker({
                 onClick={() => handlePeriodChange('PM')}
                 className={`px-2 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
                   period === 'PM'
-                    ? 'bg-teal-600 text-white shadow-2xs'
+                    ? 'bg-blue-600 text-white shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
                 } disabled:opacity-50`}
               >
@@ -174,7 +174,7 @@ export default function TimePicker({
                   onClick={() => onChange(p.val)}
                   className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-all cursor-pointer ${
                     isSelected
-                      ? 'bg-teal-50 border-teal-300 text-teal-700 font-bold'
+                      ? 'bg-blue-50 border-blue-300 text-blue-700 font-bold'
                       : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   } disabled:opacity-50`}
                 >

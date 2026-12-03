@@ -46,6 +46,7 @@ def format_clean_location(*args, **kwargs) -> str:
 # Global async lock (legacy) and per-user locks to prevent concurrent runs for the same user
 _scraping_lock = asyncio.Lock()
 _user_scraping_locks: Dict[str, asyncio.Lock] = {}
+_stopped_runs: set[str] = set()
 
 
 def _get_user_scraping_lock(user_email: str) -> asyncio.Lock:
@@ -653,6 +654,15 @@ async def delete_user_schedules(user_email: str, db = None) -> Dict[str, Any]:
     if user_id:
         del_filters.append({"user_id": user_id})
 
+    # Stop any currently running jobs for this user before deleting
+    running_docs = await db["auto_leadfinder_runs"].find({"$or": del_filters, "status": "RUNNING"}).to_list(length=50)
+    if running_docs:
+        from app.services.search_engine.stop import stop_registry
+        for rdoc in running_docs:
+            _stopped_runs.add(str(rdoc["_id"]))
+            if rdoc.get("active_job_id"):
+                stop_registry.request_stop(str(rdoc["active_job_id"]))
+
     del_result = await db["auto_leadfinder_runs"].delete_many({"$or": del_filters})
 
     # Reset schedule queue pointers in user settings
@@ -730,6 +740,19 @@ async def delete_selected_schedules(
         if user_id:
             user_scope.append({"user_id": user_id})
 
+        # Stop any running jobs being deleted
+        running_docs = await db["auto_leadfinder_runs"].find({
+            "_id": {"$in": run_object_ids},
+            "$or": user_scope,
+            "status": "RUNNING",
+        }).to_list(length=50)
+        if running_docs:
+            from app.services.search_engine.stop import stop_registry
+            for rdoc in running_docs:
+                _stopped_runs.add(str(rdoc["_id"]))
+                if rdoc.get("active_job_id"):
+                    stop_registry.request_stop(str(rdoc["active_job_id"]))
+
         del_res = await db["auto_leadfinder_runs"].delete_many({
             "_id": {"$in": run_object_ids},
             "$or": user_scope,
@@ -765,6 +788,59 @@ async def delete_selected_schedules(
         "deleted_runs": deleted_runs_count,
         "skipped_dates": sorted(dates_to_skip),
         "deleted_count": total_removed,
+        "user_email": clean_email,
+    }
+
+
+async def stop_running_schedule(
+    user_email: str,
+    run_id: Optional[str] = None,
+    db = None,
+) -> Dict[str, Any]:
+    """Stop an active RUNNING Auto LeadFinder run for the target user immediately."""
+    if db is None:
+        db = get_raw_database()
+    if db is None:
+        raise RuntimeError("Database unavailable")
+
+    clean_email = user_email.strip().lower()
+    query: Dict[str, Any] = {
+        "user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"},
+        "status": "RUNNING",
+    }
+    if run_id and ObjectId.is_valid(run_id):
+        query["_id"] = ObjectId(run_id)
+
+    running_docs = await db["auto_leadfinder_runs"].find(query).to_list(length=20)
+    from app.services.search_engine.stop import stop_registry
+
+    stopped_ids: List[str] = []
+    now_utc = datetime.now(timezone.utc)
+    for rdoc in running_docs:
+        rid_str = str(rdoc["_id"])
+        _stopped_runs.add(rid_str)
+        stopped_ids.append(rid_str)
+        if rdoc.get("active_job_id"):
+            stop_registry.request_stop(str(rdoc["active_job_id"]))
+
+        await db["auto_leadfinder_runs"].update_one(
+            {"_id": rdoc["_id"]},
+            {"$set": {
+                "status": "CANCELLED",
+                "completed_at": now_utc,
+                "error_message": "Stopped by user",
+            }},
+        )
+
+    await db["auto_leadfinder_settings"].update_one(
+        {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
+        {"$set": {"is_running": False, "active_run_id": None, "updated_at": now_utc}},
+    )
+
+    logger.info(f"[AUTO_LEADFINDER] Stopped {len(stopped_ids)} running schedule(s) for {clean_email}: {stopped_ids}")
+    return {
+        "stopped_count": len(stopped_ids),
+        "stopped_run_ids": stopped_ids,
         "user_email": clean_email,
     }
 
@@ -1458,7 +1534,22 @@ async def _run_single_user_pipeline_locked(
             f"(already today={already_collected_today}/{daily_limit})."
         )
 
+        was_stopped = False
+
+        async def _check_cancelled() -> bool:
+            if str(run_id) in _stopped_runs:
+                return True
+            cur_doc = await db["auto_leadfinder_runs"].find_one({"_id": run_id}, {"status": 1})
+            if cur_doc is None or str(cur_doc.get("status") or "").upper() in ("CANCELLED", "STOPPED"):
+                return True
+            return False
+
         for q_idx, area_item in enumerate(area_queue):
+            if await _check_cancelled():
+                was_stopped = True
+                logger.info(f"[AUTO_LEADFINDER] [{clean_email}] Run {run_id} stopped/deleted by user. Halting area loop.")
+                break
+
             if total_collected >= target_for_this_run:
                 logger.info(
                     f"[AUTO_LEADFINDER] [{clean_email}] Daily target achieved "
@@ -1667,6 +1758,20 @@ async def _run_single_user_pipeline_locked(
 
             if remaining_after_area > 0 and next_area_item and area_execution_delay_seconds > 0:
                 await asyncio.sleep(area_execution_delay_seconds)
+
+        if was_stopped or await _check_cancelled():
+            _stopped_runs.discard(str(run_id))
+            await db["auto_leadfinder_settings"].update_one(
+                {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
+                {"$set": {"is_running": False, "active_run_id": None}}
+            )
+            return {
+                "status": "cancelled",
+                "run_id": str(run_id),
+                "user_email": clean_email,
+                "total_collected": total_collected,
+                "localities_processed": localities_processed,
+            }
 
         completion_state = _get_run_completion_state(total_collected, target_for_this_run)
         end_utc = datetime.now(timezone.utc)

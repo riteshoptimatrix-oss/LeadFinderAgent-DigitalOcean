@@ -160,6 +160,8 @@ def _make_mock_db(settings_doc, already_today=0, yields_by_area=None):
 
         async def find_one(self, query=None, *args, **kwargs):
             if self.name == "auto_leadfinder_runs":
+                if query and "_id" in query:
+                    return runs_store.get(query["_id"])
                 return None
             if self.name == "users":
                 return {"_id": "uid-1", "email": settings_doc["user_email"], "auto_leadfinder_access": True, "role": "USER"}

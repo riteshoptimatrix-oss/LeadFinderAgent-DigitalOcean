@@ -158,7 +158,7 @@ export function SearchableDropdown({
             disabled
               ? 'opacity-50 bg-slate-50 cursor-not-allowed border-slate-200 text-slate-400'
               : isOpen
-              ? 'border-teal-500 ring-2 ring-teal-500/20 text-slate-900'
+              ? 'border-blue-500 ring-2 ring-blue-500/20 text-slate-900'
               : 'border-slate-200/90 hover:border-slate-300 text-slate-800'
           }`}
         >
@@ -221,7 +221,7 @@ export function SearchableDropdown({
                         }}
                         className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                           isSelected
-                            ? 'bg-teal-50 text-teal-800 font-bold'
+                            ? 'bg-blue-50 text-blue-800 font-bold'
                             : isHighlighted
                             ? 'bg-slate-100 text-slate-900 font-medium'
                             : 'hover:bg-slate-50 text-slate-700'
@@ -231,7 +231,7 @@ export function SearchableDropdown({
                           {opt.icon && <span className="text-base shrink-0">{opt.icon}</span>}
                           <span className="truncate">{opt.label}</span>
                         </span>
-                        {isSelected && <Check className="w-3.5 h-3.5 text-teal-600 shrink-0" />}
+                        {isSelected && <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
                       </button>
                     </li>
                   );
@@ -482,7 +482,7 @@ export default function LocationSelector({
       {/* Header & Mode Switcher */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-teal-50 border border-teal-100 flex items-center justify-center text-teal-600">
+          <div className="w-10 h-10 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600">
             <Globe className="w-5 h-5" />
           </div>
           <div>
@@ -500,7 +500,7 @@ export default function LocationSelector({
             onClick={handleSwitchToKutchPriority}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
               isKutchMode
-                ? 'bg-teal-600 text-white shadow-xs'
+                ? 'bg-blue-600 text-white shadow-xs'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
             }`}
           >
@@ -528,22 +528,22 @@ export default function LocationSelector({
                 : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
             }`}
           >
-            <MapPin className="w-3.5 h-3.5 text-teal-400" />
+            <MapPin className="w-3.5 h-3.5 text-blue-400" />
             <span>Custom City Selection</span>
           </button>
         </div>
       </div>
 
       {/* Active Target Banner with Discovered Postal Areas */}
-      <div className="p-4 rounded-2xl bg-gradient-to-r from-teal-50/70 to-slate-50 border border-teal-200/70 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="p-4 rounded-2xl bg-gradient-to-r from-blue-50/70 to-slate-50 border border-blue-200/70 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-teal-600 text-white flex items-center justify-center shadow-xs text-lg shrink-0 mt-0.5">
+          <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs text-lg shrink-0 mt-0.5">
             {getUnicodeFlag(countryCode || 'IN')}
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold text-slate-800">Active Scraping Location:</span>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-100 text-teal-800">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-100 text-blue-800">
                 {isKutchMode ? 'KUTCH PRIORITY ENGINE' : 'MANUAL CITY SELECTION'}
               </span>
               {discoveredAreasCount > 0 && (
@@ -553,7 +553,7 @@ export default function LocationSelector({
                 </span>
               )}
             </div>
-            <p className="text-sm font-extrabold text-teal-950 mt-0.5">
+            <p className="text-sm font-extrabold text-blue-950 mt-0.5">
               {city || 'Kutch district'}, {state || 'Gujarat'}, {country || 'India'}
             </p>
 
@@ -564,7 +564,7 @@ export default function LocationSelector({
                 {discoveredPincodes.map((pin) => (
                   <span
                     key={pin}
-                    className="px-2 py-0.5 bg-white border border-teal-200 text-teal-800 rounded-md text-[10px] font-bold shadow-2xs"
+                    className="px-2 py-0.5 bg-white border border-blue-200 text-blue-800 rounded-md text-[10px] font-bold shadow-2xs"
                   >
                     📮 {pin}
                   </span>
@@ -580,7 +580,7 @@ export default function LocationSelector({
               type="button"
               disabled={isDiscovering || !city}
               onClick={() => onTriggerDiscovery(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white shadow-2xs transition-all cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white shadow-2xs transition-all cursor-pointer"
               title="Automatically discover all PIN codes and postal areas for this city"
             >
               <Search className={`w-3.5 h-3.5 ${isDiscovering ? 'animate-spin' : ''}`} />
@@ -591,7 +591,7 @@ export default function LocationSelector({
           <button
             type="button"
             onClick={handleSaveToTargetCities}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-white hover:bg-teal-50 border border-teal-300 text-teal-800 shadow-2xs transition-all cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-white hover:bg-blue-50 border border-blue-300 text-blue-800 shadow-2xs transition-all cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Save to Target Cities</span>
@@ -604,7 +604,7 @@ export default function LocationSelector({
         {/* 1. Country Dropdown */}
         <SearchableDropdown
           label="Country"
-          icon={<Globe className="w-3.5 h-3.5 text-teal-600" />}
+          icon={<Globe className="w-3.5 h-3.5 text-blue-600" />}
           options={countries}
           value={countryCode}
           placeholder="Select Country..."
@@ -614,7 +614,7 @@ export default function LocationSelector({
         {/* 2. State Dropdown */}
         <SearchableDropdown
           label="State / Province"
-          icon={<Building2 className="w-3.5 h-3.5 text-teal-600" />}
+          icon={<Building2 className="w-3.5 h-3.5 text-blue-600" />}
           options={states}
           value={stateCode}
           placeholder={countryCode ? 'Select State...' : 'Select Country first'}
@@ -626,7 +626,7 @@ export default function LocationSelector({
         <div className="space-y-1.5">
           <SearchableDropdown
             label="City"
-            icon={<MapPin className="w-3.5 h-3.5 text-teal-600" />}
+            icon={<MapPin className="w-3.5 h-3.5 text-blue-600" />}
             options={cities}
             value={city}
             placeholder={stateCode ? 'Select City...' : 'Select State first'}
@@ -640,7 +640,7 @@ export default function LocationSelector({
               type="button"
               disabled={!stateCode}
               onClick={() => setShowCustomCityField(!showCustomCityField)}
-              className="text-[11px] font-semibold text-teal-700 hover:text-teal-900 transition-colors cursor-pointer disabled:opacity-40"
+              className="text-[11px] font-semibold text-blue-700 hover:text-blue-900 transition-colors cursor-pointer disabled:opacity-40"
             >
               {showCustomCityField ? '✕ Cancel custom city' : '+ Enter custom town / city name'}
             </button>
@@ -659,13 +659,13 @@ export default function LocationSelector({
                     handleAddCustomCity();
                   }
                 }}
-                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-hidden focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
               />
               <button
                 type="button"
                 onClick={handleAddCustomCity}
                 disabled={!customCityInput.trim()}
-                className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white rounded-lg text-xs font-bold shrink-0 cursor-pointer"
+                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white rounded-lg text-xs font-bold shrink-0 cursor-pointer"
               >
                 Set
               </button>
@@ -679,7 +679,7 @@ export default function LocationSelector({
         <div className="space-y-2.5 pt-2 border-t border-slate-100">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-              <Sliders className="w-3.5 h-3.5 text-teal-600" />
+              <Sliders className="w-3.5 h-3.5 text-blue-600" />
               <span>Configured Target Cities ({targetCities.length}):</span>
             </span>
             <span className="text-[11px] text-slate-400">Click any city to switch active scraping target</span>
@@ -696,7 +696,7 @@ export default function LocationSelector({
                   key={`${tc.city}-${tc.state}-${index}`}
                   className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs transition-all ${
                     isActiveCity
-                      ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
+                      ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
                       : 'bg-slate-50 border-slate-200/80 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
@@ -707,7 +707,7 @@ export default function LocationSelector({
                   >
                     <span>{getUnicodeFlag(tc.country_code)}</span>
                     <span>{tc.city}</span>
-                    <span className={`text-[10px] font-normal ${isActiveCity ? 'text-teal-100' : 'text-slate-400'}`}>
+                    <span className={`text-[10px] font-normal ${isActiveCity ? 'text-blue-100' : 'text-slate-400'}`}>
                       ({tc.state})
                     </span>
                   </button>
@@ -731,7 +731,7 @@ export default function LocationSelector({
 
       {/* Info Notice */}
       <div className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/70 text-slate-600 text-[11px] leading-relaxed">
-        <Info className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+        <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
         <div>
           When <strong className="text-slate-800">Kutch Priority</strong> is active, the engine explores all 44 Kutch localities sequentially until reaching your 100 daily unique lead target. When a <strong className="text-slate-800">Custom City</strong> is selected (e.g. Ahmedabad, Jaipur, Udaipur), leads are collected specifically within that chosen urban area and assigned to the configured target user account.
         </div>
@@ -866,7 +866,7 @@ export function CascadingLocationSelector({
         {/* 1. Country */}
         <SearchableDropdown
           label="Country"
-          icon={<Globe className="w-3.5 h-3.5 text-teal-600" />}
+          icon={<Globe className="w-3.5 h-3.5 text-blue-600" />}
           options={countries}
           value={countryCode}
           placeholder="Select Country..."
@@ -877,7 +877,7 @@ export function CascadingLocationSelector({
         {/* 2. State */}
         <SearchableDropdown
           label="State / Province"
-          icon={<Building2 className="w-3.5 h-3.5 text-teal-600" />}
+          icon={<Building2 className="w-3.5 h-3.5 text-blue-600" />}
           options={states}
           value={stateCode}
           placeholder={countryCode ? 'Select State...' : 'Select Country first'}
@@ -889,7 +889,7 @@ export function CascadingLocationSelector({
         <div className="space-y-1">
           <SearchableDropdown
             label="City"
-            icon={<MapPin className="w-3.5 h-3.5 text-teal-600" />}
+            icon={<MapPin className="w-3.5 h-3.5 text-blue-600" />}
             options={cities}
             value={city}
             placeholder={stateCode ? 'Select City...' : 'Select State first'}
@@ -901,7 +901,7 @@ export function CascadingLocationSelector({
               type="button"
               disabled={disabled || !stateCode}
               onClick={() => setShowCustomCityField(!showCustomCityField)}
-              className="text-[11px] font-semibold text-teal-700 hover:text-teal-900 transition-colors cursor-pointer disabled:opacity-40"
+              className="text-[11px] font-semibold text-blue-700 hover:text-blue-900 transition-colors cursor-pointer disabled:opacity-40"
             >
               {showCustomCityField ? '✕ Cancel custom city' : '+ Enter custom city'}
             </button>
@@ -919,12 +919,12 @@ export function CascadingLocationSelector({
                     handleAddCustomCity();
                   }
                 }}
-                className="w-full px-2.5 py-1 text-xs rounded-lg border border-slate-300 focus:outline-hidden focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                className="w-full px-2.5 py-1 text-xs rounded-lg border border-slate-300 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
               />
               <button
                 type="button"
                 onClick={handleAddCustomCity}
-                className="px-2.5 py-1 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-bold shrink-0 cursor-pointer"
+                className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold shrink-0 cursor-pointer"
               >
                 Set
               </button>

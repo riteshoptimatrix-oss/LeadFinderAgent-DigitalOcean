@@ -23,7 +23,8 @@ import {
   Layers,
   ArrowUpRight,
   Trash2,
-  AlertTriangle
+  AlertTriangle,
+  Square
 } from 'lucide-react';
 
 interface ScheduledTasksMonitorProps {
@@ -104,6 +105,7 @@ export default function ScheduledTasksMonitor({
     | null
   >(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
+  const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
   const deleteDialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -183,6 +185,24 @@ export default function ScheduledTasksMonitor({
       setSelectedIds(new Set());
     } else {
       setSelectedIds(new Set(selectableFiltered.map((item) => item.id)));
+    }
+  };
+
+  const handleStopRun = async (runId: string) => {
+    setStoppingRunId(runId);
+    try {
+      await api.post(`/auto-leadfinder/runs/${encodeURIComponent(runId)}/stop`, null, {
+        params: { user_email: userEmail },
+      });
+      toast.success('Stopped active scraping run.');
+      refetch();
+      onScheduleDeleted?.();
+    } catch (err: unknown) {
+      const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
+      const msg = errorObj?.response?.data?.detail || errorObj?.message || 'Failed to stop run.';
+      toast.error(msg);
+    } finally {
+      setStoppingRunId(null);
     }
   };
 
@@ -604,11 +624,27 @@ export default function ScheduledTasksMonitor({
                     <h4 className="text-sm font-bold text-slate-900">{item.title}</h4>
                   </div>
 
-                  <div className="flex items-center gap-2.5 self-end sm:self-center">
+                  <div className="flex items-center gap-2 self-end sm:self-center">
                     <span className="text-xs text-slate-400 font-medium">
                       {isRunning ? 'Started At: ' : item.is_upcoming ? 'Planned Run: ' : 'Executed At: '}
                       <strong className="text-slate-700">{item.scheduled_date_time || item.created_at}</strong>
                     </span>
+                    {isRunning && !item.is_upcoming && (
+                      <button
+                        type="button"
+                        disabled={stoppingRunId === item.id}
+                        onClick={() => handleStopRun(item.id)}
+                        title="Stop this running schedule"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-700 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {stoppingRunId === item.id ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Square className="w-3 h-3 fill-current" />
+                        )}
+                        <span>{stoppingRunId === item.id ? 'Stopping...' : 'Stop'}</span>
+                      </button>
+                    )}
                     {itemSelectable && (
                       <button
                         type="button"

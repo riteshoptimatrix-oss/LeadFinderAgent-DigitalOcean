@@ -949,7 +949,7 @@ export default function AutoLeadFinderPage() {
 
                     <div className="space-y-1">
                       <div className="flex items-center justify-between">
-                        <label className="text-xs font-semibold text-slate-600 uppercase flex items-center gap-1.5">
+                        <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
                           <Tag className="w-3.5 h-3.5 text-blue-600" />
                           <span>Industry Keyword / Niche</span>
                         </label>
@@ -974,7 +974,7 @@ export default function AutoLeadFinderPage() {
                     </div>
 
                     <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-600 uppercase block">
+                      <label className="text-xs font-semibold text-slate-700 block">
                         Daily Limit (Quota)
                       </label>
                       <select

@@ -67,11 +67,12 @@ async def _execute_content_job(
             })
     except (TimeoutError, asyncio.TimeoutError) as te:
         logger.error(f"Async job {job_id} timed out: {te}")
+        detail = str(te).strip() if str(te).strip() else timeout_message
         job.update({
             "status": "failed",
             "success": False,
             "response": None,
-            "error": timeout_message,
+            "error": detail,
             "updated_at": time.monotonic(),
         })
     except Exception as e:

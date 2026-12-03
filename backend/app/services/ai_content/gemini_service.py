@@ -344,16 +344,27 @@ class GeminiBrowserService:
                 '--disable-blink-features=AutomationControlled',
                 '--no-sandbox',
                 '--disable-dev-shm-usage',
+                '--disable-gpu',
                 '--disable-infobars',
                 '--window-size=1280,900',
             ]
+
+            # Clean stale Chromium profile locks on Linux/after unexpected restarts
+            for lock_name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+                lock_path = os.path.join(self.user_data_dir, lock_name)
+                if os.path.exists(lock_path):
+                    try:
+                        os.remove(lock_path)
+                    except OSError:
+                        pass
 
             self._context = await self._playwright.chromium.launch_persistent_context(
                 user_data_dir=self.user_data_dir,
                 headless=headless,
                 args=launch_args,
+                locale="en-US",
                 viewport={"width": 1280, "height": 900},
-                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
             )
 
             # Ensure page exists
@@ -363,16 +374,17 @@ class GeminiBrowserService:
                 self._page = await self._context.new_page()
 
             # Set default timeout
-            self._page.set_default_timeout(30000)
+            self._page.set_default_timeout(20000)
 
             logger.info("Navigating to https://gemini.google.com/app...")
-            await self._page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=30000)
+            await self._page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=25000)
+            await self._dismiss_optional_dialogs(self._page)
             # Wait directly for the editable prompt textbox instead of slow networkidle + sleep(2)
             try:
                 await self._page.wait_for_selector(
                     'div[role="textbox"][contenteditable="true"], rich-textarea div.ql-editor, div[role="textbox"], div.ql-editor, textarea',
                     state="visible",
-                    timeout=15000,
+                    timeout=10000,
                 )
             except Exception:
                 await asyncio.sleep(0.5)
@@ -510,7 +522,43 @@ class GeminiBrowserService:
         parsed["raw_output"] = raw_output
         return parsed
 
-    async def _send_prompt_and_extract_response(self, prompt: str, timeout_sec: int = 90) -> str:
+    async def _dismiss_optional_dialogs(self, page: Page) -> None:
+        """Dismiss consent, cookie, or sign-out promotional dialogs that block Gemini UI."""
+        dismiss_selectors = [
+            'button:has-text("Accept all")',
+            'button:has-text("Reject all")',
+            'button:has-text("Got it")',
+            'button:has-text("Stay signed out")',
+            'button:has-text("No thanks")',
+            'button:has-text("Dismiss")',
+        ]
+        for selector in dismiss_selectors:
+            try:
+                btn = page.locator(selector).first
+                if await btn.is_visible(timeout=500):
+                    await btn.click(timeout=2000)
+                    await asyncio.sleep(0.25)
+            except Exception:
+                continue
+
+    async def _check_for_gate(self, page: Page) -> Optional[str]:
+        """Detect if Gemini redirected to Google sign-in, consent, or a verification gate."""
+        current_url = (page.url or "").lower()
+        if "accounts.google.com" in current_url:
+            return "Gemini redirected to Google Sign-In. Please sign in to the Gemini browser session."
+        if "consent.google.com" in current_url:
+            return "Google consent page is blocking Gemini in the browser session."
+        try:
+            has_captcha = await page.locator(
+                'iframe[src*="recaptcha"], iframe[title*="reCAPTCHA"], #captcha-form'
+            ).count()
+            if has_captcha > 0:
+                return "Gemini presented a verification/CAPTCHA challenge in the automated browser."
+        except Exception:
+            pass
+        return None
+
+    async def _send_prompt_and_extract_response(self, prompt: str, timeout_sec: int = 75) -> str:
         """
         Submits prompt to Gemini Web and extracts the completed text response.
         Enforces locking to ensure serialized, crash-resilient browser execution.
@@ -528,12 +576,12 @@ class GeminiBrowserService:
                 # Start a fresh chat for each request to avoid stale DOM/context bloat
                 current_url = page.url or ""
                 if "accounts.google.com" in current_url or "consent.google.com" in current_url:
-                    await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=25000)
+                    await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=20000)
                     current_url = page.url or ""
 
                 if "gemini.google.com/app" not in current_url:
                     logger.info("Navigating back to https://gemini.google.com/app...")
-                    await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=25000)
+                    await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=20000)
                 elif current_url.rstrip("/") != "https://gemini.google.com/app":
                     # Already in an existing /app/<chat_id> thread; click New chat or reload /app
                     started_new = False
@@ -552,15 +600,21 @@ class GeminiBrowserService:
                         except Exception:
                             continue
                     if not started_new:
-                        await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=25000)
+                        await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=20000)
 
-                if "accounts.google.com" in (page.url or ""):
-                    raise RuntimeError("Google account sign-in is required in the Gemini browser session.")
+                await self._dismiss_optional_dialogs(page)
+
+                gate_error = await self._check_for_gate(page)
+                if gate_error:
+                    raise RuntimeError(gate_error)
 
                 # Locate prompt editor
                 editor = await self._locate_prompt_input(page)
                 if not editor:
-                    raise RuntimeError("Could not locate Gemini prompt input field. The Gemini UI may have changed.")
+                    gate_error = await self._check_for_gate(page)
+                    if gate_error:
+                        raise RuntimeError(gate_error)
+                    raise RuntimeError("Could not locate Gemini prompt input field. The Gemini UI may have changed or requires sign-in.")
 
                 # Count existing model responses and capture previous text to detect strictly new output
                 existing_responses = await self._get_response_elements(page)
@@ -591,6 +645,10 @@ class GeminiBrowserService:
 
                 return extracted_text
 
+            except asyncio.CancelledError:
+                logger.warning("Gemini automation cancelled (outer timeout); resetting browser context.")
+                await self._close_locked()
+                raise
             except PlaywrightTimeout as te:
                 logger.error(f"Timeout during Gemini web interaction: {te}")
                 await self._reset_page_locked()
@@ -714,10 +772,17 @@ class GeminiBrowserService:
 
     async def _get_response_elements(self, page: Page):
         """Returns model response elements without double-counting nested markdown containers."""
-        elements = await page.query_selector_all('message-content')
-        if elements:
-            return elements
-        return await page.query_selector_all('.model-response-text, div.markdown')
+        for sel in (
+            'model-response message-content',
+            'message-content',
+            'model-response .model-response-text',
+            '[data-message-author-role="model"]',
+            '.model-response-text, div.markdown',
+        ):
+            elements = await page.query_selector_all(sel)
+            if elements:
+                return elements
+        return []
 
     async def _is_stop_button_visible(self, page: Page) -> bool:
         """Checks whether a visible Stop-generating button is currently active."""
@@ -735,18 +800,24 @@ class GeminiBrowserService:
         page: Page,
         initial_count: int,
         previous_last_text: str = "",
-        timeout_sec: int = 90,
+        timeout_sec: int = 75,
     ) -> str:
         """
         Polls rapidly (250ms) for response generation until streaming stops and text stabilizes.
+        Fails fast if no response activity starts within 25 seconds.
         """
         start_time = asyncio.get_event_loop().time()
         last_text = ""
         stable_iterations = 0
         min_stable_required = 2  # 2 * 0.25s = 0.5s stability after stop button disappears
+        saw_activity = False
 
         while (asyncio.get_event_loop().time() - start_time) < timeout_sec:
+            elapsed = asyncio.get_event_loop().time() - start_time
             stop_visible = await self._is_stop_button_visible(page)
+            if stop_visible:
+                saw_activity = True
+
             responses = await self._get_response_elements(page)
 
             if responses and (len(responses) > initial_count or initial_count == 0):
@@ -758,14 +829,21 @@ class GeminiBrowserService:
                 cleaned_text = self._clean_gemini_output(raw_text)
 
                 if cleaned_text and (len(responses) > initial_count or cleaned_text != previous_last_text):
+                    saw_activity = True
                     if cleaned_text == last_text:
                         stable_iterations += 1
                         if stable_iterations >= min_stable_required and not stop_visible:
-                            logger.info(f"Response finalized in {asyncio.get_event_loop().time() - start_time:.2f}s")
+                            logger.info(f"Response finalized in {elapsed:.2f}s")
                             return cleaned_text
                     else:
                         stable_iterations = 0
                         last_text = cleaned_text
+
+            if not saw_activity and elapsed >= 25.0:
+                gate_error = await self._check_for_gate(page)
+                if gate_error:
+                    raise RuntimeError(gate_error)
+                raise TimeoutError("Gemini did not start generating a response within 25s. Please ensure the session is signed in and try again.")
 
             await asyncio.sleep(0.25)
 

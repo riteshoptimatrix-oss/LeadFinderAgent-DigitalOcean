@@ -57,6 +57,7 @@ interface ScheduledTaskItem {
   scheduled_date?: string;
   current_area?: string;
   next_area?: string;
+  active_job_id?: string | null;
   daily_collected_today?: number;
   localities_processed?: Array<{
     locality?: string;
@@ -757,6 +758,16 @@ export default function ScheduledTasksMonitor({
                       {isRunning ? 'Started At: ' : item.is_upcoming ? 'Planned Run: ' : 'Executed At: '}
                       <strong className="text-slate-700">{item.scheduled_date_time || item.created_at}</strong>
                     </span>
+                    {!item.is_upcoming && item.active_job_id && (
+                      <Link
+                        href={`/dashboard/search/detail?id=${encodeURIComponent(item.active_job_id)}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 transition-colors"
+                        title="Open live Search Campaign details and logs"
+                      >
+                        <span>{isRunning ? 'Live Campaign' : 'View Campaign'}</span>
+                        <ArrowUpRight className="w-3 h-3" />
+                      </Link>
+                    )}
                     {!item.is_upcoming && receivedLeads > 0 && (
                       <Link
                         href={`/dashboard/leads?is_auto_lead=auto${item.city ? `&city=${encodeURIComponent(item.city)}` : ''}`}

@@ -138,7 +138,10 @@ export default function AutoLeadFinderPage() {
       return res.data?.data;
     },
     enabled: isAuthorized && !!effectiveEmail,
-    refetchInterval: (isDiscovering || isEditingConfig) ? false : 5000,
+    refetchInterval: (query) => {
+      if (isDiscovering || isEditingConfig) return false;
+      return query.state.data?.is_running ? 3000 : 5000;
+    },
     refetchIntervalInBackground: false,
   });
 
@@ -430,8 +433,8 @@ export default function AutoLeadFinderPage() {
   };
 
   const handleTriggerManualRun = async () => {
-    const effectiveCity = city.trim() || (isKutchUser ? 'Kutch district' : '');
-    const effectiveKeyword = keywordInput.trim() || (isKutchUser ? 'Travel Agency' : '');
+    const effectiveCity = city.trim() || settingsResponse?.city || (isKutchUser ? 'Kutch district' : '');
+    const effectiveKeyword = keywordInput.trim() || settingsResponse?.keyword || (isKutchUser ? 'Travel Agency' : '');
     if (!effectiveCity || !effectiveKeyword) {
       toast.error('Please enter a target city and industry keyword first.');
       return;
@@ -447,13 +450,15 @@ export default function AutoLeadFinderPage() {
       } else if (data?.already_running) {
         toast.info(data.message || 'Scraping is already running.');
       } else {
-        toast.success(`Lead scraping started for ${city || 'Target City'}!`);
+        toast.success(`Lead scraping started for ${effectiveCity}!`);
       }
       setActiveTab('tasks');
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['auto-leadfinder-settings', effectiveEmail] }),
         queryClient.invalidateQueries({ queryKey: ['scheduled-tasks-live-monitor', effectiveEmail] }),
-        queryClient.invalidateQueries({ queryKey: ['auto-leadfinder-history', effectiveEmail] })
+        queryClient.invalidateQueries({ queryKey: ['auto-leadfinder-history', effectiveEmail] }),
+        queryClient.invalidateQueries({ queryKey: ['search-jobs'] }),
+        queryClient.invalidateQueries({ queryKey: ['search-history'] }),
       ]);
       refetchSettings();
       refetchHistory();
@@ -581,9 +586,9 @@ export default function AutoLeadFinderPage() {
               )}
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              {isKutchUser
-                ? 'Autonomous daily lead discovery systematically covering localities of Kutch for Travel Agency leads.'
-                : `Autonomous daily lead discovery for ${displayCity || 'your target city'} targeting ${activeKeyword} leads.`}
+              {displayCity
+                ? `Autonomous daily lead discovery covering areas of ${displayCity} for ${activeKeyword || 'business'} leads.`
+                : 'Configure your target city and keyword to start automated daily lead discovery.'}
             </p>
           </div>
         </div>

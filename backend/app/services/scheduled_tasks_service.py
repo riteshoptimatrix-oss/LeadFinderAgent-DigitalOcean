@@ -818,6 +818,7 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                 "daily_collected_today": run.get("daily_collected_today", today_leads_count),
                 "current_area": run.get("current_area"),
                 "next_area": run.get("next_area"),
+                "active_job_id": run.get("active_job_id"),
                 "localities_processed": locs,
                 "error_message": run.get("error_message"),
                 "progress_percentage": calc_progress,

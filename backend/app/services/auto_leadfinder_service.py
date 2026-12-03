@@ -1726,6 +1726,7 @@ async def _run_single_user_pipeline_locked(
                 batch_succeeded = False
                 last_err_msg: Optional[str] = None
 
+                effective_grid_size = 1 if batch_limit <= 50 else 2
                 for attempt in range(area_retry_attempts + 1):
                     if await _check_cancelled():
                         was_stopped = True
@@ -1741,7 +1742,7 @@ async def _run_single_user_pipeline_locked(
                             provider="Auto LeadFinder",
                             user_id=user_id or "system",
                             exhaustive=True,
-                            grid_size=3,
+                            grid_size=effective_grid_size,
                             target_cap="ALL",
                         )
 
@@ -1771,10 +1772,10 @@ async def _run_single_user_pipeline_locked(
                             provider="Auto LeadFinder",
                             user_id=user_id or "system",
                             exhaustive=True,
-                            grid_size=3,
+                            grid_size=effective_grid_size,
                             target_cap="ALL",
-                            max_consecutive_zero_queries=3,
-                            max_consecutive_skipped=80,
+                            max_consecutive_zero_queries=2,
+                            max_consecutive_skipped=35,
                         )
 
                         auto_update_fields: Dict[str, Any] = {

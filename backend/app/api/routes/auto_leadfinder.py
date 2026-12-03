@@ -630,6 +630,7 @@ async def discover_city_areas_gemini_playwright(
         # Automatically schedule all received areas city-wise
         stats = await get_kpi_stats(user_email=target_email)
         sched_time = (stats.get("schedule_time") if stats else None) or "00:00"
+        tz_name = (stats.get("timezone") if stats else None) or "Asia/Kolkata"
         scheduled = False
         try:
             from app.main import scheduler
@@ -640,6 +641,7 @@ async def discover_city_areas_gemini_playwright(
                 user_email=target_email,
                 schedule_time=sched_time,
                 is_active=True,
+                tz_name=tz_name,
             )
             scheduled = True
         except Exception as sched_err:
@@ -714,6 +716,8 @@ async def trigger_manual_run(
     """
     try:
         db = db_instance.db if db_instance.db is not None else get_db()
+        if hasattr(db, "_db"):
+            db = db._db
         target_email = resolve_target_user_email(current_user, user_email).strip().lower()
 
         # Check if scraping is already actively running for this user
@@ -730,8 +734,17 @@ async def trigger_manual_run(
                     "run_id": str(active_run["_id"]),
                     "message": f"Scraping is already active for {target_email}."
                 }
+            # Mark stale run as completed/cleaned before starting a new one
+            from app.services.auto_leadfinder_service import _get_run_completion_state
+            stale_target = active_run.get("target_for_this_run") or active_run.get("daily_limit_target") or 100
+            stale_state = _get_run_completion_state(active_run.get("total_collected", 0), stale_target)
+            await db["auto_leadfinder_runs"].update_one(
+                {"_id": active_run["_id"]},
+                {"$set": {**stale_state, "completed_at": now_utc}},
+            )
 
-        # Check user settings
+        # Check user settings & remaining daily target
+        stats = await get_kpi_stats(user_email=target_email, db=db)
         settings = await get_or_create_settings(user_email=target_email, db=db)
         is_kutch_target = target_email == TARGET_USER_EMAIL.lower()
         target_city = (settings.get("city") or "").strip()
@@ -743,10 +756,19 @@ async def trigger_manual_run(
                 detail="Target city and search keyword must be configured before starting Auto LeadFinder."
             )
 
+        daily_limit = max(int(settings.get("daily_limit") or (500 if is_kutch_target else 100)), 1)
+        today_collected = int(stats.get("today_leads_collected") or 0)
+        remaining_target = max(daily_limit - today_collected, 0)
+        if remaining_target <= 0:
+            return {
+                "success": True,
+                "target_already_met": True,
+                "message": f"Daily target of {daily_limit} leads is already completed today ({today_collected}/{daily_limit}).",
+            }
+
         # Synchronously pre-create RUNNING document in DB
         run_id = ObjectId()
         now_ist = datetime.now(KOLKATA_TZ)
-        daily_limit = settings.get("daily_limit", 100)
         target_country = settings.get("country") or ("India" if is_kutch_target else "")
         target_state = settings.get("state") or ("Gujarat" if is_kutch_target else "")
         location_mode = settings.get("location_mode", "custom_city" if not is_kutch_target else "kutch_systematic")
@@ -765,7 +787,8 @@ async def trigger_manual_run(
             "last_heartbeat": now_utc,
             "completed_at": None,
             "daily_limit_target": daily_limit,
-            "target_for_this_run": max(daily_limit, 100),
+            "target_for_this_run": remaining_target,
+            "daily_collected_before_run": today_collected,
             "location_mode": "custom_city" if is_custom_city else "kutch_systematic",
             "target_country": target_country,
             "target_state": target_state,

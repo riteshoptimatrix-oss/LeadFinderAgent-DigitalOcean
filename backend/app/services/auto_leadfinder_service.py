@@ -1579,6 +1579,9 @@ async def _run_single_user_pipeline_locked(
             area_had_error = False
 
             for keyword in active_keywords:
+                if await _check_cancelled():
+                    was_stopped = True
+                    break
                 needed = target_for_this_run - total_collected
                 if needed <= 0:
                     break
@@ -1591,6 +1594,9 @@ async def _run_single_user_pipeline_locked(
                 last_err_msg: Optional[str] = None
 
                 for attempt in range(area_retry_attempts + 1):
+                    if await _check_cancelled():
+                        was_stopped = True
+                        break
                     try:
                         job_id = await progress_service.create_job(
                             keyword=kw_clean or keyword,
@@ -1685,6 +1691,9 @@ async def _run_single_user_pipeline_locked(
                         if attempt < area_retry_attempts and area_retry_delay_seconds > 0:
                             await asyncio.sleep(area_retry_delay_seconds)
 
+                if was_stopped or await _check_cancelled():
+                    was_stopped = True
+                    break
                 if not batch_succeeded:
                     area_had_error = True
                     area_failure_reason = last_err_msg or "Area batch execution failed"

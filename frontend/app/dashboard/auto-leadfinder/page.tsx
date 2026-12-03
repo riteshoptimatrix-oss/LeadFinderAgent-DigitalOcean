@@ -116,6 +116,7 @@ export default function AutoLeadFinderPage() {
 
   const [isDiscovering, setIsDiscovering] = useState<boolean>(false);
   const [isEditingConfig, setIsEditingConfig] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<'overview' | 'tasks'>('overview');
   const [hasInitializedMode, setHasInitializedMode] = useState<boolean>(false);
   const [discoveryStatusText, setDiscoveryStatusText] = useState<string>('');
   const [geminiRawResponse, setGeminiRawResponse] = useState<string>('');
@@ -125,6 +126,7 @@ export default function AutoLeadFinderPage() {
   const {
     data: settingsResponse,
     isLoading: loadingSettings,
+    isError: settingsError,
     refetch: refetchSettings,
     isRefetching: refetchingSettings
   } = useQuery({
@@ -136,7 +138,8 @@ export default function AutoLeadFinderPage() {
       return res.data?.data;
     },
     enabled: isAuthorized && !!effectiveEmail,
-    refetchInterval: (isDiscovering || isEditingConfig) ? false : 3000,
+    refetchInterval: (isDiscovering || isEditingConfig) ? false : 5000,
+    refetchIntervalInBackground: false,
   });
 
   const selectedUserAccessItem = usersWithAccess.find(
@@ -156,18 +159,20 @@ export default function AutoLeadFinderPage() {
   const {
     data: historyResponse,
     isLoading: loadingHistory,
+    isError: historyError,
     refetch: refetchHistory,
     isRefetching: refetchingHistory
   } = useQuery({
     queryKey: ['auto-leadfinder-history', effectiveEmail],
     queryFn: async () => {
       const res = await api.get('/auto-leadfinder/history', {
-        params: { user_email: effectiveEmail, limit: 15 }
+        params: { user_email: effectiveEmail, limit: 25 }
       });
       return res.data?.data || [];
     },
-    enabled: isAuthorized && !!effectiveEmail,
-    refetchInterval: (isDiscovering || isEditingConfig) ? false : 3000,
+    enabled: isAuthorized && !!effectiveEmail && activeTab === 'overview',
+    refetchInterval: (isDiscovering || isEditingConfig || activeTab !== 'overview') ? false : 5000,
+    refetchIntervalInBackground: false,
   });
 
   // Local state for unified configuration form
@@ -191,7 +196,6 @@ export default function AutoLeadFinderPage() {
   const [isTriggeringRun, setIsTriggeringRun] = useState<boolean>(false);
   const [showCatalog, setShowCatalog] = useState<boolean>(false);
   const [showAreasModal, setShowAreasModal] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'overview' | 'tasks'>('overview');
   const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const [historySearch, setHistorySearch] = useState<string>('');
@@ -355,9 +359,18 @@ export default function AutoLeadFinderPage() {
   };
 
   const handleSaveSettings = async () => {
+    const trimmedCity = (city || '').trim();
+    const finalKeyword = (keywordInput || (isKutchUser ? 'Travel Agency' : '')).trim();
+    if (!isKutchUser && !trimmedCity) {
+      toast.error('Please select a target Country, State, and City before saving.');
+      return;
+    }
+    if (!finalKeyword) {
+      toast.error('Please enter an industry keyword or niche before saving.');
+      return;
+    }
     setIsSaving(true);
     try {
-      const finalKeyword = (keywordInput || (isKutchUser ? 'Travel Agency' : 'Business')).trim();
       const payload = {
         is_configured: true,
         is_active: isActive,
@@ -422,7 +435,9 @@ export default function AutoLeadFinderPage() {
         params: { user_email: effectiveEmail }
       });
       const data = res?.data;
-      if (data?.already_running) {
+      if (data?.target_already_met) {
+        toast.info(data.message || 'Daily lead target is already completed for today.');
+      } else if (data?.already_running) {
         toast.info(data.message || 'Scraping is already running.');
       } else {
         toast.success(`Lead scraping started for ${city || 'Target City'}!`);
@@ -509,7 +524,8 @@ export default function AutoLeadFinderPage() {
     const [hh, mm] = (scheduleTime || '00:00').split(':').map(Number);
     const ampm = hh >= 12 ? 'PM' : 'AM';
     const h12 = hh % 12 || 12;
-    return `${String(h12).padStart(2, '0')}:${String(mm || 0).padStart(2, '0')} ${ampm} IST`;
+    const tzShort = userTimezone.includes('Kolkata') ? 'IST' : (userTimezone.split('/').pop() || userTimezone);
+    return `${String(h12).padStart(2, '0')}:${String(mm || 0).padStart(2, '0')} ${ampm} ${tzShort}`;
   })();
 
   return (
@@ -1036,6 +1052,7 @@ export default function AutoLeadFinderPage() {
                       value={scheduleTime}
                       onChange={(t) => setScheduleTime(t)}
                       label="Daily Execution Time"
+                      timezoneLabel={userTimezone}
                       showPresets={true}
                     />
 
@@ -1384,11 +1401,26 @@ export default function AutoLeadFinderPage() {
               </div>
             </div>
 
-            {/* Loading / Empty / Table States (Matching Leads Page) */}
+            {/* Loading / Error / Empty / Table States (Matching Leads Page) */}
             {loadingHistory ? (
               <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-slate-200 shadow-2xs gap-3">
                 <div className="w-9 h-9 border-3 border-blue-500 border-t-transparent rounded-full animate-spin" />
                 <p className="text-sm font-medium text-slate-500">Loading scraping history...</p>
+              </div>
+            ) : historyError ? (
+              <div className="flex flex-col items-center justify-center py-16 bg-white rounded-2xl border border-rose-200 shadow-2xs text-center px-4">
+                <AlertTriangle className="w-10 h-10 text-rose-400 mb-3" />
+                <h3 className="text-base font-bold text-slate-800">Unable to load scraping history</h3>
+                <p className="text-sm text-slate-500 mt-1 max-w-sm">
+                  There was an error fetching execution logs. Please try again.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => refetchHistory()}
+                  className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                >
+                  Retry
+                </button>
               </div>
             ) : filteredHistory.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 bg-white rounded-2xl border border-slate-200 shadow-2xs text-center px-4">

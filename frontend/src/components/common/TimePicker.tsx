@@ -11,6 +11,7 @@ interface TimePickerProps {
   className?: string;
   clockSize?: number;
   showPresets?: boolean;
+  timezoneLabel?: string;
 }
 
 export default function TimePicker({
@@ -20,6 +21,7 @@ export default function TimePicker({
   label,
   className = '',
   showPresets = true,
+  timezoneLabel = 'Asia/Kolkata IST',
 }: TimePickerProps) {
   // Parse 24h string "HH:MM" into hour (1-12), minute (0-59), period (AM/PM)
   const { hour12, minute, period } = useMemo(() => {
@@ -75,7 +77,7 @@ export default function TimePicker({
         <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
           <Clock className="w-3.5 h-3.5 text-blue-600" />
           <span>{label}</span>
-          <span className="text-[10px] font-normal text-slate-400">(Asia/Kolkata IST)</span>
+          <span className="text-[10px] font-normal text-slate-400">({timezoneLabel})</span>
         </label>
       )}
 
@@ -89,7 +91,9 @@ export default function TimePicker({
               {String(hour12).padStart(2, '0')}:{String(minute).padStart(2, '0')}
             </span>
             <span className="text-xs font-bold text-blue-700 ml-0.5">{period}</span>
-            <span className="text-[10px] font-medium text-slate-400 ml-0.5">IST</span>
+            <span className="text-[10px] font-medium text-slate-400 ml-0.5">
+              {timezoneLabel.includes('Kolkata') ? 'IST' : timezoneLabel.split('/').pop()}
+            </span>
           </div>
 
           {/* Selectors: Hour + Minute + AM/PM */}

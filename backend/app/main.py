@@ -375,32 +375,6 @@ async def lifespan(app: FastAPI):
         max_instances=1
     )
 
-    # Auto LeadFinder daily scraping at 12:00 AM IST for kutchtourguide@gmail.com
-    async def _auto_leadfinder_daily():
-        try:
-            from app.services.auto_leadfinder_service import run_auto_leadfinder_pipeline
-            await run_auto_leadfinder_pipeline(trigger_type="SCHEDULED")
-        except Exception as e:
-            logger.error(f"Auto LeadFinder scheduled job error: {e}")
-            raise
-
-    try:
-        import zoneinfo
-        kolkata_tz = zoneinfo.ZoneInfo("Asia/Kolkata")
-    except Exception:
-        kolkata_tz = "Asia/Kolkata"
-
-    scheduler.add_job(
-        safe_scheduler_job(_auto_leadfinder_daily, "auto_leadfinder_daily"),
-        'cron',
-        hour=0,
-        minute=0,
-        timezone=kolkata_tz,
-        max_instances=1,
-        coalesce=True,
-        misfire_grace_time=3600
-    )
-
     # Daily cleanup job - wrapped for safety
     async def _daily_cleanup():
         try:
@@ -425,7 +399,7 @@ async def lifespan(app: FastAPI):
     # Synchronize all active user schedules (Auto LeadFinder, EAS auto-send, and silent Bulk Analysis) from DB
     try:
         from app.services.scheduled_tasks_service import sync_all_schedules_from_db
-        asyncio.create_task(sync_all_schedules_from_db(scheduler))
+        await sync_all_schedules_from_db(scheduler)
     except Exception as sync_err:
         logger.error(f"Failed to initiate schedule sync from DB: {sync_err}")
 

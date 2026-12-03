@@ -180,6 +180,8 @@ export default function AutoLeadFinderPage() {
   const [stateCode, setStateCode] = useState<string>('');
   const [city, setCity] = useState<string>('');
   const [scheduleTime, setScheduleTime] = useState<string>('00:00');
+  const [userTimezone, setUserTimezone] = useState<string>('Asia/Kolkata');
+  const [dailyResetTime, setDailyResetTime] = useState<string>('00:00');
   const [autoSendEASMode, setAutoSendEASMode] = useState<'disabled' | 'after_completion' | 'custom_time'>('disabled');
   const [autoSendEASTime, setAutoSendEASTime] = useState<string>('18:00');
   const [discoveredAreas, setDiscoveredAreas] = useState<any[]>([]);
@@ -225,6 +227,8 @@ export default function AutoLeadFinderPage() {
       setStateCode(settingsResponse.state_code || (isKutchUser ? 'GJ' : ''));
       setCity(settingsResponse.city || (isKutchUser ? 'Kutch district' : ''));
       setScheduleTime(settingsResponse.schedule_time || '00:00');
+      setUserTimezone(settingsResponse.timezone || 'Asia/Kolkata');
+      setDailyResetTime(settingsResponse.daily_reset_time || '00:00');
       const easMode = settingsResponse.auto_send_eas_mode as ('disabled' | 'after_completion' | 'custom_time' | undefined);
       if (easMode && ['disabled', 'after_completion', 'custom_time'].includes(easMode)) {
         setAutoSendEASMode(easMode);
@@ -367,6 +371,8 @@ export default function AutoLeadFinderPage() {
         city: (city || '').trim(),
         district: (city || '').trim(),
         schedule_time: scheduleTime || '00:00',
+        timezone: userTimezone || 'Asia/Kolkata',
+        daily_reset_time: dailyResetTime || '00:00',
         auto_send_eas: isEasyAdServerEnabled ? autoSendEASMode === 'after_completion' : false,
         auto_send_eas_mode: isEasyAdServerEnabled ? autoSendEASMode : 'disabled',
         auto_send_eas_time: autoSendEASTime || '18:00',
@@ -1032,6 +1038,36 @@ export default function AutoLeadFinderPage() {
                       label="Daily Execution Time"
                       showPresets={true}
                     />
+
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                          Timezone
+                        </label>
+                        <select
+                          value={userTimezone}
+                          onChange={(e) => setUserTimezone(e.target.value)}
+                          className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer"
+                        >
+                          <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
+                          <option value="UTC">UTC</option>
+                          <option value="Asia/Dubai">Asia/Dubai (GST)</option>
+                          <option value="Europe/London">Europe/London</option>
+                          <option value="America/New_York">America/New_York</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                          Daily Reset Time
+                        </label>
+                        <input
+                          type="time"
+                          value={dailyResetTime}
+                          onChange={(e) => setDailyResetTime(e.target.value || '00:00')}
+                          className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-900 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                        />
+                      </div>
+                    </div>
                   </div>
 
                   <div className="pt-2 border-t border-slate-200/70 space-y-3">

@@ -330,13 +330,19 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
         is_task_active = True
 
         if tid == "auto_leadfinder_daily":
-            # Check user's master automation switch
+            # Check user's master automation switch and dynamic schedule
             from app.services.auto_leadfinder_service import get_or_create_settings, get_next_scheduled_run_ist
             auto_settings = await get_or_create_settings(user_email=user_email, db=db)
+            user_sched_time = auto_settings.get("schedule_time") or "00:00"
+            user_tz_name = auto_settings.get("timezone") or "Asia/Kolkata"
+            clean_u_email = (user_email or TARGET_USER_EMAIL).strip().lower()
+            user_job = scheduler_jobs_map.get(f"auto_leadfinder_{clean_u_email}")
+            if user_job and user_job.next_run_time:
+                next_run_dt = user_job.next_run_time
             if not auto_settings.get("is_active", True) or not auto_settings.get("is_configured", True):
                 is_task_active = False
             elif not next_run_dt:
-                next_run_dt = get_next_scheduled_run_ist()
+                next_run_dt = get_next_scheduled_run_ist(schedule_time=user_sched_time, tz_name=user_tz_name)
         elif not next_run_dt:
             # Fallback calculation if scheduler was just restarted
             if tid == "daily_aggregate":
@@ -391,7 +397,7 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
         elif db_state.get("status") == "COMPLETED":
             status_code = "SCHEDULED"
             status_emoji = "🟡"
-            status_label = "Scheduled (Waiting for 12:00 AM IST)"
+            status_label = f"Scheduled ({next_run_ist_str})" if next_run_ist_str else "Scheduled"
             status_color = "amber"
             scheduled_count += 1
             completed_count += 1
@@ -520,8 +526,13 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
             if user_role != "ADMIN":
                 has_access = bool(user.get("auto_leadfinder_access", False))
 
+        sched_time = auto_settings.get("schedule_time") or "00:00"
+        user_tz_name = auto_settings.get("timezone") or "Asia/Kolkata"
+        daily_reset_time = auto_settings.get("daily_reset_time") or "00:00"
+        user_tz = zoneinfo.ZoneInfo(user_tz_name) if user_tz_name else KOLKATA_TZ
+
         is_active = bool(auto_settings.get("is_active", True)) and is_configured and has_access
-        today_midnight = get_today_midnight_utc()
+        today_midnight = get_today_midnight_utc(tz_name=user_tz_name, reset_time=daily_reset_time)
         today_leads_count = 0
 
         user_match_filters = [
@@ -543,7 +554,14 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
             }]
         })
 
-        next_midnight_ist = get_next_scheduled_run_ist()
+        user_sched_job = scheduler_jobs_map.get(f"auto_leadfinder_{clean_email}")
+        if user_sched_job and user_sched_job.next_run_time:
+            next_scheduled_dt = user_sched_job.next_run_time
+            if next_scheduled_dt.tzinfo is None:
+                next_scheduled_dt = next_scheduled_dt.replace(tzinfo=timezone.utc)
+            next_scheduled_dt = next_scheduled_dt.astimezone(user_tz)
+        else:
+            next_scheduled_dt = get_next_scheduled_run_ist(schedule_time=sched_time, tz_name=user_tz_name)
         settings_updated_utc = auto_settings.get("updated_at") or auto_settings.get("created_at") or now_utc
         if settings_updated_utc.tzinfo is None:
             settings_updated_utc = settings_updated_utc.replace(tzinfo=timezone.utc)
@@ -600,8 +618,8 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
             total_discovered = len(discovered_areas)
 
             for day_offset in range(10):
-                scheduled_dt_ist = next_midnight_ist + timedelta(days=day_offset)
-                scheduled_dt_str = scheduled_dt_ist.strftime("%d %b %Y, %I:%M:%S %p IST")
+                scheduled_dt_ist = next_scheduled_dt + timedelta(days=day_offset)
+                scheduled_dt_str = scheduled_dt_ist.astimezone(KOLKATA_TZ).strftime("%d %b %Y, %I:%M:%S %p IST")
                 scheduled_rel_str = format_relative_time(scheduled_dt_ist)
 
                 # Area mapping for this day based on discovery sequence
@@ -679,12 +697,23 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
             run_city = run.get("target_city") or target_city
             if run_city.lower().endswith(" district"):
                 run_city = run_city[:-9].strip()
-            raw_loc = locs[0] if len(locs) > 0 else run_city
-            if isinstance(raw_loc, dict):
-                run_area_name = raw_loc.get("locality") or raw_loc.get("name") or raw_loc.get("area") or run_city
+            area_names = []
+            for loc_entry in locs:
+                if isinstance(loc_entry, dict):
+                    nm = loc_entry.get("locality") or loc_entry.get("name") or loc_entry.get("area")
+                    if nm and nm not in area_names:
+                        area_names.append(nm)
+                elif loc_entry:
+                    nm = str(loc_entry)
+                    if nm not in area_names:
+                        area_names.append(nm)
+
+            if area_names:
+                run_area_name = area_names[0] if len(area_names) == 1 else f"{area_names[0]} (+{len(area_names) - 1} more)"
+                run_full_area = ", ".join(area_names[:5]) + (f" (+{len(area_names) - 5} more)" if len(area_names) > 5 else "")
             else:
-                run_area_name = str(raw_loc)
-            run_full_area = format_clean_location(run_area_name, run_city, target_district, target_state, target_country)
+                run_area_name = run.get("current_area") or run_city
+                run_full_area = format_clean_location(run_area_name, run_city, target_district, target_state, target_country)
 
             run_leads = run.get("total_collected", 0)
             run_target = run.get("target_for_this_run") or run.get("daily_limit_target") or lead_target
@@ -757,6 +786,10 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                 "leads_received": run_leads,
                 "target": run_target,
                 "remaining_leads": max(run_target - run_leads, 0),
+                "daily_collected_today": run.get("daily_collected_today", today_leads_count),
+                "current_area": run.get("current_area"),
+                "next_area": run.get("next_area"),
+                "localities_processed": locs,
                 "error_message": run.get("error_message"),
                 "progress_percentage": calc_progress,
                 "is_upcoming": False,
@@ -825,7 +858,13 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
     }
 
 
-def schedule_auto_leadfinder_job(scheduler, user_email: str, schedule_time: str = "00:00", is_active: bool = True):
+def schedule_auto_leadfinder_job(
+    scheduler,
+    user_email: str,
+    schedule_time: str = "00:00",
+    is_active: bool = True,
+    tz_name: str = "Asia/Kolkata",
+):
     """Dynamically register or update a user's Auto LeadFinder job in APScheduler."""
     if not scheduler:
         return
@@ -840,34 +879,44 @@ def schedule_auto_leadfinder_job(scheduler, user_email: str, schedule_time: str 
             pass
         return
 
-    import zoneinfo
     try:
-        kolkata_tz = zoneinfo.ZoneInfo("Asia/Kolkata")
+        target_tz = zoneinfo.ZoneInfo((tz_name or "Asia/Kolkata").strip())
     except Exception:
-        kolkata_tz = "Asia/Kolkata"
+        target_tz = KOLKATA_TZ
 
-    parts = schedule_time.strip().split(":")
-    h = int(parts[0]) if parts else 0
-    m = int(parts[1]) if len(parts) > 1 else 0
+    parts = (schedule_time or "00:00").strip().split(":")
+    h = int(parts[0]) if parts and parts[0].isdigit() else 0
+    m = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
 
     async def _run_user_pipeline():
         from app.services.auto_leadfinder_service import run_auto_leadfinder_pipeline
-        logger.info(f"[ALF_SCHEDULER] Triggering scheduled Auto LeadFinder run for {clean_email}")
+        logger.info(f"[ALF_SCHEDULER] Triggering scheduled Auto LeadFinder run for {clean_email} ({h:02d}:{m:02d} {target_tz})")
         await run_auto_leadfinder_pipeline(trigger_type="SCHEDULED", target_user_email=clean_email)
+
+    # Remove any existing or pending job first so replace works even before scheduler.start()
+    try:
+        scheduler.remove_job(job_id)
+    except Exception:
+        pass
+    if hasattr(scheduler, "_pending_jobs"):
+        scheduler._pending_jobs = [
+            item for item in scheduler._pending_jobs
+            if getattr(item[0], "id", None) != job_id
+        ]
 
     scheduler.add_job(
         _run_user_pipeline,
         'cron',
         hour=h,
         minute=m,
-        timezone=kolkata_tz,
+        timezone=target_tz,
         id=job_id,
         replace_existing=True,
         max_instances=1,
         coalesce=True,
         misfire_grace_time=3600
     )
-    logger.info(f"[ALF_SCHEDULER] Scheduled Auto LeadFinder for {clean_email} daily at {h:02d}:{m:02d} IST (Job: {job_id})")
+    logger.info(f"[ALF_SCHEDULER] Scheduled Auto LeadFinder for {clean_email} daily at {h:02d}:{m:02d} {target_tz} (Job: {job_id})")
 
 
 async def sync_all_schedules_from_db(scheduler):
@@ -886,13 +935,24 @@ async def sync_all_schedules_from_db(scheduler):
 
     # 1. Sync Auto LeadFinder user schedules
     try:
+        from app.services.auto_leadfinder_service import get_or_create_settings
+        # Ensure default target user settings exist before syncing
+        await get_or_create_settings(user_email=TARGET_USER_EMAIL, db=db)
+
         cursor = db["auto_leadfinder_settings"].find({"is_active": True})
         alf_count = 0
         async for doc in cursor:
             email = (doc.get("user_email") or "").strip().lower()
             if email:
-                sched_time = doc.get("schedule_time", "00:00")
-                schedule_auto_leadfinder_job(scheduler, user_email=email, schedule_time=sched_time, is_active=True)
+                sched_time = doc.get("schedule_time") or "00:00"
+                tz_name = doc.get("timezone") or "Asia/Kolkata"
+                schedule_auto_leadfinder_job(
+                    scheduler,
+                    user_email=email,
+                    schedule_time=sched_time,
+                    is_active=True,
+                    tz_name=tz_name,
+                )
                 alf_count += 1
         logger.info(f"[SCHEDULER_SYNC] Re-registered {alf_count} Auto LeadFinder scheduled jobs.")
     except Exception as e:

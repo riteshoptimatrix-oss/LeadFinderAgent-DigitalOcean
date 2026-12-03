@@ -43,8 +43,34 @@ def format_clean_location(*args, **kwargs) -> str:
 
     return ", ".join(parts)
 
-# Global async lock to ensure only one auto-scraping job runs at any time
+# Global async lock (legacy) and per-user locks to prevent concurrent runs for the same user
 _scraping_lock = asyncio.Lock()
+_user_scraping_locks: Dict[str, asyncio.Lock] = {}
+
+
+def _get_user_scraping_lock(user_email: str) -> asyncio.Lock:
+    key = (user_email or "").strip().lower()
+    if key not in _user_scraping_locks:
+        _user_scraping_locks[key] = asyncio.Lock()
+    return _user_scraping_locks[key]
+
+
+def _resolve_timezone(tz_name: Optional[str] = None) -> zoneinfo.ZoneInfo:
+    """Resolve an IANA timezone name with safe fallback to Asia/Kolkata."""
+    candidate = (tz_name or "Asia/Kolkata").strip()
+    try:
+        return zoneinfo.ZoneInfo(candidate)
+    except Exception:
+        return KOLKATA_TZ
+
+
+def _parse_hhmm(time_str: Optional[str], default_hour: int = 0, default_minute: int = 0) -> tuple[int, int]:
+    """Parse HH:MM (24-hour) string safely."""
+    raw = (time_str or "").strip()
+    match = re.match(r"^([0-1]?[0-9]|2[0-3]):([0-5][0-9])$", raw)
+    if not match:
+        return default_hour, default_minute
+    return int(match.group(1)), int(match.group(2))
 
 # Comprehensive and systematic catalog of all areas and localities within Kutch
 KUTCH_LOCALITIES_CATALOG = [
@@ -214,18 +240,28 @@ def get_raw_database():
     return db
 
 
-def get_today_midnight_utc() -> datetime:
-    """Return today's 12:00 AM IST in UTC datetime."""
-    now_ist = datetime.now(KOLKATA_TZ)
-    midnight_ist = now_ist.replace(hour=0, minute=0, second=0, microsecond=0)
-    return midnight_ist.astimezone(timezone.utc)
+def get_today_midnight_utc(tz_name: Optional[str] = None, reset_time: Optional[str] = None) -> datetime:
+    """Return the most recent daily reset boundary in UTC for the configured timezone and reset time."""
+    tz = _resolve_timezone(tz_name)
+    hour, minute = _parse_hhmm(reset_time, 0, 0)
+    now_local = datetime.now(tz)
+    reset_local = now_local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if now_local < reset_local:
+        reset_local -= timedelta(days=1)
+    return reset_local.astimezone(timezone.utc)
 
 
-def get_next_scheduled_run_ist() -> datetime:
-    """Calculate the next 12:00 AM IST run datetime."""
-    now_ist = datetime.now(KOLKATA_TZ)
-    next_run = now_ist.replace(hour=0, minute=0, second=0, microsecond=0)
-    if now_ist >= next_run:
+def get_next_scheduled_run_ist(
+    schedule_time: Optional[str] = None,
+    tz_name: Optional[str] = None,
+    now_ref: Optional[datetime] = None,
+) -> datetime:
+    """Calculate the next scheduled run datetime for the configured schedule_time and timezone."""
+    tz = _resolve_timezone(tz_name)
+    hour, minute = _parse_hhmm(schedule_time, 0, 0)
+    now_local = (now_ref.astimezone(tz) if now_ref else datetime.now(tz))
+    next_run = now_local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if now_local >= next_run:
         next_run += timedelta(days=1)
     return next_run
 
@@ -458,12 +494,51 @@ async def update_settings(payload: Dict[str, Any], user_email: Optional[str] = N
         try:
             val = int(payload["daily_limit"])
             if val > 0:
-                update_data["daily_limit"] = min(max(val, 100), 1000)
+                update_data["daily_limit"] = min(max(val, 1), 5000)
         except (ValueError, TypeError):
             pass
 
     if "schedule_time" in payload and payload["schedule_time"]:
-        update_data["schedule_time"] = str(payload["schedule_time"]).strip()
+        h, m = _parse_hhmm(str(payload["schedule_time"]), 0, 0)
+        update_data["schedule_time"] = f"{h:02d}:{m:02d}"
+    if "timezone" in payload and payload["timezone"]:
+        tz_str = str(payload["timezone"]).strip()
+        try:
+            zoneinfo.ZoneInfo(tz_str)
+            update_data["timezone"] = tz_str
+        except Exception:
+            pass
+    if "daily_reset_time" in payload and payload["daily_reset_time"]:
+        rh, rm = _parse_hhmm(str(payload["daily_reset_time"]), 0, 0)
+        update_data["daily_reset_time"] = f"{rh:02d}:{rm:02d}"
+    if "area_batch_limit" in payload and payload["area_batch_limit"] is not None:
+        try:
+            update_data["area_batch_limit"] = min(max(int(payload["area_batch_limit"]), 10), 500)
+        except (ValueError, TypeError):
+            pass
+    if "area_retry_attempts" in payload and payload["area_retry_attempts"] is not None:
+        try:
+            update_data["area_retry_attempts"] = min(max(int(payload["area_retry_attempts"]), 0), 5)
+        except (ValueError, TypeError):
+            pass
+    if "area_retry_delay_seconds" in payload and payload["area_retry_delay_seconds"] is not None:
+        try:
+            update_data["area_retry_delay_seconds"] = min(max(int(payload["area_retry_delay_seconds"]), 0), 120)
+        except (ValueError, TypeError):
+            pass
+    if "area_execution_delay_seconds" in payload and payload["area_execution_delay_seconds"] is not None:
+        try:
+            update_data["area_execution_delay_seconds"] = min(max(int(payload["area_execution_delay_seconds"]), 0), 300)
+        except (ValueError, TypeError):
+            pass
+    if "max_areas_per_run" in payload:
+        if payload["max_areas_per_run"] is None:
+            update_data["max_areas_per_run"] = None
+        else:
+            try:
+                update_data["max_areas_per_run"] = min(max(int(payload["max_areas_per_run"]), 1), 500)
+            except (ValueError, TypeError):
+                pass
     if "auto_send_eas_mode" in payload and payload["auto_send_eas_mode"] is not None:
         mode = str(payload["auto_send_eas_mode"]).strip().lower()
         if mode not in ("disabled", "after_completion", "custom_time"):
@@ -619,7 +694,10 @@ async def get_kpi_stats(user_email: Optional[str] = None, db = None) -> Dict[str
     user = await get_target_user(user_email=clean_email, db=db)
     user_id = str(user["_id"]) if user else None
 
-    today_midnight_utc = get_today_midnight_utc()
+    user_tz = settings.get("timezone") or "Asia/Kolkata"
+    daily_reset_time = settings.get("daily_reset_time") or "00:00"
+    sched_time = settings.get("schedule_time") or "00:00"
+    today_midnight_utc = get_today_midnight_utc(tz_name=user_tz, reset_time=daily_reset_time)
 
     total_leads_collected = 0
     today_leads_collected = 0
@@ -697,7 +775,7 @@ async def get_kpi_stats(user_email: Optional[str] = None, db = None) -> Dict[str
         lr["_id"] = str(lr["_id"])
         last_run_data = lr
 
-    next_run_ist = get_next_scheduled_run_ist()
+    next_run_ist = get_next_scheduled_run_ist(schedule_time=sched_time, tz_name=user_tz)
     curr_idx = settings.get("current_locality_index", 0) % len(KUTCH_LOCALITIES_CATALOG)
     current_locality = KUTCH_LOCALITIES_CATALOG[curr_idx]
 
@@ -740,7 +818,14 @@ async def get_kpi_stats(user_email: Optional[str] = None, db = None) -> Dict[str
         "is_active": effective_is_active,
         "easyadserver_access": easyadserver_access,
         "daily_limit": settings.get("daily_limit", 500 if is_kutch_target else 100),
-        "schedule_time": settings.get("schedule_time", "00:00"),
+        "schedule_time": sched_time,
+        "timezone": user_tz,
+        "daily_reset_time": daily_reset_time,
+        "area_batch_limit": settings.get("area_batch_limit", 100),
+        "area_retry_attempts": settings.get("area_retry_attempts", 2),
+        "area_retry_delay_seconds": settings.get("area_retry_delay_seconds", 5),
+        "area_execution_delay_seconds": settings.get("area_execution_delay_seconds", 0),
+        "max_areas_per_run": settings.get("max_areas_per_run"),
         "auto_send_eas": bool(settings.get("auto_send_eas", False)) and easyadserver_access,
         "auto_send_eas_mode": eas_mode,
         "auto_send_eas_time": eas_time,
@@ -773,9 +858,9 @@ async def get_kpi_stats(user_email: Optional[str] = None, db = None) -> Dict[str
         "default_visibility": settings.get("default_visibility", "visible"),
         "total_leads_collected": total_leads_collected,
         "today_leads_collected": today_leads_collected,
+        "remaining_daily_target": max(int(settings.get("daily_limit", 500 if is_kutch_target else 100)) - today_leads_collected, 0),
         "is_running": is_running,
-        "next_run_ist": next_run_ist.strftime("%Y-%m-%d %I:%M %p IST"),
-        "timezone": "Asia/Kolkata",
+        "next_run_ist": next_run_ist.strftime("%Y-%m-%d %I:%M %p %Z"),
         "last_run": last_run_data,
         "updated_at": settings.get("updated_at")
     }
@@ -841,8 +926,54 @@ async def _execute_job_with_heartbeat(
             pass
 
 
+async def _count_today_leads(
+    db,
+    clean_email: str,
+    user_id: Optional[str],
+    today_midnight_utc: datetime,
+) -> int:
+    """Count valid unique Auto LeadFinder leads collected since the configured daily reset boundary."""
+    user_match_filters: List[Dict[str, Any]] = [
+        {"assigned_user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}}
+    ]
+    if user_id:
+        user_match_filters.append({"user_id": user_id})
+        user_match_filters.append({"assigned_to": user_id})
+
+    return await db["leads"].count_documents({
+        "created_at": {"$gte": today_midnight_utc},
+        "$or": user_match_filters,
+        "$and": [{
+            "$or": [
+                {"source": "auto_leadfinder"},
+                {"requested_provider": "Auto LeadFinder"},
+                {"is_auto_lead": True},
+            ]
+        }],
+    })
+
+
+def _build_ordered_area_queue(
+    discovered_areas: List[Dict[str, Any]],
+    start_area_idx: int,
+    fallback_areas: List[Dict[str, Any]],
+    default_city: str,
+    default_state: str,
+    default_country: str,
+) -> List[Dict[str, Any]]:
+    """Order discovered areas starting from start_area_idx, then append deduplicated fallback areas."""
+    ordered: List[Dict[str, Any]] = []
+    if discovered_areas:
+        n = len(discovered_areas)
+        idx = start_area_idx % n
+        ordered.extend(discovered_areas[idx:])
+        ordered.extend(discovered_areas[:idx])
+    ordered.extend(fallback_areas)
+    return _dedupe_area_candidates(ordered, default_city, default_state, default_country)
+
+
 async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHEDULED", db = None, existing_run_id: Optional[ObjectId] = None) -> Dict[str, Any]:
-    """Execute scraping pipeline specifically for a single user."""
+    """Execute scraping pipeline specifically for a single user with per-user concurrency control."""
     if db is None:
         db = get_raw_database()
     if db is None:
@@ -863,6 +994,37 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                 pass
         return {"status": "error", "message": "Database unavailable"}
 
+    user_lock = _get_user_scraping_lock(clean_email)
+    if user_lock.locked() and existing_run_id is None:
+        logger.info(f"[AUTO_LEADFINDER] [{clean_email}] Skipping {trigger_type} run: another run is already in progress.")
+        return {"status": "already_running", "message": f"Scraping is already active for {clean_email}."}
+
+    async with user_lock:
+        return await _run_single_user_pipeline_locked(
+            clean_email=clean_email,
+            trigger_type=trigger_type,
+            db=db,
+            existing_run_id=existing_run_id,
+        )
+
+
+async def _run_single_user_pipeline_locked(
+    clean_email: str,
+    trigger_type: str,
+    db,
+    existing_run_id: Optional[ObjectId] = None,
+) -> Dict[str, Any]:
+    """Inner pipeline execution guarded by per-user lock."""
+    # Guard against overlapping DB runs (e.g., if triggered by another worker/scheduler)
+    if existing_run_id is None:
+        active_run = await db["auto_leadfinder_runs"].find_one({
+            "status": "RUNNING",
+            "user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"},
+        })
+        if active_run and not is_run_stale(active_run):
+            logger.info(f"[AUTO_LEADFINDER] [{clean_email}] Active non-stale run {active_run['_id']} already running. Skipping duplicate trigger.")
+            return {"status": "already_running", "run_id": str(active_run["_id"]), "message": "Run already in progress."}
+
     user = await get_target_user(user_email=clean_email, db=db)
     user_id = str(user["_id"]) if user else None
 
@@ -873,16 +1035,24 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
             user_access = bool(user.get("auto_leadfinder_access", False))
 
     settings = await get_or_create_settings(user_email=clean_email, db=db)
+    is_kutch_target = clean_email == TARGET_USER_EMAIL.lower()
     is_active = bool(settings.get("is_active", True)) and user_access
-    daily_limit = settings.get("daily_limit", 100)
+    daily_limit = max(int(settings.get("daily_limit") or (500 if is_kutch_target else 100)), 1)
+    user_tz_name = settings.get("timezone") or "Asia/Kolkata"
+    user_tz = _resolve_timezone(user_tz_name)
+    daily_reset_time = settings.get("daily_reset_time") or "00:00"
+    sched_time = settings.get("schedule_time") or "00:00"
+    area_batch_limit = max(int(settings.get("area_batch_limit") or 100), 10)
+    area_retry_attempts = max(int(settings.get("area_retry_attempts") if settings.get("area_retry_attempts") is not None else 2), 0)
+    area_retry_delay_seconds = max(int(settings.get("area_retry_delay_seconds") if settings.get("area_retry_delay_seconds") is not None else 5), 0)
+    area_execution_delay_seconds = max(int(settings.get("area_execution_delay_seconds") or 0), 0)
+    max_areas_per_run = settings.get("max_areas_per_run")
     start_locality_idx = settings.get("current_locality_index", 0)
 
     # Lead Visibility
     default_visibility = settings.get("default_visibility", "visible")
     if user and user.get("auto_leadfinder_visibility"):
         default_visibility = user.get("auto_leadfinder_visibility")
-
-    is_kutch_target = clean_email == TARGET_USER_EMAIL.lower()
 
     # CRITICAL RULE: For normal users, do NOT start automated lead searching until configuration is provided
     if not is_kutch_target:
@@ -929,12 +1099,45 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
             )
         return {"status": "skipped", "message": "Automation is currently inactive."}
 
-    # Keep the configured target for this run; an area yielding fewer leads must not
-    # silently reduce the run's target.
-    target_for_this_run = max(daily_limit, 100)
+    # Real-time daily lead count & remaining target calculation
+    today_midnight_utc = get_today_midnight_utc(tz_name=user_tz_name, reset_time=daily_reset_time)
+    already_collected_today = await _count_today_leads(db, clean_email, user_id, today_midnight_utc)
+    remaining_daily_target = max(daily_limit - already_collected_today, 0)
+
+    if remaining_daily_target <= 0:
+        logger.info(
+            f"[AUTO_LEADFINDER] [{clean_email}] Daily target already achieved "
+            f"({already_collected_today}/{daily_limit} leads collected today). Skipping unnecessary execution."
+        )
+        if existing_run_id:
+            await db["auto_leadfinder_runs"].update_one(
+                {"_id": existing_run_id},
+                {"$set": {
+                    "status": "COMPLETED",
+                    "completed_at": datetime.now(timezone.utc),
+                    "total_collected": 0,
+                    "daily_collected_today": already_collected_today,
+                    "remaining_leads": 0,
+                    "error_message": None,
+                }}
+            )
+            await db["auto_leadfinder_settings"].update_one(
+                {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
+                {"$set": {"is_running": False, "active_run_id": None}}
+            )
+        return {
+            "status": "target_already_met",
+            "user_email": clean_email,
+            "daily_collected_today": already_collected_today,
+            "daily_limit": daily_limit,
+            "remaining_leads": 0,
+            "message": f"Daily target of {daily_limit} leads already completed ({already_collected_today}/{daily_limit}).",
+        }
+
+    target_for_this_run = remaining_daily_target
 
     now_utc = datetime.now(timezone.utc)
-    now_ist = datetime.now(KOLKATA_TZ)
+    now_local = datetime.now(user_tz)
 
     location_mode = settings.get("location_mode", "custom_city" if not is_kutch_target else "kutch_systematic")
     target_country = settings.get("country") or ("India" if is_kutch_target else "")
@@ -951,6 +1154,9 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                 "last_heartbeat": now_utc,
                 "target_for_this_run": target_for_this_run,
                 "daily_limit_target": daily_limit,
+                "daily_collected_before_run": already_collected_today,
+                "scheduled_time": sched_time,
+                "timezone": user_tz_name,
                 "target_city": target_city,
                 "target_state": target_state,
                 "target_country": target_country
@@ -962,7 +1168,7 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
             "_id": run_id,
             "user_id": user_id,
             "user_email": clean_email,
-            "run_date": now_ist.strftime("%Y-%m-%d"),
+            "run_date": now_local.strftime("%Y-%m-%d"),
             "trigger_type": trigger_type,
             "status": "RUNNING",
             "started_at": now_utc,
@@ -970,6 +1176,9 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
             "completed_at": None,
             "daily_limit_target": daily_limit,
             "target_for_this_run": target_for_this_run,
+            "daily_collected_before_run": already_collected_today,
+            "scheduled_time": sched_time,
+            "timezone": user_tz_name,
             "location_mode": "custom_city" if is_custom_city else "kutch_systematic",
             "target_country": target_country,
             "target_state": target_state,
@@ -985,7 +1194,11 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
         {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
         {"$set": {"is_running": True, "active_run_id": str(run_id)}}
     )
-    logger.info(f"[AUTO_LEADFINDER] Started run {run_id} (Target: {target_for_this_run} unique leads for {clean_email}, City: {target_city}, Keywords: {active_keywords})")
+    logger.info(
+        f"[AUTO_LEADFINDER] Started run {run_id} for {clean_email} | "
+        f"Already today: {already_collected_today}/{daily_limit} | Remaining target: {target_for_this_run} | "
+        f"City: {target_city} | Keywords: {active_keywords} | Schedule: {sched_time} ({user_tz_name})"
+    )
 
     total_collected = 0
     total_duplicates = 0
@@ -1098,73 +1311,104 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
             }}
         )
 
-    total_catalog_len = len(KUTCH_LOCALITIES_CATALOG)
-    curr_idx = start_locality_idx % total_catalog_len
+    # Build unified ordered area queue: discovered areas (starting at start_area_idx) + fallback areas
+    fallback_areas: List[Dict[str, Any]] = []
+    if is_kutch_target:
+        fallback_areas.extend({
+            "name": loc["locality"],
+            "city": loc["city"],
+            "district": "Kachchh",
+            "state": "Gujarat",
+            "country": "India",
+            "zone": loc.get("zone", "Kutch Catalog"),
+        } for loc in KUTCH_LOCALITIES_CATALOG)
+    elif target_city:
+        fallback_areas.extend({
+            "name": area_name,
+            "city": target_city,
+            "district": target_district,
+            "state": target_state,
+            "country": target_country,
+            "zone": "Custom Selection",
+        } for area_name in [
+            f"{target_city} Center",
+            f"{target_city} Commercial Hub",
+            f"{target_city} Railway Station & Transit Area",
+            f"{target_city} Main Market & Business District",
+            f"{target_city} Suburbs & Outskirts",
+            target_city,
+        ])
+
+    area_queue = _build_ordered_area_queue(
+        discovered_areas=discovered_areas,
+        start_area_idx=start_area_idx,
+        fallback_areas=fallback_areas,
+        default_city=target_city,
+        default_state=target_state or "Gujarat",
+        default_country=target_country or "India",
+    )
+    if max_areas_per_run and int(max_areas_per_run) > 0:
+        area_queue = area_queue[:int(max_areas_per_run)]
+
+    discovered_index_map = {
+        (str(a.get("name", "")).casefold(), str(a.get("city") or target_city).casefold()): idx
+        for idx, a in enumerate(discovered_areas)
+    }
 
     try:
-        if discovered_areas:
-            # Mode A: Discovered Postal Areas Execution (PIN Code API)
-            total_areas_len = len(discovered_areas)
-            area_idx = start_area_idx % total_areas_len
-            iteration_steps = 0
-            max_iterations = total_areas_len
-            logger.info(f"[AUTO_LEADFINDER] [{clean_email}] Iterating {total_areas_len} discovered postal areas for {target_city}, starting from index {area_idx}")
+        total_queue_len = len(area_queue)
+        logger.info(
+            f"[AUTO_LEADFINDER] [{clean_email}] Executing unified area-to-area queue: "
+            f"{total_queue_len} eligible areas, target={target_for_this_run} remaining leads "
+            f"(already today={already_collected_today}/{daily_limit})."
+        )
 
-            while total_collected < target_for_this_run and iteration_steps < max_iterations:
-                area_item = discovered_areas[area_idx]
-                area_name = area_item["name"]
-                area_pin = area_item.get("pincode", "")
-                area_city = area_item.get("city") or target_city
-                area_state = area_item.get("state") or target_state or "Gujarat"
-                area_country = area_item.get("country") or target_country or "India"
-                area_district = area_item.get("district") or target_district
-                maps_query = format_clean_location(area_item.get("maps_query")) if area_item.get("maps_query") else format_clean_location(area_name, area_city, area_district, area_state, area_country)
+        for q_idx, area_item in enumerate(area_queue):
+            if total_collected >= target_for_this_run:
+                logger.info(
+                    f"[AUTO_LEADFINDER] [{clean_email}] Daily target achieved "
+                    f"({already_collected_today + total_collected}/{daily_limit}). Stopping further area executions."
+                )
+                break
 
-                area_saved = 0
-                area_dups = 0
+            area_name = area_item["name"]
+            area_pin = area_item.get("pincode", "")
+            area_city = area_item.get("city") or target_city
+            area_state = area_item.get("state") or target_state or "Gujarat"
+            area_country = area_item.get("country") or target_country or "India"
+            area_district = area_item.get("district") or target_district
+            area_zone = area_item.get("zone") or (f"PIN {area_pin}" if area_pin else "Discovered Area")
+            maps_query = (
+                format_clean_location(area_item.get("maps_query"))
+                if area_item.get("maps_query")
+                else format_clean_location(area_name, area_city, area_district, area_state, area_country)
+            )
+            next_area_item = area_queue[q_idx + 1] if (q_idx + 1) < total_queue_len else None
+            next_area_name = next_area_item["name"] if next_area_item else None
 
-                for keyword in active_keywords:
-                    needed = target_for_this_run - total_collected
-                    if needed <= 0:
-                        break
+            area_started_utc = datetime.now(timezone.utc)
+            area_saved = 0
+            area_dups = 0
+            area_failure_reason: Optional[str] = None
+            area_had_error = False
 
-                    batch_limit = min(needed, 100)
-                    search_query_keyword = f"{keyword}"
-                    search_area = f"{area_name}"
+            for keyword in active_keywords:
+                needed = target_for_this_run - total_collected
+                if needed <= 0:
+                    break
 
-                    job_id = await progress_service.create_job(
-                        keyword=search_query_keyword,
-                        area=search_area,
-                        city=area_city,
-                        state=area_state,
-                        country=area_country,
-                        limit=batch_limit,
-                        provider="Auto LeadFinder",
-                        user_id=user_id or "system",
-                        exhaustive=True,
-                        grid_size=3,
-                        target_cap="ALL"
-                    )
+                batch_limit = min(needed, area_batch_limit)
+                kw_clean = str(keyword or "").strip()
+                kw_category = (kw_clean.title() if kw_clean.islower() else kw_clean) if kw_clean else None
 
-                    await db["auto_leadfinder_runs"].update_one(
-                        {"_id": run_id},
-                        {"$set": {
-                            "active_job_id": job_id,
-                            "batch_base_collected": total_collected,
-                            "current_area": area_name,
-                            "current_keyword": keyword,
-                            "last_heartbeat": datetime.now(timezone.utc)
-                        }}
-                    )
+                batch_succeeded = False
+                last_err_msg: Optional[str] = None
 
+                for attempt in range(area_retry_attempts + 1):
                     try:
-                        await _execute_job_with_heartbeat(
-                            db=db,
-                            run_id=run_id,
-                            search_service=search_service,
-                            job_id=job_id,
-                            keyword=search_query_keyword,
-                            area=search_area,
+                        job_id = await progress_service.create_job(
+                            keyword=kw_clean or keyword,
+                            area=area_name,
                             city=area_city,
                             state=area_state,
                             country=area_country,
@@ -1173,320 +1417,40 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                             user_id=user_id or "system",
                             exhaustive=True,
                             grid_size=3,
-                            target_cap="ALL"
+                            target_cap="ALL",
                         )
-                    except Exception as exec_err:
-                        logger.warning(f"[AUTO_LEADFINDER] Postal area batch failed for {keyword} in {area_name}, {target_city}: {exec_err}")
 
-                    kw_clean = str(keyword or "").strip()
-                    kw_category = (kw_clean.title() if kw_clean.islower() else kw_clean) if kw_clean else None
-                    auto_update_fields = {
-                        "is_auto_lead": True,
-                        "source": "auto_leadfinder",
-                        "requested_provider": "Auto LeadFinder",
-                        "assigned_to": user_id,
-                        "assigned_user_email": clean_email,
-                        "user_id": user_id,
-                        "visibility": default_visibility,
-                        "assigned_at": datetime.now(timezone.utc),
-                        "assigned_by": "AUTO_LEADFINDER",
-                        "auto_scraped_area": area_name,
-                        "auto_scraped_pincode": area_pin,
-                        "auto_scraped_city": area_city,
-                        "auto_scraped_district": area_district,
-                        "auto_scraped_state": area_state,
-                        "auto_scraped_country": area_country,
-                        "auto_scraped_query": maps_query,
-                        "auto_scraped_at": datetime.now(timezone.utc),
-                    }
-                    if kw_clean:
-                        auto_update_fields["search_keyword"] = kw_clean
-                        auto_update_fields["category"] = kw_category
+                        await db["auto_leadfinder_runs"].update_one(
+                            {"_id": run_id},
+                            {"$set": {
+                                "active_job_id": job_id,
+                                "batch_base_collected": total_collected,
+                                "current_area": area_name,
+                                "next_area": next_area_name,
+                                "current_keyword": keyword,
+                                "last_heartbeat": datetime.now(timezone.utc),
+                            }},
+                        )
 
-                    await db["leads"].update_many(
-                        {"source_job_id": job_id},
-                        {"$set": auto_update_fields}
-                    )
-
-                    newly_saved = await db["leads"].count_documents({"source_job_id": job_id})
-                    job_progress = await progress_service.get_job(job_id)
-                    job_duplicates = job_progress.get("duplicates", 0) if job_progress else 0
-
-                    area_saved += newly_saved
-                    area_dups += job_duplicates
-                    total_collected += newly_saved
-                    total_duplicates += job_duplicates
-
-                    logger.info(f"[AUTO_LEADFINDER] [{clean_email}] {area_name} ({area_pin}): Collected {newly_saved} unique, {job_duplicates} dups. Progress: {total_collected}/{target_for_this_run}")
-
-                    await db["auto_leadfinder_runs"].update_one(
-                        {"_id": run_id},
-                        {"$set": {
-                            "total_collected": total_collected,
-                            "duplicates_filtered": total_duplicates,
-                            "last_heartbeat": datetime.now(timezone.utc),
-                        }}
-                    )
-
-                localities_processed.append({
-                    "city": area_city,
-                    "locality": area_name,
-                    "pincode": area_pin,
-                    "zone": f"PIN {area_pin}" if area_pin else "Discovered Postal Area",
-                    "maps_query": maps_query,
-                    "leads_collected": area_saved,
-                    "duplicates": area_dups
-                })
-
-                next_area_idx = (area_idx + 1) % total_areas_len
-                iteration_steps += 1
-
-                # If current area yielded fewer leads than target_for_this_run, automatically advance to next area
-                if total_collected < target_for_this_run:
-                    next_area_name = discovered_areas[next_area_idx]["name"]
-                    logger.info(
-                        f"[AUTO_LEADFINDER] [{clean_email}] Area '{area_name}' yielded {area_saved} leads (total: {total_collected}/{target_for_this_run} target). "
-                        f"Automatically advancing to next area: '{next_area_name}' (Index {next_area_idx+1}/{total_areas_len}) to continue searching for remaining {target_for_this_run - total_collected} leads."
-                    )
-
-                area_idx = next_area_idx
-
-                # Live sync of localities_processed, next area and heartbeat in DB
-                await db["auto_leadfinder_runs"].update_one(
-                    {"_id": run_id},
-                    {"$set": {
-                        "localities_processed": localities_processed,
-                        "current_area": discovered_areas[area_idx]["name"] if total_collected < target_for_this_run else area_name,
-                        "total_collected": total_collected,
-                        "duplicates_filtered": total_duplicates,
-                        "last_heartbeat": datetime.now(timezone.utc)
-                    }}
-                )
-                await db["auto_leadfinder_settings"].update_one(
-                    {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
-                    {"$set": {
-                        "current_area_index": area_idx,
-                        "updated_at": datetime.now(timezone.utc)
-                    }}
-                )
-
-        elif is_custom_city:
-            # Mode B: Custom City Centers fallback
-            custom_areas = [
-                f"{target_city} Center",
-                f"{target_city} Commercial Hub",
-                f"{target_city} Railway Station & Transit Area",
-                f"{target_city} Main Market & Business District",
-                f"{target_city} Suburbs & Outskirts",
-                target_city
-            ]
-            logger.info(f"[AUTO_LEADFINDER] [{clean_email}] Scraping custom city hubs: {target_city}, {target_state}, {target_country}")
-
-            for area in custom_areas:
-                if total_collected >= target_for_this_run:
-                    break
-
-                area_saved = 0
-                area_dups = 0
-
-                for keyword in active_keywords:
-                    needed = target_for_this_run - total_collected
-                    if needed <= 0:
-                        break
-
-                    batch_limit = min(needed, 100)
-                    search_query_keyword = f"{keyword}"
-
-                    job_id = await progress_service.create_job(
-                        keyword=search_query_keyword,
-                        area=area,
-                        city=target_city,
-                        state=target_state or "Gujarat",
-                        country=target_country or "India",
-                        limit=batch_limit,
-                        provider="Auto LeadFinder",
-                        user_id=user_id or "system",
-                        exhaustive=True,
-                        grid_size=3,
-                        target_cap="ALL"
-                    )
-
-                    await db["auto_leadfinder_runs"].update_one(
-                        {"_id": run_id},
-                        {"$set": {
-                            "active_job_id": job_id,
-                            "batch_base_collected": total_collected,
-                            "current_area": area,
-                            "current_keyword": keyword,
-                            "last_heartbeat": datetime.now(timezone.utc)
-                        }}
-                    )
-
-                    try:
                         await _execute_job_with_heartbeat(
                             db=db,
                             run_id=run_id,
                             search_service=search_service,
                             job_id=job_id,
-                            keyword=search_query_keyword,
-                            area=area,
-                            city=target_city,
-                            state=target_state or "Gujarat",
-                            country=target_country or "India",
+                            keyword=kw_clean or keyword,
+                            area=area_name,
+                            city=area_city,
+                            state=area_state,
+                            country=area_country,
                             limit=batch_limit,
                             provider="Auto LeadFinder",
                             user_id=user_id or "system",
                             exhaustive=True,
                             grid_size=3,
-                            target_cap="ALL"
+                            target_cap="ALL",
                         )
-                    except Exception as exec_err:
-                        logger.warning(f"[AUTO_LEADFINDER] Custom batch failed for {keyword} in {area}, {target_city}: {exec_err}")
 
-                    kw_clean = str(keyword or "").strip()
-                    kw_category = (kw_clean.title() if kw_clean.islower() else kw_clean) if kw_clean else None
-                    custom_auto_fields = {
-                        "is_auto_lead": True,
-                        "source": "auto_leadfinder",
-                        "requested_provider": "Auto LeadFinder",
-                        "assigned_to": user_id,
-                        "assigned_user_email": clean_email,
-                        "user_id": user_id,
-                        "visibility": default_visibility,
-                        "assigned_at": datetime.now(timezone.utc),
-                        "assigned_by": "AUTO_LEADFINDER",
-                        "auto_scraped_city": target_city,
-                        "auto_scraped_state": target_state,
-                        "auto_scraped_country": target_country,
-                        "auto_scraped_locality": area,
-                        "auto_scraped_zone": "Custom Selection",
-                        "auto_scraped_at": datetime.now(timezone.utc),
-                    }
-                    if kw_clean:
-                        custom_auto_fields["search_keyword"] = kw_clean
-                        custom_auto_fields["category"] = kw_category
-
-                    await db["leads"].update_many(
-                        {"source_job_id": job_id},
-                        {"$set": custom_auto_fields}
-                    )
-
-                    newly_saved = await db["leads"].count_documents({"source_job_id": job_id})
-                    job_progress = await progress_service.get_job(job_id)
-                    job_duplicates = job_progress.get("duplicates", 0) if job_progress else 0
-
-                    area_saved += newly_saved
-                    area_dups += job_duplicates
-                    total_collected += newly_saved
-                    total_duplicates += job_duplicates
-
-                    await db["auto_leadfinder_runs"].update_one(
-                        {"_id": run_id},
-                        {"$set": {
-                            "total_collected": total_collected,
-                            "duplicates_filtered": total_duplicates,
-                            "last_heartbeat": datetime.now(timezone.utc),
-                        }}
-                    )
-
-                localities_processed.append({
-                    "city": target_city,
-                    "locality": area,
-                    "zone": "Custom Selection",
-                    "leads_collected": area_saved,
-                    "duplicates": area_dups
-                })
-
-                if total_collected < target_for_this_run:
-                    logger.info(
-                        f"[AUTO_LEADFINDER] [{clean_email}] Custom hub '{area}' yielded {area_saved} leads (total: {total_collected}/{target_for_this_run} target). "
-                        f"Automatically advancing to next custom hub to continue searching for remaining {target_for_this_run - total_collected} leads."
-                    )
-
-                await db["auto_leadfinder_runs"].update_one(
-                    {"_id": run_id},
-                    {"$set": {
-                        "localities_processed": localities_processed,
-                        "total_collected": total_collected,
-                        "duplicates_filtered": total_duplicates,
-                        "last_heartbeat": datetime.now(timezone.utc)
-                    }}
-                )
-
-        else:
-            # Mode C: Kutch Localities Catalog (for Kutch Tour Guide)
-            iteration_steps = 0
-            max_iterations = total_catalog_len
-
-            while total_collected < target_for_this_run and iteration_steps < max_iterations:
-                locality_entry = KUTCH_LOCALITIES_CATALOG[curr_idx]
-                city = locality_entry["city"]
-                locality = locality_entry["locality"]
-                zone = locality_entry["zone"]
-
-                locality_saved = 0
-                locality_dups = 0
-
-                logger.info(f"[AUTO_LEADFINDER] Covering Kutch Locality [{curr_idx+1}/{total_catalog_len}]: {locality}, {city} ({zone}) for {clean_email}")
-
-                for keyword in active_keywords:
-                    needed = target_for_this_run - total_collected
-                    if needed <= 0:
-                        break
-
-                    batch_limit = min(needed, 100)
-                    search_query_keyword = f"{keyword}"
-                    search_area = f"{locality}"
-
-                    job_id = await progress_service.create_job(
-                        keyword=search_query_keyword,
-                        area=search_area,
-                        city=city,
-                        state="Gujarat",
-                        country="India",
-                        limit=batch_limit,
-                        provider="Auto LeadFinder",
-                        user_id=user_id or "system",
-                        exhaustive=True,
-                        grid_size=3,
-                        target_cap="ALL"
-                    )
-
-                    await db["auto_leadfinder_runs"].update_one(
-                        {"_id": run_id},
-                        {"$set": {
-                            "active_job_id": job_id,
-                            "batch_base_collected": total_collected,
-                            "current_area": locality,
-                            "current_keyword": keyword,
-                            "last_heartbeat": datetime.now(timezone.utc)
-                        }}
-                    )
-
-                    try:
-                        await _execute_job_with_heartbeat(
-                            db=db,
-                            run_id=run_id,
-                            search_service=search_service,
-                            job_id=job_id,
-                            keyword=search_query_keyword,
-                            area=search_area,
-                            city=city,
-                            state="Gujarat",
-                            country="India",
-                            limit=batch_limit,
-                            provider="Auto LeadFinder",
-                            user_id=user_id or "system",
-                            exhaustive=True,
-                            grid_size=3,
-                            target_cap="ALL"
-                        )
-                    except Exception as exec_err:
-                        logger.warning(f"[AUTO_LEADFINDER] Batch failed for {keyword} in {locality}, {city}: {exec_err}")
-
-                    await db["leads"].update_many(
-                        {"source_job_id": job_id},
-                        {"$set": {
+                        auto_update_fields: Dict[str, Any] = {
                             "is_auto_lead": True,
                             "source": "auto_leadfinder",
                             "requested_provider": "Auto LeadFinder",
@@ -1496,68 +1460,118 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
                             "visibility": default_visibility,
                             "assigned_at": datetime.now(timezone.utc),
                             "assigned_by": "AUTO_LEADFINDER",
-                            "auto_scraped_city": city,
-                            "auto_scraped_locality": locality,
-                            "auto_scraped_zone": zone,
-                            "auto_scraped_at": datetime.now(timezone.utc)
-                        }}
-                    )
+                            "auto_scraped_area": area_name,
+                            "auto_scraped_locality": area_name,
+                            "auto_scraped_pincode": area_pin,
+                            "auto_scraped_city": area_city,
+                            "auto_scraped_district": area_district,
+                            "auto_scraped_state": area_state,
+                            "auto_scraped_country": area_country,
+                            "auto_scraped_zone": area_zone,
+                            "auto_scraped_query": maps_query,
+                            "auto_scraped_at": datetime.now(timezone.utc),
+                        }
+                        if kw_clean:
+                            auto_update_fields["search_keyword"] = kw_clean
+                            auto_update_fields["category"] = kw_category
 
-                    newly_saved = await db["leads"].count_documents({"source_job_id": job_id})
-                    job_progress = await progress_service.get_job(job_id)
-                    job_duplicates = job_progress.get("duplicates", 0) if job_progress else 0
+                        await db["leads"].update_many(
+                            {"source_job_id": job_id},
+                            {"$set": auto_update_fields},
+                        )
 
-                    locality_saved += newly_saved
-                    locality_dups += job_duplicates
-                    total_collected += newly_saved
-                    total_duplicates += job_duplicates
+                        newly_saved = await db["leads"].count_documents({"source_job_id": job_id})
+                        job_progress = await progress_service.get_job(job_id)
+                        job_duplicates = job_progress.get("duplicates", 0) if job_progress else 0
 
-                    await db["auto_leadfinder_runs"].update_one(
-                        {"_id": run_id},
+                        area_saved += newly_saved
+                        area_dups += job_duplicates
+                        total_collected += newly_saved
+                        total_duplicates += job_duplicates
+                        batch_succeeded = True
+                        break
+                    except Exception as exec_err:
+                        last_err_msg = str(exec_err)
+                        logger.warning(
+                            f"[AUTO_LEADFINDER] [{clean_email}] Area '{area_name}' ({area_city}) attempt "
+                            f"{attempt + 1}/{area_retry_attempts + 1} failed: {exec_err}"
+                        )
+                        if attempt < area_retry_attempts and area_retry_delay_seconds > 0:
+                            await asyncio.sleep(area_retry_delay_seconds)
+
+                if not batch_succeeded:
+                    area_had_error = True
+                    area_failure_reason = last_err_msg or "Area batch execution failed"
+
+            area_completed_utc = datetime.now(timezone.utc)
+            remaining_after_area = max(target_for_this_run - total_collected, 0)
+            total_today_now = already_collected_today + total_collected
+
+            if area_had_error and area_saved == 0:
+                area_status = "FAILED"
+            elif area_saved == 0:
+                area_status = "ZERO_LEADS"
+            elif remaining_after_area > 0:
+                area_status = "PARTIAL"
+            else:
+                area_status = "COMPLETED"
+
+            planned_next_area = next_area_name if remaining_after_area > 0 else None
+
+            localities_processed.append({
+                "city": area_city,
+                "locality": area_name,
+                "area": area_name,
+                "pincode": area_pin,
+                "zone": area_zone,
+                "maps_query": maps_query,
+                "scheduled_time": f"{sched_time} ({user_tz_name})",
+                "actual_started_at": area_started_utc.isoformat(),
+                "completed_at": area_completed_utc.isoformat(),
+                "leads_collected": area_saved,
+                "total_collected_today": total_today_now,
+                "remaining_target": remaining_after_area,
+                "duplicates": area_dups,
+                "status": area_status,
+                "failure_reason": area_failure_reason,
+                "next_area": planned_next_area,
+            })
+
+            logger.info(
+                f"[AUTO_LEADFINDER] [{clean_email}] Area '{area_name}' ({area_status}): "
+                f"+{area_saved} unique ({area_dups} dups) | Today: {total_today_now}/{daily_limit} | "
+                f"Remaining: {remaining_after_area} | Next: {planned_next_area or 'Done'}"
+            )
+
+            # Advance area pointer in settings so next day's run starts on the next area
+            if discovered_areas:
+                matched_idx = discovered_index_map.get((area_name.casefold(), area_city.casefold()))
+                if matched_idx is not None:
+                    next_saved_idx = (matched_idx + 1) % len(discovered_areas)
+                    await db["auto_leadfinder_settings"].update_one(
+                        {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
                         {"$set": {
-                            "total_collected": total_collected,
-                            "duplicates_filtered": total_duplicates,
-                            "last_heartbeat": datetime.now(timezone.utc),
-                        }}
+                            "current_area_index": next_saved_idx,
+                            "updated_at": datetime.now(timezone.utc),
+                        }},
                     )
 
-                localities_processed.append({
-                    "city": city,
-                    "locality": locality,
-                    "zone": zone,
-                    "leads_collected": locality_saved,
-                    "duplicates": locality_dups
-                })
+            await db["auto_leadfinder_runs"].update_one(
+                {"_id": run_id},
+                {"$set": {
+                    "localities_processed": localities_processed,
+                    "current_area": planned_next_area or area_name,
+                    "next_area": planned_next_area,
+                    "total_collected": total_collected,
+                    "remaining_leads": remaining_after_area,
+                    "daily_collected_today": total_today_now,
+                    "duplicates_filtered": total_duplicates,
+                    "last_heartbeat": datetime.now(timezone.utc),
+                }},
+            )
 
-                next_curr_idx = (curr_idx + 1) % total_catalog_len
-                iteration_steps += 1
-
-                if total_collected < target_for_this_run:
-                    next_loc = KUTCH_LOCALITIES_CATALOG[next_curr_idx]["locality"]
-                    logger.info(
-                        f"[AUTO_LEADFINDER] [{clean_email}] Locality '{locality}' yielded {locality_saved} leads (total: {total_collected}/{target_for_this_run} target). "
-                        f"Automatically advancing to next locality: '{next_loc}' to continue searching for remaining {target_for_this_run - total_collected} leads."
-                    )
-
-                curr_idx = next_curr_idx
-
-                await db["auto_leadfinder_runs"].update_one(
-                    {"_id": run_id},
-                    {"$set": {
-                        "localities_processed": localities_processed,
-                        "total_collected": total_collected,
-                        "duplicates_filtered": total_duplicates,
-                        "current_area": KUTCH_LOCALITIES_CATALOG[curr_idx]["locality"] if total_collected < target_for_this_run else locality,
-                        "last_heartbeat": datetime.now(timezone.utc)
-                    }}
-                )
-                await db["auto_leadfinder_settings"].update_one(
-                    {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
-                    {"$set": {
-                        "current_locality_index": curr_idx,
-                        "updated_at": datetime.now(timezone.utc)
-                    }}
-                )
+            if remaining_after_area > 0 and next_area_item and area_execution_delay_seconds > 0:
+                await asyncio.sleep(area_execution_delay_seconds)
 
         completion_state = _get_run_completion_state(total_collected, target_for_this_run)
         end_utc = datetime.now(timezone.utc)
@@ -1726,16 +1740,16 @@ async def run_auto_leadfinder_pipeline(
         logger.error("[AUTO_LEADFINDER] Database connection unavailable. Aborting.")
         return {"status": "error", "message": "Database unavailable"}
 
-    async with _scraping_lock:
-        if target_user_email:
-            return await _run_single_user_pipeline(
-                clean_email=target_user_email.strip().lower(),
-                trigger_type=trigger_type,
-                db=db,
-                existing_run_id=run_id
-            )
+    if target_user_email:
+        return await _run_single_user_pipeline(
+            clean_email=target_user_email.strip().lower(),
+            trigger_type=trigger_type,
+            db=db,
+            existing_run_id=run_id,
+        )
 
-        # Multi-user scheduled execution at midnight IST:
+    async with _scraping_lock:
+        # Multi-user scheduled execution:
         cursor = db["users"].find({
             "$or": [
                 {"email": {"$regex": f"^{re.escape(TARGET_USER_EMAIL)}$", "$options": "i"}},

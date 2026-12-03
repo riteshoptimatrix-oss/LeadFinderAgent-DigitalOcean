@@ -67,7 +67,7 @@ def resolve_target_user_email(current_user: UserInDB, requested_email: Optional[
 class SettingsUpdateRequest(BaseModel):
     is_configured: Optional[bool] = None
     is_active: Optional[bool] = None
-    daily_limit: Optional[int] = Field(None, ge=100, le=1000)
+    daily_limit: Optional[int] = Field(None, ge=1, le=5000)
     target_cities: Optional[List[Any]] = None
     industry_keywords: Optional[List[str]] = None
     keyword: Optional[str] = None
@@ -87,6 +87,13 @@ class SettingsUpdateRequest(BaseModel):
     assigned_user_email: Optional[str] = None
     default_visibility: Optional[str] = None
     schedule_time: Optional[str] = None
+    timezone: Optional[str] = None
+    daily_reset_time: Optional[str] = None
+    area_batch_limit: Optional[int] = Field(None, ge=10, le=500)
+    area_retry_attempts: Optional[int] = Field(None, ge=0, le=5)
+    area_retry_delay_seconds: Optional[int] = Field(None, ge=0, le=120)
+    area_execution_delay_seconds: Optional[int] = Field(None, ge=0, le=300)
+    max_areas_per_run: Optional[int] = Field(None, ge=1, le=500)
     auto_send_eas: Optional[bool] = None
     auto_send_eas_mode: Optional[str] = None
     auto_send_eas_time: Optional[str] = None
@@ -234,6 +241,32 @@ async def update_settings_endpoint(
     try:
         target_email = resolve_target_user_email(current_user, user_email or payload.assigned_user_email)
 
+        if payload.schedule_time is not None:
+            raw_sched_time = payload.schedule_time.strip()
+            if not re.match(r"^([0-1]?[0-9]|2[0-3]):([0-5][0-9])$", raw_sched_time):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid schedule_time format. Please use HH:MM in 24-hour format."
+                )
+
+        if payload.daily_reset_time is not None:
+            raw_reset_time = payload.daily_reset_time.strip()
+            if not re.match(r"^([0-1]?[0-9]|2[0-3]):([0-5][0-9])$", raw_reset_time):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid daily_reset_time format. Please use HH:MM in 24-hour format."
+                )
+
+        if payload.timezone is not None:
+            import zoneinfo
+            try:
+                zoneinfo.ZoneInfo(payload.timezone.strip())
+            except Exception:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid timezone: {payload.timezone}"
+                )
+
         if payload.auto_send_eas_mode == "custom_time":
             raw_eas_time = (payload.auto_send_eas_time or "").strip()
             match = re.match(r"^([0-1]?[0-9]|2[0-3]):([0-5][0-9])$", raw_eas_time)
@@ -258,9 +291,16 @@ async def update_settings_endpoint(
         try:
             from app.main import scheduler
             from app.services.scheduled_tasks_service import schedule_auto_leadfinder_job
-            sched_time = payload.schedule_time or (stats.get("schedule_time") if stats else "00:00")
-            is_act = payload.is_active if payload.is_active is not None else (stats.get("is_active", True) if stats else True)
-            schedule_auto_leadfinder_job(scheduler, user_email=target_email, schedule_time=sched_time, is_active=is_act)
+            sched_time = (stats.get("schedule_time") if stats else None) or payload.schedule_time or "00:00"
+            tz_name = (stats.get("timezone") if stats else None) or payload.timezone or "Asia/Kolkata"
+            is_act = stats.get("is_active", True) if stats else (payload.is_active if payload.is_active is not None else True)
+            schedule_auto_leadfinder_job(
+                scheduler,
+                user_email=target_email,
+                schedule_time=sched_time,
+                is_active=is_act,
+                tz_name=tz_name,
+            )
 
             # Synchronize Auto Send to EAS custom-time schedule if configured and permitted
             if not has_eas_access or payload.auto_send_eas_mode is not None or payload.auto_send_eas is not None:

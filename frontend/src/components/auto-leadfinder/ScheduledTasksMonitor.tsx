@@ -49,6 +49,18 @@ interface ScheduledTaskItem {
   next_execution_relative?: string;
   area_name?: string;
   pincode?: string;
+  current_area?: string;
+  next_area?: string;
+  daily_collected_today?: number;
+  localities_processed?: Array<{
+    locality?: string;
+    area?: string;
+    city?: string;
+    leads_collected?: number;
+    status?: string;
+    failure_reason?: string;
+    next_area?: string;
+  }>;
 }
 
 /**
@@ -517,6 +529,20 @@ export default function ScheduledTasksMonitor({
                     <p className="text-[11px] text-slate-400 truncate font-mono" title={cleanTargetArea}>
                       {cleanTargetArea}
                     </p>
+                    {(item.current_area || item.next_area) && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {item.current_area && isRunning && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                            Active: {item.current_area}
+                          </span>
+                        )}
+                        {item.next_area && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                            Next: {item.next_area}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="md:col-span-2 space-y-1.5 border-b md:border-b-0 md:border-r border-slate-100 pb-4 md:pb-0 md:pr-4">
@@ -571,6 +597,34 @@ export default function ScheduledTasksMonitor({
                     )}
                   </div>
                 </div>
+
+                {item.localities_processed && item.localities_processed.length > 0 && (
+                  <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mr-1">
+                      Areas ({item.localities_processed.length}):
+                    </span>
+                    {item.localities_processed.map((loc, idx) => {
+                      const locName = loc.locality || loc.area || loc.city || `Area ${idx + 1}`;
+                      const locStatus = (loc.status || '').toUpperCase();
+                      const pillCls =
+                        locStatus === 'FAILED'
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
+                          : locStatus === 'ZERO_LEADS'
+                            ? 'bg-slate-100 text-slate-500 border-slate-200'
+                            : 'bg-blue-50/70 text-blue-700 border-blue-200/80';
+                      return (
+                        <span
+                          key={`${locName}-${idx}`}
+                          title={loc.failure_reason || `${locName}: ${loc.leads_collected ?? 0} leads`}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${pillCls}`}
+                        >
+                          <span>{locName}</span>
+                          <span className="font-bold">+{loc.leads_collected ?? 0}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             );
           })

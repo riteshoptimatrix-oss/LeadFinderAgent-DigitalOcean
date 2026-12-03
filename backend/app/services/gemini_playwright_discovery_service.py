@@ -307,7 +307,7 @@ class GeminiPlaywrightDiscoveryService:
                 if not sent:
                     await page.keyboard.press("Enter")
 
-                logger.info("[GEMINI_PLAYWRIGHT] Prompt submitted. Waiting for Gemini response...")
+                logger.info("[OPTIAI_PLAYWRIGHT] Prompt submitted. Waiting for OptiAI response...")
 
                 response_selectors = [
                     "model-response message-content",

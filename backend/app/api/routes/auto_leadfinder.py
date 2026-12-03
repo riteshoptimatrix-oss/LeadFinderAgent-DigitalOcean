@@ -681,13 +681,13 @@ async def discover_city_areas_gemini_playwright(
             scheduled = True
         except Exception as sched_err:
             logger.warning(
-                f"[AUTO_LEADFINDER_API] Failed to auto-schedule Gemini areas for {target_email}: {sched_err}"
+                f"[AUTO_LEADFINDER_API] Failed to auto-schedule OptiAI areas for {target_email}: {sched_err}"
             )
 
         return {
             "success": True,
             "message": (
-                f"Discovered {result.get('total_areas', 0)} areas for {payload.city} via Gemini "
+                f"Discovered {result.get('total_areas', 0)} areas for {payload.city} via OptiAI "
                 f"and automatically scheduled city-wise."
             ),
             "data": {
@@ -702,10 +702,10 @@ async def discover_city_areas_gemini_playwright(
             detail=str(ve),
         )
     except Exception as e:
-        logger.error(f"[AUTO_LEADFINDER_API] Gemini Playwright discovery failed: {e}", exc_info=True)
+        logger.error(f"[AUTO_LEADFINDER_API] OptiAI Playwright discovery failed: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Gemini area discovery failed: {str(e)}"
+            detail=f"OptiAI area discovery failed: {str(e)}"
         )
 
 

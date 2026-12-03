@@ -49,6 +49,7 @@ interface ScheduledTaskItem {
   next_execution_relative?: string;
   area_name?: string;
   pincode?: string;
+  scheduled_date?: string;
   current_area?: string;
   next_area?: string;
   daily_collected_today?: number;
@@ -95,19 +96,25 @@ export default function ScheduledTasksMonitor({
   onScheduleDeleted
 }: ScheduledTasksMonitorProps) {
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
-  const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [deleteTarget, setDeleteTarget] = useState<
+    | { mode: 'all' }
+    | { mode: 'selected' }
+    | { mode: 'single'; item: ScheduledTaskItem }
+    | null
+  >(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const deleteDialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     const dialog = deleteDialogRef.current;
     if (!dialog) return;
-    if (showDeleteModal && !dialog.open) {
+    if (deleteTarget && !dialog.open) {
       dialog.showModal();
-    } else if (!showDeleteModal && dialog.open) {
+    } else if (!deleteTarget && dialog.open) {
       dialog.close();
     }
-  }, [showDeleteModal]);
+  }, [deleteTarget]);
 
   // Query live scheduled tasks from the backend for this specific user
   const {
@@ -155,20 +162,74 @@ export default function ScheduledTasksMonitor({
     ...(cancelledCount > 0 ? [{ id: 'CANCELLED', label: 'Cancelled', count: cancelledCount }] : [])
   ];
 
-  // Handler for Delete All Schedules (strictly scoped to this user)
-  const handleDeleteAllSchedules = async () => {
+  const isSelectable = (item: ScheduledTaskItem) =>
+    item.id !== 'unconfigured_user_notice' && item.id !== 'disabled_automation_notice';
+
+  const selectableFiltered = filteredSchedules.filter(isSelectable);
+  const allFilteredSelected =
+    selectableFiltered.length > 0 && selectableFiltered.every((item) => selectedIds.has(item.id));
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (allFilteredSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(selectableFiltered.map((item) => item.id)));
+    }
+  };
+
+  // Handler for Delete (All / Selected / Single schedule)
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
     setIsDeleting(true);
     try {
-      await api.delete('/auto-leadfinder/schedules', {
-        params: { user_email: userEmail }
-      });
-      toast.success(`All schedules and execution logs for ${userEmail || 'selected user'} have been deleted successfully.`);
-      setShowDeleteModal(false);
+      if (deleteTarget.mode === 'all') {
+        await api.delete('/auto-leadfinder/schedules', {
+          params: { user_email: userEmail }
+        });
+        toast.success(`All schedules and execution logs for ${userEmail || 'selected user'} have been deleted.`);
+        setSelectedIds(new Set());
+      } else if (deleteTarget.mode === 'selected') {
+        const ids = Array.from(selectedIds);
+        const dates = schedules
+          .filter((s) => selectedIds.has(s.id) && s.scheduled_date)
+          .map((s) => s.scheduled_date as string);
+        await api.post(
+          '/auto-leadfinder/schedules/delete-selected',
+          { schedule_ids: ids, scheduled_dates: dates },
+          { params: { user_email: userEmail } }
+        );
+        toast.success(`Deleted ${ids.length} selected schedule(s).`);
+        setSelectedIds(new Set());
+      } else if (deleteTarget.mode === 'single') {
+        const item = deleteTarget.item;
+        await api.delete(`/auto-leadfinder/schedules/${encodeURIComponent(item.id)}`, {
+          params: {
+            user_email: userEmail,
+            ...(item.scheduled_date ? { scheduled_date: item.scheduled_date } : {}),
+          },
+        });
+        toast.success(`Deleted schedule "${item.title || item.area_name || item.id}".`);
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(item.id);
+          return next;
+        });
+      }
+      setDeleteTarget(null);
       refetch();
       onScheduleDeleted?.();
     } catch (err: unknown) {
       const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
-      const msg = errorObj?.response?.data?.detail || errorObj?.message || 'Failed to delete schedules.';
+      const msg = errorObj?.response?.data?.detail || errorObj?.message || 'Failed to delete schedule(s).';
       toast.error(msg);
     } finally {
       setIsDeleting(false);
@@ -250,7 +311,7 @@ export default function ScheduledTasksMonitor({
                 )}
               </div>
               <p className="text-xs text-slate-500 mt-0.5">
-                Displays 10-day lookahead schedule queue with scheduled execution dates, target areas, live statuses, and leads received.
+                Displays all scheduled areas, execution dates, live statuses, and leads received.
               </p>
             </div>
           </div>
@@ -274,7 +335,7 @@ export default function ScheduledTasksMonitor({
 
             <button
               type="button"
-              onClick={() => setShowDeleteModal(true)}
+              onClick={() => setDeleteTarget({ mode: 'all' })}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 transition-colors cursor-pointer"
               title="Delete all schedules for this user only"
             >
@@ -417,10 +478,50 @@ export default function ScheduledTasksMonitor({
           ))}
         </div>
 
-        <span className="text-xs text-slate-400 font-medium px-2">
-          Showing {filteredSchedules.length} of {schedules.length} tasks
-        </span>
+        <div className="flex items-center gap-3 px-2">
+          {selectableFiltered.length > 0 && (
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={allFilteredSelected}
+                onChange={toggleSelectAll}
+                className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+              />
+              <span>Select all</span>
+            </label>
+          )}
+          <span className="text-xs text-slate-400 font-medium">
+            Showing {filteredSchedules.length} of {schedules.length} tasks
+          </span>
+        </div>
       </div>
+
+      {/* Selected Schedules Action Banner (Matches Leads Page 1:1) */}
+      {selectedIds.size > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 bg-blue-50 border border-blue-200 rounded-2xl shadow-xs">
+          <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-blue-800">
+            <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse" />
+            <span>{selectedIds.size} schedule{selectedIds.size === 1 ? '' : 's'} selected</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setDeleteTarget({ mode: 'selected' })}
+              className="px-3.5 py-1.5 bg-white border border-rose-200 hover:bg-rose-50 text-rose-600 rounded-lg text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete Selected</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Schedules List */}
       <div className="space-y-3">
@@ -458,20 +559,34 @@ export default function ScheduledTasksMonitor({
             const visualBarWidth = Math.min(100, Math.max(0, calculatedPercentage));
             const cleanTargetArea = formatCleanLocation(item.area, item.city);
 
+            const itemSelectable = isSelectable(item);
+            const isSelected = selectedIds.has(item.id);
+
             return (
               <div
                 key={item.id}
                 className={`bg-white border rounded-2xl p-5 transition-all shadow-2xs hover:shadow-xs ${
-                  isRunning
-                    ? 'border-blue-300 ring-2 ring-blue-500/10'
-                    : item.is_upcoming
-                      ? 'border-slate-200/80'
-                      : 'border-slate-200/60 bg-slate-50/30'
+                  isSelected
+                    ? 'border-blue-400 ring-2 ring-blue-500/15 bg-blue-50/20'
+                    : isRunning
+                      ? 'border-blue-300 ring-2 ring-blue-500/10'
+                      : item.is_upcoming
+                        ? 'border-slate-200/80'
+                        : 'border-slate-200/60 bg-slate-50/30'
                 }`}
               >
-                {/* Header row with Day label & Title */}
+                {/* Header row with Checkbox, Day label, Title & Delete button */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3 mb-3">
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    {itemSelectable && (
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelect(item.id)}
+                        aria-label={`Select ${item.title || item.area_name || 'schedule'}`}
+                        className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
+                      />
+                    )}
                     {item.day_label ? (
                       <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
                         {item.day_label}
@@ -489,10 +604,23 @@ export default function ScheduledTasksMonitor({
                     <h4 className="text-sm font-bold text-slate-900">{item.title}</h4>
                   </div>
 
-                  <span className="text-xs text-slate-400 font-medium">
-                    {isRunning ? 'Started At: ' : item.is_upcoming ? 'Planned Run: ' : 'Executed At: '}
-                    <strong className="text-slate-700">{item.scheduled_date_time || item.created_at}</strong>
-                  </span>
+                  <div className="flex items-center gap-2.5 self-end sm:self-center">
+                    <span className="text-xs text-slate-400 font-medium">
+                      {isRunning ? 'Started At: ' : item.is_upcoming ? 'Planned Run: ' : 'Executed At: '}
+                      <strong className="text-slate-700">{item.scheduled_date_time || item.created_at}</strong>
+                    </span>
+                    {itemSelectable && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget({ mode: 'single', item })}
+                        title="Delete this schedule"
+                        aria-label={`Delete ${item.title || item.area_name || 'schedule'}`}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* 4 Primary Details Grid */}
@@ -631,13 +759,13 @@ export default function ScheduledTasksMonitor({
         )}
       </div>
 
-      {/* Native Modal Dialog for Delete All Schedules */}
+      {/* Native Modal Dialog for Deleting Schedules (Single / Selected / All) */}
       <dialog
         ref={deleteDialogRef}
         aria-labelledby="monitor-delete-schedules-title"
         closedby="any"
         onClose={() => {
-          if (!isDeleting) setShowDeleteModal(false);
+          if (!isDeleting) setDeleteTarget(null);
         }}
         className="m-auto bg-white rounded-3xl max-w-md w-[calc(100%-2rem)] p-6 shadow-2xl border border-slate-200/80 space-y-4 overscroll-contain backdrop:bg-slate-900/50 backdrop:backdrop-blur-xs backdrop:overflow-hidden backdrop:overscroll-contain"
       >
@@ -647,7 +775,11 @@ export default function ScheduledTasksMonitor({
           </div>
           <div>
             <h1 id="monitor-delete-schedules-title" className="text-base font-bold text-slate-900">
-              Delete All Schedules?
+              {deleteTarget?.mode === 'all'
+                ? 'Delete All Schedules?'
+                : deleteTarget?.mode === 'selected'
+                  ? `Delete ${selectedIds.size} Selected Schedule${selectedIds.size === 1 ? '' : 's'}?`
+                  : 'Delete This Schedule?'}
             </h1>
             <p className="text-xs text-slate-500">
               User Context: <strong className="text-slate-700">{userEmail || 'selected user'}</strong>
@@ -656,11 +788,29 @@ export default function ScheduledTasksMonitor({
         </div>
 
         <p className="text-xs text-slate-600 leading-relaxed">
-          Are you sure you want to delete all schedules and execution runs for <strong className="text-slate-900">{userEmail || 'this user'}</strong>? This will clear scheduled tasks and historical run records for this user only.
+          {deleteTarget?.mode === 'all' ? (
+            <>
+              Are you sure you want to delete all schedules and execution runs for{' '}
+              <strong className="text-slate-900">{userEmail || 'this user'}</strong>? This will clear scheduled tasks and historical run records for this user only.
+            </>
+          ) : deleteTarget?.mode === 'selected' ? (
+            <>
+              Are you sure you want to delete the <strong className="text-slate-900">{selectedIds.size} selected schedule(s)</strong> for{' '}
+              <strong className="text-slate-900">{userEmail || 'this user'}</strong>?
+            </>
+          ) : (
+            <>
+              Are you sure you want to delete{' '}
+              <strong className="text-slate-900">
+                {deleteTarget?.mode === 'single' ? (deleteTarget.item.title || deleteTarget.item.area_name) : 'this schedule'}
+              </strong>{' '}
+              ({deleteTarget?.mode === 'single' ? (deleteTarget.item.scheduled_date_time || deleteTarget.item.created_at) : ''})?
+            </>
+          )}
         </p>
 
         <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800 leading-normal">
-          <strong>Strict User Isolation:</strong> This action will not delete or affect schedules belonging to any other user.
+          <strong>Strict User Isolation:</strong> This action only affects schedules belonging to {userEmail || 'this user'}.
         </div>
 
         <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
@@ -668,7 +818,7 @@ export default function ScheduledTasksMonitor({
             type="button"
             autoFocus
             disabled={isDeleting}
-            onClick={() => setShowDeleteModal(false)}
+            onClick={() => setDeleteTarget(null)}
             className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 border border-slate-200 rounded-xl transition-colors cursor-pointer"
           >
             Cancel
@@ -677,7 +827,7 @@ export default function ScheduledTasksMonitor({
           <button
             type="button"
             disabled={isDeleting}
-            onClick={handleDeleteAllSchedules}
+            onClick={handleConfirmDelete}
             className="px-5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-xs transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50 active:scale-95"
           >
             {isDeleting ? (
@@ -688,7 +838,13 @@ export default function ScheduledTasksMonitor({
             ) : (
               <>
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Yes, Delete All Schedules</span>
+                <span>
+                  {deleteTarget?.mode === 'all'
+                    ? 'Yes, Delete All Schedules'
+                    : deleteTarget?.mode === 'selected'
+                      ? `Yes, Delete Selected (${selectedIds.size})`
+                      : 'Yes, Delete Schedule'}
+                </span>
               </>
             )}
           </button>

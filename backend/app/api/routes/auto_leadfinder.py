@@ -405,6 +405,72 @@ async def delete_all_user_schedules(
         )
 
 
+class DeleteSelectedSchedulesRequest(BaseModel):
+    schedule_ids: List[str] = Field(default_factory=list)
+    scheduled_dates: List[str] = Field(default_factory=list)
+
+
+@router.post("/schedules/delete-selected")
+async def delete_selected_user_schedules(
+    payload: DeleteSelectedSchedulesRequest,
+    user_email: Optional[str] = Query(None),
+    current_user: UserInDB = Depends(require_kutch_tour_guide)
+) -> Any:
+    """
+    Delete specific selected schedules or runs belonging to the target user only.
+    """
+    try:
+        target_email = resolve_target_user_email(current_user, user_email)
+        from app.services.auto_leadfinder_service import delete_selected_schedules
+        result = await delete_selected_schedules(
+            user_email=target_email,
+            schedule_ids=payload.schedule_ids,
+            scheduled_dates=payload.scheduled_dates,
+        )
+        return {
+            "success": True,
+            "message": f"Deleted {result['deleted_count']} selected schedule(s) for {target_email}.",
+            "data": result,
+        }
+    except Exception as e:
+        logger.error(f"[AUTO_LEADFINDER_API] Failed to delete selected schedules: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to delete selected schedules: {str(e)}"
+        )
+
+
+@router.delete("/schedules/{schedule_id}")
+async def delete_single_user_schedule(
+    schedule_id: str,
+    scheduled_date: Optional[str] = Query(None),
+    user_email: Optional[str] = Query(None),
+    current_user: UserInDB = Depends(require_kutch_tour_guide)
+) -> Any:
+    """
+    Delete a single schedule or run belonging to the target user only.
+    """
+    try:
+        target_email = resolve_target_user_email(current_user, user_email)
+        from app.services.auto_leadfinder_service import delete_selected_schedules
+        result = await delete_selected_schedules(
+            user_email=target_email,
+            schedule_ids=[schedule_id],
+            scheduled_dates=[scheduled_date] if scheduled_date else [],
+        )
+        return {
+            "success": True,
+            "message": f"Schedule deleted for {target_email}.",
+            "data": result,
+        }
+    except Exception as e:
+        logger.error(f"[AUTO_LEADFINDER_API] Failed to delete schedule {schedule_id}: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to delete schedule: {str(e)}"
+        )
+
+
 @router.get("/history")
 async def get_history_endpoint(
     user_email: Optional[str] = Query(None),

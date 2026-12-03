@@ -614,12 +614,19 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                 "created_at": schedule_created_str
             })
         else:
-            # Case C: Active Configured user (or Kutch Tour Guide) -> 10-Day Lookahead Queue
+            # Case C: Active Configured user (or Kutch Tour Guide) -> Full Area Schedule Queue
             total_discovered = len(discovered_areas)
+            lookahead_days = total_discovered if total_discovered > 0 else 10
+            skipped_dates = set(auto_settings.get("skipped_schedule_dates") or [])
 
-            for day_offset in range(10):
-                scheduled_dt_ist = next_scheduled_dt + timedelta(days=day_offset)
-                scheduled_dt_str = scheduled_dt_ist.astimezone(KOLKATA_TZ).strftime("%d %b %Y, %I:%M:%S %p IST")
+            for day_offset in range(lookahead_days):
+                scheduled_dt_local = next_scheduled_dt + timedelta(days=day_offset)
+                scheduled_date_str = scheduled_dt_local.strftime("%Y-%m-%d")
+                if scheduled_date_str in skipped_dates:
+                    continue
+
+                scheduled_dt_ist = scheduled_dt_local.astimezone(KOLKATA_TZ)
+                scheduled_dt_str = scheduled_dt_ist.strftime("%d %b %Y, %I:%M:%S %p IST")
                 scheduled_rel_str = format_relative_time(scheduled_dt_ist)
 
                 # Area mapping for this day based on discovery sequence
@@ -660,7 +667,8 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                 )
 
                 lead_schedules.append({
-                    "id": f"upcoming_day_{day_offset + 1}",
+                    "id": f"upcoming_{scheduled_date_str}",
+                    "scheduled_date": scheduled_date_str,
                     "day_number": day_offset + 1,
                     "day_label": day_label,
                     "title": schedule_title,
@@ -683,7 +691,7 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
         # 2. Historical & Completed Schedule Runs strictly isolated to this user
         runs_cursor = db["auto_leadfinder_runs"].find({
             "user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}
-        }).sort("started_at", -1).limit(20)
+        }).sort("started_at", -1).limit(500)
         has_past_runs = False
 
         async for run in runs_cursor:

@@ -661,6 +661,7 @@ async def delete_user_schedules(user_email: str, db = None) -> Dict[str, Any]:
         {"$set": {
             "current_area_index": 0,
             "current_locality_index": 0,
+            "skipped_schedule_dates": [],
             "last_run_at": None,
             "updated_at": datetime.now(timezone.utc)
         }}
@@ -679,6 +680,92 @@ async def delete_user_schedules(user_email: str, db = None) -> Dict[str, Any]:
     return {
         "deleted_count": del_result.deleted_count,
         "user_email": clean_email
+    }
+
+
+async def delete_selected_schedules(
+    user_email: str,
+    schedule_ids: List[str],
+    scheduled_dates: Optional[List[str]] = None,
+    db = None,
+) -> Dict[str, Any]:
+    """
+    Delete specific selected schedules/runs belonging strictly to the target user.
+    - ObjectId IDs delete matching documents from auto_leadfinder_runs.
+    - Upcoming schedule IDs (upcoming_YYYY-MM-DD) or scheduled_dates add dates to skipped_schedule_dates.
+    """
+    if db is None:
+        db = get_raw_database()
+    if db is None:
+        raise RuntimeError("Database unavailable")
+
+    clean_email = user_email.strip().lower()
+    user = await get_target_user(user_email=clean_email, db=db)
+    user_id = str(user["_id"]) if user else None
+
+    run_object_ids: List[ObjectId] = []
+    dates_to_skip: set[str] = set()
+
+    for raw_d in (scheduled_dates or []):
+        d_str = str(raw_d or "").strip()
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", d_str):
+            dates_to_skip.add(d_str)
+
+    for raw_id in (schedule_ids or []):
+        sid = str(raw_id or "").strip()
+        if not sid:
+            continue
+        if sid.startswith("upcoming_"):
+            maybe_date = sid[len("upcoming_"):]
+            if re.match(r"^\d{4}-\d{2}-\d{2}$", maybe_date):
+                dates_to_skip.add(maybe_date)
+        elif ObjectId.is_valid(sid):
+            run_object_ids.append(ObjectId(sid))
+
+    deleted_runs_count = 0
+    if run_object_ids:
+        user_scope: List[Dict[str, Any]] = [
+            {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}}
+        ]
+        if user_id:
+            user_scope.append({"user_id": user_id})
+
+        del_res = await db["auto_leadfinder_runs"].delete_many({
+            "_id": {"$in": run_object_ids},
+            "$or": user_scope,
+        })
+        deleted_runs_count = del_res.deleted_count
+
+        # If the user's active_run_id was deleted, clear running flags
+        settings = await db["auto_leadfinder_settings"].find_one(
+            {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}}
+        )
+        if settings and settings.get("active_run_id") in {str(oid) for oid in run_object_ids}:
+            await db["auto_leadfinder_settings"].update_one(
+                {"_id": settings["_id"]},
+                {"$set": {"is_running": False, "active_run_id": None, "updated_at": datetime.now(timezone.utc)}},
+            )
+
+    if dates_to_skip:
+        await get_or_create_settings(user_email=clean_email, db=db)
+        await db["auto_leadfinder_settings"].update_one(
+            {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
+            {
+                "$addToSet": {"skipped_schedule_dates": {"$each": sorted(dates_to_skip)}},
+                "$set": {"updated_at": datetime.now(timezone.utc)},
+            },
+        )
+
+    total_removed = deleted_runs_count + len(dates_to_skip)
+    logger.info(
+        f"[AUTO_LEADFINDER] Selective delete for {clean_email}: "
+        f"{deleted_runs_count} run(s) deleted, {len(dates_to_skip)} upcoming date(s) skipped."
+    )
+    return {
+        "deleted_runs": deleted_runs_count,
+        "skipped_dates": sorted(dates_to_skip),
+        "deleted_count": total_removed,
+        "user_email": clean_email,
     }
 
 
@@ -1098,6 +1185,14 @@ async def _run_single_user_pipeline_locked(
                 {"$set": {"is_running": False, "active_run_id": None}}
             )
         return {"status": "skipped", "message": "Automation is currently inactive."}
+
+    # Check if today's date was explicitly deleted/skipped by the user
+    if trigger_type == "SCHEDULED":
+        today_local_str = datetime.now(user_tz).strftime("%Y-%m-%d")
+        skipped_dates = set(settings.get("skipped_schedule_dates") or [])
+        if today_local_str in skipped_dates:
+            logger.info(f"[AUTO_LEADFINDER] Scheduled run for {clean_email} on {today_local_str} was deleted/skipped by user.")
+            return {"status": "skipped", "message": f"Schedule for {today_local_str} was deleted by user."}
 
     # Real-time daily lead count & remaining target calculation
     today_midnight_utc = get_today_midnight_utc(tz_name=user_tz_name, reset_time=daily_reset_time)

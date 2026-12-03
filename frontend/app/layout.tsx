@@ -7,6 +7,14 @@ import PageLoader from "@/src/components/PageLoader";
 export const metadata: Metadata = {
   title: "Lead Finder Agent",
   description: "Production-ready Lead Finder Agent",
+  icons: {
+    icon: [
+      { url: "/logo_mark.png", type: "image/png" },
+      { url: "/favicon.ico" },
+    ],
+    shortcut: "/logo_mark.png",
+    apple: "/logo_mark.png",
+  },
 };
 
 export default function RootLayout({

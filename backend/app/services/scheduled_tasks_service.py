@@ -482,6 +482,7 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
     lead_schedules = []
     try:
         from app.services.auto_leadfinder_service import (
+            _get_completed_area_keys,
             get_or_create_settings,
             get_next_scheduled_run_ist,
             get_target_user,
@@ -614,13 +615,36 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                 "created_at": schedule_created_str
             })
         else:
-            # Case C: Active Configured user (or Kutch Tour Guide) -> Full Area Schedule Queue
-            total_discovered = len(discovered_areas)
-            lookahead_days = total_discovered if total_discovered > 0 else 10
-            skipped_dates = set(auto_settings.get("skipped_schedule_dates") or [])
+            # Case C: Active Configured user (or Kutch Tour Guide) -> Only Uncompleted Areas in Queue
+            completed_keys = await _get_completed_area_keys(db, clean_email, settings=auto_settings, default_city=target_city)
+            remaining_areas = [
+                a for a in discovered_areas
+                if (
+                    str(a.get("name") or a.get("locality") or "").strip().casefold(),
+                    str(a.get("city") or target_city).strip().casefold(),
+                ) not in completed_keys
+            ]
+            # Rotate remaining_areas if current_area_idx points within discovered_areas
+            if discovered_areas and remaining_areas:
+                n_all = len(discovered_areas)
+                start_i = current_area_idx % n_all
+                rotated_all = discovered_areas[start_i:] + discovered_areas[:start_i]
+                remaining_areas = [
+                    a for a in rotated_all
+                    if (
+                        str(a.get("name") or a.get("locality") or "").strip().casefold(),
+                        str(a.get("city") or target_city).strip().casefold(),
+                    ) not in completed_keys
+                ]
 
-            for day_offset in range(lookahead_days):
+            skipped_dates = set(auto_settings.get("skipped_schedule_dates") or [])
+            scheduled_slot_idx = 0
+            day_offset = 0
+            max_days_scan = max(len(remaining_areas) + len(skipped_dates) + 5, 10)
+
+            while scheduled_slot_idx < len(remaining_areas) and day_offset < max_days_scan:
                 scheduled_dt_local = next_scheduled_dt + timedelta(days=day_offset)
+                day_offset += 1
                 scheduled_date_str = scheduled_dt_local.strftime("%Y-%m-%d")
                 if scheduled_date_str in skipped_dates:
                     continue
@@ -629,36 +653,27 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                 scheduled_dt_str = scheduled_dt_ist.strftime("%d %b %Y, %I:%M:%S %p IST")
                 scheduled_rel_str = format_relative_time(scheduled_dt_ist)
 
-                # Area mapping for this day based on discovery sequence
-                day_area_idx = (current_area_idx + day_offset) % total_discovered if total_discovered > 0 else 0
-                if total_discovered > 0:
-                    area_obj = discovered_areas[day_area_idx]
-                    day_area_name = area_obj.get("name", target_city)
-                    day_pincode = area_obj.get("pincode", "")
-                    raw_maps = area_obj.get("maps_query")
-                    if raw_maps:
-                        day_full_area = format_clean_location(raw_maps)
-                    else:
-                        day_full_area = format_clean_location(day_area_name, target_city, target_district, target_state, target_country)
+                area_obj = remaining_areas[scheduled_slot_idx]
+                day_area_name = area_obj.get("name", target_city)
+                day_pincode = area_obj.get("pincode", "")
+                raw_maps = area_obj.get("maps_query")
+                if raw_maps:
+                    day_full_area = format_clean_location(raw_maps)
                 else:
-                    day_area_name = target_city
-                    day_pincode = ""
-                    day_full_area = format_clean_location(target_city, target_district, target_state, target_country)
+                    day_full_area = format_clean_location(day_area_name, target_city, target_district, target_state, target_country)
 
                 # Day label & status mapping
-                if day_offset == 0:
+                if scheduled_slot_idx == 0:
                     day_label = "Day 1 (Tonight)"
-                    day_status = "SCHEDULED" if is_active else "CANCELLED"
-                    day_leads = 0  # Upcoming schedule has not run yet
-                elif day_offset == 1:
+                elif scheduled_slot_idx == 1:
                     day_label = "Day 2 (Tomorrow Night)"
-                    day_status = "SCHEDULED" if is_active else "CANCELLED"
-                    day_leads = 0
                 else:
                     formatted_day_name = scheduled_dt_ist.strftime("%a, %d %b")
-                    day_label = f"Day {day_offset + 1} ({formatted_day_name})"
-                    day_status = "SCHEDULED" if is_active else "CANCELLED"
-                    day_leads = 0
+                    day_label = f"Day {scheduled_slot_idx + 1} ({formatted_day_name})"
+
+                day_status = "SCHEDULED" if is_active else "CANCELLED"
+                day_leads = 0
+                scheduled_slot_idx += 1
 
                 schedule_title = (
                     f"Daily Travel Agency Scraping ({day_area_name})"
@@ -669,7 +684,7 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                 lead_schedules.append({
                     "id": f"upcoming_{scheduled_date_str}",
                     "scheduled_date": scheduled_date_str,
-                    "day_number": day_offset + 1,
+                    "day_number": scheduled_slot_idx,
                     "day_label": day_label,
                     "title": schedule_title,
                     "scheduled_date_time": scheduled_dt_str,

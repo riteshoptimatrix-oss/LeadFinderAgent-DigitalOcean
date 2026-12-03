@@ -149,6 +149,18 @@ def test_ordered_area_queue_rotates_and_appends_fallbacks():
     ordered = _build_ordered_area_queue(discovered, 1, fallbacks, "Bhuj", "Gujarat", "India")
     assert [a["name"] for a in ordered] == ["Area 2", "Area 3", "Area 1", "Fallback Hub"]
 
+    # Completed areas must be excluded so they never re-run
+    filtered = _build_ordered_area_queue(
+        discovered,
+        0,
+        fallbacks,
+        "Bhuj",
+        "Gujarat",
+        "India",
+        completed_area_keys={("area 1", "bhuj"), ("area 3", "bhuj")},
+    )
+    assert [a["name"] for a in filtered] == ["Area 2", "Fallback Hub"]
+
 
 def _make_mock_db(settings_doc, already_today=0, yields_by_area=None):
     """Build a lightweight async mock DB for testing _run_single_user_pipeline_locked."""

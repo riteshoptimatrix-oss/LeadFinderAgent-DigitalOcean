@@ -672,6 +672,7 @@ async def delete_user_schedules(user_email: str, db = None) -> Dict[str, Any]:
             "current_area_index": 0,
             "current_locality_index": 0,
             "skipped_schedule_dates": [],
+            "completed_areas": [],
             "last_run_at": None,
             "updated_at": datetime.now(timezone.utc)
         }}
@@ -1123,8 +1124,9 @@ def _build_ordered_area_queue(
     default_city: str,
     default_state: str,
     default_country: str,
+    completed_area_keys: Optional[set] = None,
 ) -> List[Dict[str, Any]]:
-    """Order discovered areas starting from start_area_idx, then append deduplicated fallback areas."""
+    """Order discovered areas starting from start_area_idx, append fallbacks, and exclude already-completed areas."""
     ordered: List[Dict[str, Any]] = []
     if discovered_areas:
         n = len(discovered_areas)
@@ -1132,7 +1134,59 @@ def _build_ordered_area_queue(
         ordered.extend(discovered_areas[idx:])
         ordered.extend(discovered_areas[:idx])
     ordered.extend(fallback_areas)
-    return _dedupe_area_candidates(ordered, default_city, default_state, default_country)
+    deduped = _dedupe_area_candidates(ordered, default_city, default_state, default_country)
+    if not completed_area_keys:
+        return deduped
+    return [
+        a for a in deduped
+        if (str(a.get("name") or "").strip().casefold(), str(a.get("city") or default_city).strip().casefold()) not in completed_area_keys
+    ]
+
+
+async def _get_completed_area_keys(
+    db,
+    clean_email: str,
+    settings: Optional[Dict[str, Any]] = None,
+    default_city: str = "",
+) -> set[tuple[str, str]]:
+    """Return normalized (area_name, city) keys for all areas already completed by this user."""
+    completed: set[tuple[str, str]] = set()
+    if settings:
+        for entry in (settings.get("completed_areas") or []):
+            if isinstance(entry, dict):
+                nm = str(entry.get("name") or entry.get("locality") or "").strip().casefold()
+                ct = str(entry.get("city") or default_city).strip().casefold()
+                if nm:
+                    completed.add((nm, ct))
+            elif isinstance(entry, str) and entry.strip():
+                completed.add((entry.strip().casefold(), default_city.strip().casefold()))
+
+    # Also inspect historical auto_leadfinder_runs so previously completed areas are never re-run
+    try:
+        runs_coll = db["auto_leadfinder_runs"]
+        if hasattr(runs_coll, "find"):
+            cursor = runs_coll.find(
+                {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
+                {"localities_processed": 1, "target_city": 1},
+            )
+            if hasattr(cursor, "to_list"):
+                past_runs = await cursor.to_list(length=500)
+                for r in past_runs:
+                    r_city = str(r.get("target_city") or default_city).strip()
+                    for loc in (r.get("localities_processed") or []):
+                        if not isinstance(loc, dict):
+                            continue
+                        loc_status = str(loc.get("status") or "").strip().upper()
+                        if loc_status == "FAILED":
+                            continue
+                        nm = str(loc.get("locality") or loc.get("area") or loc.get("name") or "").strip().casefold()
+                        ct = str(loc.get("city") or r_city or default_city).strip().casefold()
+                        if nm:
+                            completed.add((nm, ct))
+    except Exception as err:
+        logger.debug(f"[AUTO_LEADFINDER] Failed scanning past completed areas for {clean_email}: {err}")
+
+    return completed
 
 
 async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHEDULED", db = None, existing_run_id: Optional[ObjectId] = None) -> Dict[str, Any]:
@@ -1510,6 +1564,7 @@ async def _run_single_user_pipeline_locked(
             target_city,
         ])
 
+    completed_area_keys = await _get_completed_area_keys(db, clean_email, settings=settings, default_city=target_city)
     area_queue = _build_ordered_area_queue(
         discovered_areas=discovered_areas,
         start_area_idx=start_area_idx,
@@ -1517,6 +1572,7 @@ async def _run_single_user_pipeline_locked(
         default_city=target_city,
         default_state=target_state or "Gujarat",
         default_country=target_country or "India",
+        completed_area_keys=completed_area_keys,
     )
     if max_areas_per_run and int(max_areas_per_run) > 0:
         area_queue = area_queue[:int(max_areas_per_run)]
@@ -1738,18 +1794,22 @@ async def _run_single_user_pipeline_locked(
                 f"Remaining: {remaining_after_area} | Next: {planned_next_area or 'Done'}"
             )
 
-            # Advance area pointer in settings so next day's run starts on the next area
+            # Advance area pointer & persist completed area so it is never re-scheduled
+            settings_update_ops: Dict[str, Any] = {
+                "$set": {"updated_at": datetime.now(timezone.utc)}
+            }
             if discovered_areas:
                 matched_idx = discovered_index_map.get((area_name.casefold(), area_city.casefold()))
                 if matched_idx is not None:
-                    next_saved_idx = (matched_idx + 1) % len(discovered_areas)
-                    await db["auto_leadfinder_settings"].update_one(
-                        {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
-                        {"$set": {
-                            "current_area_index": next_saved_idx,
-                            "updated_at": datetime.now(timezone.utc),
-                        }},
-                    )
+                    settings_update_ops["$set"]["current_area_index"] = (matched_idx + 1) % len(discovered_areas)
+            if area_status != "FAILED":
+                settings_update_ops["$addToSet"] = {
+                    "completed_areas": {"name": area_name, "city": area_city}
+                }
+            await db["auto_leadfinder_settings"].update_one(
+                {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
+                settings_update_ops,
+            )
 
             await db["auto_leadfinder_runs"].update_one(
                 {"_id": run_id},

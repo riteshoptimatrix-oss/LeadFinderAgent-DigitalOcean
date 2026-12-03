@@ -3,7 +3,7 @@ import asyncio
 import sys
 import os
 import dataclasses
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
 from .storage import Storage
 from .progress import Progress
@@ -94,6 +94,8 @@ class SearchService:
         exhaustive: bool = False,
         grid_size: int = 3,
         target_cap: str = "ALL",
+        max_consecutive_zero_queries: Optional[int] = None,
+        max_consecutive_skipped: Optional[int] = None,
     ):
         """
         Executes a background search job using the Playwright engine.
@@ -180,10 +182,15 @@ class SearchService:
             }
             seen_urls = set()
             target_reached = initial_saved >= limit
+            consecutive_zero_queries = 0
+            consecutive_skipped = 0
+            saturated_early = False
 
             for query_idx, search_query in enumerate(query_plan, 1):
-                if target_reached:
+                if target_reached or saturated_early:
                     break
+
+                query_saved_before = counters['saved']
 
                 self._raise_if_stopped(job_id)
 
@@ -258,18 +265,21 @@ class SearchService:
                             if status == "DUPLICATE":
                                 counters['accepted'] -= 1
                                 counters['duplicates'] += 1
+                                consecutive_skipped += 1
                                 logger.info(f"[SERVICE] Duplicate DB found: {data.get('name')}")
                                 await self.progress.log(job_id, stage="DUPLICATE", message=f"Duplicate lead skipped: {data.get('name')}")
                                 await search_ws_manager.broadcast_event(job_id, "duplicate_found", data={"business": data})
                             elif status == "REJECTED_CAP":
                                 counters['accepted'] -= 1
                                 counters['rejected'] += 1
+                                consecutive_skipped += 1
                                 logger.info(f"[SERVICE] Cap filter skipped {data.get('name')}")
                                 await self.progress.log(job_id, stage="REJECTED_CAP", message=f"Lead skipped due to Cap filter ({target_cap}): {data.get('name')}")
                                 await search_ws_manager.broadcast_event(job_id, "lead_failed", data={"reason": f"Target Cap Mismatch ({target_cap})", "business": data})
                             elif status == "REJECTED_TOLL_FREE":
                                 counters['accepted'] -= 1
                                 counters['rejected'] += 1
+                                consecutive_skipped += 1
                                 logger.info(f"[SERVICE] Toll-free filter skipped {data.get('name')}")
                                 await self.progress.log(job_id, stage="REJECTED_TOLL_FREE", message=f"Lead skipped due to toll-free phone number: {data.get('name')}")
                                 await search_ws_manager.broadcast_event(job_id, "lead_failed", data={"reason": "Toll-free phone number excluded", "business": data})
@@ -280,6 +290,7 @@ class SearchService:
                                 await search_ws_manager.broadcast_event(job_id, "lead_failed", data={"reason": "DB Error", "business": data})
                             else:
                                 counters['saved'] += 1
+                                consecutive_skipped = 0
 
                                 # Log valid finding immediately to UI only after successful save
                                 await search_ws_manager.broadcast_new_lead(job_id, data, counters['saved'])
@@ -302,8 +313,28 @@ class SearchService:
                         logger.info(f"[TARGET REACHED] {counters['saved']}/{limit} leads successfully saved")
                         break
 
-                if target_reached:
+                    if max_consecutive_skipped and consecutive_skipped >= max_consecutive_skipped:
+                        saturated_early = True
+                        logger.info(
+                            f"[SATURATED] {consecutive_skipped} consecutive duplicates/skipped with no new saved leads. "
+                            "Ending area search early so next area can run."
+                        )
+                        break
+
+                if target_reached or saturated_early:
                     break
+
+                if counters['saved'] > query_saved_before:
+                    consecutive_zero_queries = 0
+                else:
+                    consecutive_zero_queries += 1
+                    if max_consecutive_zero_queries and consecutive_zero_queries >= max_consecutive_zero_queries:
+                        saturated_early = True
+                        logger.info(
+                            f"[SATURATED] {consecutive_zero_queries} consecutive queries yielded 0 new leads. "
+                            "Ending area search early so next area can run."
+                        )
+                        break
 
             # ---- Completion decision ----
             self._raise_if_stopped(job_id)

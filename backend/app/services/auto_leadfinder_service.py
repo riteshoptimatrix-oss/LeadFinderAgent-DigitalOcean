@@ -1729,6 +1729,8 @@ async def _run_single_user_pipeline_locked(
                             exhaustive=True,
                             grid_size=3,
                             target_cap="ALL",
+                            max_consecutive_zero_queries=3,
+                            max_consecutive_skipped=80,
                         )
 
                         auto_update_fields: Dict[str, Any] = {

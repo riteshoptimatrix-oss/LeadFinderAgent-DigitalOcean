@@ -36,6 +36,21 @@ const authStorage = {
   }
 };
 
+const IMPERSONATION_KEYS = [
+  'is_impersonating',
+  'impersonated_target_email',
+  'admin_backup_access_token',
+  'admin_backup_refresh_token',
+  'admin_backup_user',
+];
+
+export function clearImpersonationState() {
+  if (typeof window === 'undefined') return;
+  for (const key of IMPERSONATION_KEYS) {
+    localStorage.removeItem(key);
+  }
+}
+
 export const useAuthStore = create<AuthState>()(
   persist(
     (set) => ({
@@ -64,6 +79,7 @@ export const useAuthStore = create<AuthState>()(
         localStorage.removeItem('refresh_token');
         sessionStorage.removeItem('access_token');
         sessionStorage.removeItem('refresh_token');
+        clearImpersonationState();
         queryClient.clear();
         set({ user: null, isAuthenticated: false });
         

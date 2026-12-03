@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { useAuthStore } from '@/src/features/auth/store';
+import { useAuthStore, clearImpersonationState } from '@/src/features/auth/store';
 import api from '@/src/lib/axios';
 import { AxiosError } from 'axios';
 import { Eye, EyeOff, Mail, Lock, ArrowRight, AlertTriangle } from 'lucide-react';
@@ -80,6 +80,7 @@ export default function LoginPage() {
         role: userRole,
       };
 
+      clearImpersonationState();
       login(userPayload, access_token, refresh_token, rememberMe);
 
       router.push('/dashboard');

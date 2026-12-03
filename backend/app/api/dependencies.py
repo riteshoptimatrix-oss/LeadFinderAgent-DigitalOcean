@@ -23,10 +23,17 @@ from app.models.user import UserInDB
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl=f"{settings.API_V1_STR}/auth/login")
 
 
-async def get_current_user(
-    db: AsyncIOMotorDatabase = Depends(get_db),
-    token: str = Depends(oauth2_scheme),
+async def _resolve_authenticated_user(
+    db: AsyncIOMotorDatabase,
+    token: str,
+    allow_locked: bool = False,
 ) -> UserInDB:
+    from app.services.trial_service import (
+        compute_trial_metadata,
+        enforce_user_trial_status,
+        get_trial_config,
+    )
+
     try:
         payload = jwt.decode(
             token,
@@ -110,6 +117,33 @@ async def get_current_user(
     else:
         user["is_superuser"] = False
 
+    # Server-side trial expiration enforcement
+    if resolved_collection == "users":
+        user = await enforce_user_trial_status(db, user)
+
+    trial_meta = compute_trial_metadata(user)
+    if not allow_locked and trial_meta["is_account_locked"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "ACCOUNT_LOCKED",
+                "trial_status": trial_meta["trial_status"],
+                "message": (
+                    "Your 7-day free trial has expired. Please contact support to unlock your account."
+                    if trial_meta["trial_status"] == "trial_expired"
+                    else "Your account is currently locked. Please contact support to unlock your account."
+                ),
+            },
+        )
+
+    user.update(trial_meta)
+    if allow_locked:
+        try:
+            cfg = await get_trial_config(db)
+            user["support_whatsapp_number"] = cfg.get("company_whatsapp_number", "")
+        except Exception:
+            user["support_whatsapp_number"] = ""
+
     resolved_tenant = resolve_user_tenant_id(user)
     user["tenant_id"] = resolved_tenant
     user["workspace_id"] = resolved_tenant
@@ -147,6 +181,21 @@ async def get_current_user(
         user["hashed_password"] = ""
 
     return UserInDB(**user)
+
+
+async def get_current_user(
+    db: AsyncIOMotorDatabase = Depends(get_db),
+    token: str = Depends(oauth2_scheme),
+) -> UserInDB:
+    return await _resolve_authenticated_user(db, token, allow_locked=False)
+
+
+async def get_current_user_allow_locked(
+    db: AsyncIOMotorDatabase = Depends(get_db),
+    token: str = Depends(oauth2_scheme),
+) -> UserInDB:
+    """Allow locked/expired users to fetch their own profile/status for the Account Locked screen."""
+    return await _resolve_authenticated_user(db, token, allow_locked=True)
 
 
 async def get_tenant_db(

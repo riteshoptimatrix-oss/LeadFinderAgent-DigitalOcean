@@ -119,7 +119,7 @@ export default function AutoLeadFinderPage() {
   const [activeTab, setActiveTab] = useState<'overview' | 'tasks'>('overview');
   const [hasInitializedMode, setHasInitializedMode] = useState<boolean>(false);
   const [discoveryStatusText, setDiscoveryStatusText] = useState<string>('');
-  const [geminiRawResponse, setGeminiRawResponse] = useState<string>('');
+  const [optiAiRawResponse, setOptiAiRawResponse] = useState<string>('');
   const [showRawResponseModal, setShowRawResponseModal] = useState<boolean>(false);
 
   // Settings & KPI stats query for this specific user
@@ -140,7 +140,7 @@ export default function AutoLeadFinderPage() {
     enabled: isAuthorized && !!effectiveEmail,
     refetchInterval: (query) => {
       if (isDiscovering || isEditingConfig) return false;
-      return query.state.data?.is_running ? 3000 : 5000;
+      return query.state.data?.is_running ? 3000 : 15000;
     },
     refetchIntervalInBackground: false,
   });
@@ -174,7 +174,7 @@ export default function AutoLeadFinderPage() {
       return res.data?.data || [];
     },
     enabled: isAuthorized && !!effectiveEmail && activeTab === 'overview',
-    refetchInterval: (isDiscovering || isEditingConfig || activeTab !== 'overview') ? false : 5000,
+    refetchInterval: (isDiscovering || isEditingConfig || activeTab !== 'overview') ? false : 15000,
     refetchIntervalInBackground: false,
   });
 
@@ -226,7 +226,7 @@ export default function AutoLeadFinderPage() {
         setHasInitializedMode(true);
       }
       setIsActive(settingsResponse.is_active ?? true);
-      setDailyLimit(settingsResponse.daily_limit ?? (isKutchUser ? 500 : 100));
+      setDailyLimit(settingsResponse.daily_limit ?? 500);
       const syncedKws = Array.isArray(settingsResponse.industry_keywords) && settingsResponse.industry_keywords.length > 1
         ? settingsResponse.industry_keywords.join(', ')
         : (settingsResponse.keyword || (isKutchUser ? 'Travel Agency' : ''));
@@ -249,7 +249,7 @@ export default function AutoLeadFinderPage() {
       setDiscoveredAreas(settingsResponse.discovered_areas || []);
       setDiscoveredPincodes(settingsResponse.discovered_pincodes || []);
       setCurrentAreaIndex(settingsResponse.current_area_index || 0);
-      setGeminiRawResponse(settingsResponse.gemini_raw_response || '');
+      setOptiAiRawResponse(settingsResponse.gemini_raw_response || '');
     } else if (!isKutchUser) {
       setKeywordInput('');
       setCity('');
@@ -284,7 +284,7 @@ export default function AutoLeadFinderPage() {
     );
   }
 
-  const handleTriggerGeminiDiscovery = async (
+  const handleTriggerOptiAiDiscovery = async (
     forceRefresh: boolean = false,
     targetCityName?: string,
     targetStateName?: string,
@@ -320,7 +320,7 @@ export default function AutoLeadFinderPage() {
         setDiscoveredAreas(data.areas || []);
         setDiscoveredPincodes([]);
         setCurrentAreaIndex(0);
-        setGeminiRawResponse(data.raw_response || '');
+        setOptiAiRawResponse(data.raw_response || '');
         toast.success(
           `Discovered ${data.total_areas || 0} areas for ${cName} via Place API & scheduled city-wise!`
         );
@@ -342,7 +342,7 @@ export default function AutoLeadFinderPage() {
   };
 
   const handleTriggerDiscovery = async (forceRefresh: boolean = false, targetCityName?: string) => {
-    return handleTriggerGeminiDiscovery(forceRefresh, targetCityName);
+    return handleTriggerOptiAiDiscovery(forceRefresh, targetCityName);
   };
 
   const handleToggleAutomation = async (newVal: boolean) => {
@@ -384,7 +384,7 @@ export default function AutoLeadFinderPage() {
       const payload = {
         is_configured: true,
         is_active: isActive,
-        daily_limit: Math.max(Number(dailyLimit), 100),
+        daily_limit: Math.max(Number(dailyLimit), 50),
         keyword: finalKeyword,
         industry_keywords: parsedKeywords,
         country: (country || 'India').trim(),
@@ -753,6 +753,165 @@ export default function AutoLeadFinderPage() {
         </div>
       </section>
 
+      {/* 500 DAILY TARGET PROGRESS & AREA-WISE EXECUTION MONITOR */}
+      {(() => {
+        const remainingTarget = settingsResponse?.remaining_daily_target ?? Math.max((currentLimit || 500) - todayCollected, 0);
+        const pct = settingsResponse?.target_completion_pct ?? (currentLimit > 0 ? Math.min(100, Math.round((todayCollected / currentLimit) * 1000) / 10) : 0);
+        const targetDone = currentLimit > 0 && todayCollected >= currentLimit;
+        const areaRows: any[] = settingsResponse?.area_execution_rows || [];
+        const areasScheduled = settingsResponse?.areas_scheduled ?? areaRows.length;
+        const areasCompleted = settingsResponse?.areas_completed ?? 0;
+        const areasRunning = settingsResponse?.areas_running ?? 0;
+        const areasRemaining = settingsResponse?.areas_remaining ?? 0;
+        const dupsExcluded = settingsResponse?.duplicates_excluded_today ?? 0;
+        const areasFailed = settingsResponse?.areas_failed ?? 0;
+
+        return (
+          <section
+            aria-label="Daily Target Progress & Area Execution Monitor"
+            className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-4"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Daily Lead Target Progress
+                  </h2>
+                  {targetDone ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      <CheckCircle2 className="w-3 h-3" />
+                      Daily target completed ({todayCollected} / {currentLimit} unique leads)
+                    </span>
+                  ) : isRunning ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      Running Area-Wise Queue
+                    </span>
+                  ) : null}
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                  <strong className="text-slate-800">{todayCollected.toLocaleString()} / {currentLimit.toLocaleString()}</strong> Leads Generated ·{' '}
+                  <strong className="text-blue-700">{pct}%</strong> Target Completed ·{' '}
+                  <strong className="text-slate-700">{remainingTarget.toLocaleString()}</strong> remaining
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <a
+                  href="/dashboard/campaigns"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-xs font-semibold text-slate-700 transition-colors"
+                >
+                  Search Campaigns
+                </a>
+                <a
+                  href="/dashboard/search/history"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-xs font-semibold text-slate-700 transition-colors"
+                >
+                  Search History
+                </a>
+              </div>
+            </div>
+
+            <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${
+                  targetDone ? 'bg-emerald-500' : 'bg-blue-600'
+                }`}
+                style={{ width: `${Math.min(100, pct)}%` }}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+              <div className="rounded-xl bg-slate-50/80 border border-slate-200/60 px-3 py-2">
+                <span className="text-[10px] font-semibold text-slate-500 uppercase">Areas Scheduled</span>
+                <p className="text-sm font-bold text-slate-900 tabular-nums mt-0.5">{areasScheduled}</p>
+              </div>
+              <div className="rounded-xl bg-emerald-50/60 border border-emerald-200/60 px-3 py-2">
+                <span className="text-[10px] font-semibold text-emerald-700 uppercase">Completed</span>
+                <p className="text-sm font-bold text-emerald-800 tabular-nums mt-0.5">{areasCompleted}</p>
+              </div>
+              <div className="rounded-xl bg-blue-50/60 border border-blue-200/60 px-3 py-2">
+                <span className="text-[10px] font-semibold text-blue-700 uppercase">Running</span>
+                <p className="text-sm font-bold text-blue-800 tabular-nums mt-0.5">{areasRunning}</p>
+              </div>
+              <div className="rounded-xl bg-slate-50/80 border border-slate-200/60 px-3 py-2">
+                <span className="text-[10px] font-semibold text-slate-500 uppercase">Remaining</span>
+                <p className="text-sm font-bold text-slate-800 tabular-nums mt-0.5">{areasRemaining}</p>
+              </div>
+              <div className="rounded-xl bg-amber-50/60 border border-amber-200/60 px-3 py-2">
+                <span className="text-[10px] font-semibold text-amber-700 uppercase">Dups Excluded</span>
+                <p className="text-sm font-bold text-amber-800 tabular-nums mt-0.5">{dupsExcluded}</p>
+              </div>
+              <div className="rounded-xl bg-rose-50/60 border border-rose-200/60 px-3 py-2">
+                <span className="text-[10px] font-semibold text-rose-700 uppercase">Failed</span>
+                <p className="text-sm font-bold text-rose-800 tabular-nums mt-0.5">{areasFailed}</p>
+              </div>
+            </div>
+
+            {areaRows.length > 0 && (
+              <div className="border border-slate-200/70 rounded-xl overflow-hidden">
+                <div className="bg-slate-50/80 px-3.5 py-2 border-b border-slate-200/70 flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                    Area-Wise Execution Monitor
+                  </span>
+                  <span className="text-[11px] text-slate-500 tabular-nums">
+                    {areaRows.length} area{areaRows.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+                <div className="max-h-56 overflow-y-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50/50 text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100 sticky top-0">
+                      <tr>
+                        <th className="px-3.5 py-2">Area</th>
+                        <th className="px-3.5 py-2 text-right">Unique Leads</th>
+                        <th className="px-3.5 py-2 text-right">Dups Excluded</th>
+                        <th className="px-3.5 py-2 text-right">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {areaRows.slice(0, 30).map((row: any, rIdx: number) => {
+                        const rawSt = String(row.status || 'Pending');
+                        const stLow = rawSt.toLowerCase();
+                        const stClass =
+                          stLow === 'completed'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : stLow === 'running'
+                              ? 'bg-blue-50 text-blue-700 border-blue-200'
+                              : stLow === 'partially completed' || stLow === 'partial'
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : stLow === 'failed'
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                  : 'bg-slate-100 text-slate-600 border-slate-200';
+                        const leadsVal = row.leads_collected ?? 0;
+                        return (
+                          <tr key={`${row.area || row.locality}-${rIdx}`} className="hover:bg-slate-50/60">
+                            <td className="px-3.5 py-2 font-medium text-slate-800">
+                              {row.area || row.locality || '—'}
+                              {row.city ? <span className="text-slate-400 font-normal"> · {row.city}</span> : null}
+                            </td>
+                            <td className="px-3.5 py-2 text-right font-semibold text-slate-900 tabular-nums">
+                              {stLow === 'pending' ? '—' : leadsVal}
+                            </td>
+                            <td className="px-3.5 py-2 text-right text-slate-500 tabular-nums">
+                              {stLow === 'pending' ? '—' : (row.duplicates ?? 0)}
+                            </td>
+                            <td className="px-3.5 py-2 text-right">
+                              <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${stClass}`}>
+                                {rawSt}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })()}
+
       {/* MINIMAL PILL NAVIGATION BAR (Matches Mail Sender 1:1) */}
       <div className="bg-white border border-slate-200/70 rounded-2xl p-2.5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
         <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
@@ -949,10 +1108,10 @@ export default function AutoLeadFinderPage() {
                         if (loc.city !== city) {
                           setDiscoveredAreas([]);
                           setDiscoveredPincodes([]);
-                          setGeminiRawResponse('');
+                          setOptiAiRawResponse('');
                         }
                         if (loc.country && loc.state && loc.city && loc.city.trim() && loc.city !== city) {
-                          void handleTriggerGeminiDiscovery(false, loc.city, loc.state, loc.country);
+                          void handleTriggerOptiAiDiscovery(false, loc.city, loc.state, loc.country);
                         }
                       }}
                     />
@@ -1249,7 +1408,7 @@ export default function AutoLeadFinderPage() {
             <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
-                onClick={() => handleTriggerGeminiDiscovery(true)}
+                onClick={() => handleTriggerOptiAiDiscovery(true)}
                 disabled={isDiscovering || !country || !state || !city}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-slate-50/80 hover:bg-slate-100 border border-slate-200/80 text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
                 title="Force refresh areas from Place API"
@@ -1270,8 +1429,8 @@ export default function AutoLeadFinderPage() {
             </div>
           </div>
 
-          {/* Collapsible Gemini Raw Response */}
-          {showRawResponseModal && geminiRawResponse && (
+          {/* Collapsible OptiAI Raw Response */}
+          {showRawResponseModal && optiAiRawResponse && (
             <div className="bg-white border border-indigo-200/80 rounded-2xl p-4 shadow-2xs space-y-2 animate-in fade-in">
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-bold text-indigo-900">
@@ -1282,7 +1441,7 @@ export default function AutoLeadFinderPage() {
                 </span>
               </div>
               <pre className="p-3 rounded-xl bg-slate-900 text-slate-100 text-[11px] font-mono max-h-64 overflow-auto whitespace-pre-wrap break-words">
-                {geminiRawResponse}
+                {optiAiRawResponse}
               </pre>
             </div>
           )}
@@ -1561,7 +1720,7 @@ export default function AutoLeadFinderPage() {
                               </td>
                               <td className="px-4 py-3.5 font-bold text-slate-900 tabular-nums">
                                 <span className="text-blue-600 font-extrabold">{run.total_collected || 0}</span>
-                                <span className="text-slate-400 font-normal"> / {run.daily_limit_target || 100}</span>
+                                <span className="text-slate-400 font-normal"> / {run.daily_limit_target || 500}</span>
                               </td>
                               <td className="px-4 py-3.5 text-right text-slate-500 tabular-nums">
                                 {run.duplicates_filtered || 0}
@@ -1618,7 +1777,7 @@ export default function AutoLeadFinderPage() {
                           </span>
                           <div className="font-bold text-slate-900 tabular-nums">
                             <span className="text-blue-600">{run.total_collected || 0}</span>
-                            <span className="text-slate-400 font-normal"> / {run.daily_limit_target || 100} leads</span>
+                            <span className="text-slate-400 font-normal"> / {run.daily_limit_target || 500} leads</span>
                             <span className="text-slate-400 font-normal ml-2">({run.duplicates_filtered || 0} dup)</span>
                           </div>
                         </div>

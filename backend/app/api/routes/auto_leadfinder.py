@@ -18,6 +18,11 @@ from app.services.auto_leadfinder_service import (
     get_run_history,
     is_run_stale,
     run_auto_leadfinder_pipeline,
+    get_auto_leadfinder_campaigns,
+    get_auto_leadfinder_campaign_detail,
+    pause_campaign_run,
+    resume_campaign_run,
+    cancel_campaign_run,
 )
 
 logger = logging.getLogger(__name__)
@@ -94,6 +99,7 @@ class SettingsUpdateRequest(BaseModel):
     area_retry_delay_seconds: Optional[int] = Field(None, ge=0, le=120)
     area_execution_delay_seconds: Optional[int] = Field(None, ge=0, le=300)
     max_areas_per_run: Optional[int] = Field(None, ge=1, le=500)
+    area_cooldown_days: Optional[int] = Field(None, ge=0, le=90)
     auto_send_eas: Optional[bool] = None
     auto_send_eas_mode: Optional[str] = None
     auto_send_eas_time: Optional[str] = None
@@ -771,7 +777,7 @@ async def trigger_manual_run(
                 }
             # Mark stale run as completed/cleaned before starting a new one
             from app.services.auto_leadfinder_service import _get_run_completion_state
-            stale_target = active_run.get("target_for_this_run") or active_run.get("daily_limit_target") or 100
+            stale_target = active_run.get("target_for_this_run") or active_run.get("daily_limit_target") or 500
             stale_state = _get_run_completion_state(active_run.get("total_collected", 0), stale_target)
             await db["auto_leadfinder_runs"].update_one(
                 {"_id": active_run["_id"]},
@@ -791,7 +797,7 @@ async def trigger_manual_run(
                 detail="Target city and search keyword must be configured before starting Auto LeadFinder."
             )
 
-        daily_limit = max(int(settings.get("daily_limit") or (500 if is_kutch_target else 100)), 1)
+        daily_limit = max(int(settings.get("daily_limit") or 500), 1)
         today_collected = int(stats.get("today_leads_collected") or 0)
         remaining_target = max(daily_limit - today_collected, 0)
         if remaining_target <= 0:
@@ -894,3 +900,118 @@ async def get_assignable_users(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to fetch assignable users: {str(e)}"
         )
+
+
+def _is_admin_user(current_user: UserInDB) -> bool:
+    role = (getattr(current_user, "role", "") or "").strip().upper()
+    return role in ("ADMIN", "SUPER_ADMIN") or getattr(current_user, "is_superuser", False) is True
+
+
+@router.get("/campaigns")
+async def list_auto_leadfinder_campaigns_endpoint(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
+    user_email: Optional[str] = Query(None),
+    current_user: UserInDB = Depends(get_current_user),
+    db=Depends(get_db),
+) -> Any:
+    """List Auto LeadFinder search campaigns synchronized with execution & search_jobs records."""
+    raw_db = getattr(db, "_db", db)
+    is_admin = _is_admin_user(current_user)
+    target_email = (
+        user_email.strip().lower()
+        if is_admin and user_email and user_email.strip()
+        else (getattr(current_user, "email", "") or "").strip().lower()
+    )
+    res = await get_auto_leadfinder_campaigns(
+        user_email=target_email,
+        is_admin=is_admin and not (user_email and user_email.strip()),
+        skip=skip,
+        limit=limit,
+        db=raw_db,
+    )
+    return {"success": True, **res}
+
+
+@router.get("/campaigns/{campaign_id}")
+async def get_auto_leadfinder_campaign_detail_endpoint(
+    campaign_id: str,
+    current_user: UserInDB = Depends(get_current_user),
+    db=Depends(get_db),
+) -> Any:
+    """Retrieve detailed area-wise execution & linked search_jobs for an Auto LeadFinder campaign."""
+    raw_db = getattr(db, "_db", db)
+    is_admin = _is_admin_user(current_user)
+    user_email = (getattr(current_user, "email", "") or "").strip().lower()
+    detail = await get_auto_leadfinder_campaign_detail(
+        campaign_id=campaign_id,
+        user_email=user_email,
+        is_admin=is_admin,
+        db=raw_db,
+    )
+    if not detail:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+    return {"success": True, "data": detail}
+
+
+@router.post("/campaigns/{campaign_id}/pause")
+async def pause_auto_leadfinder_campaign_endpoint(
+    campaign_id: str,
+    current_user: UserInDB = Depends(get_current_user),
+    db=Depends(get_db),
+) -> Any:
+    raw_db = getattr(db, "_db", db)
+    try:
+        res = await pause_campaign_run(
+            campaign_id=campaign_id,
+            user_email=getattr(current_user, "email", ""),
+            is_admin=_is_admin_user(current_user),
+            db=raw_db,
+        )
+        return {"success": True, **res}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/campaigns/{campaign_id}/resume")
+async def resume_auto_leadfinder_campaign_endpoint(
+    campaign_id: str,
+    current_user: UserInDB = Depends(get_current_user),
+    db=Depends(get_db),
+) -> Any:
+    raw_db = getattr(db, "_db", db)
+    try:
+        res = await resume_campaign_run(
+            campaign_id=campaign_id,
+            user_email=getattr(current_user, "email", ""),
+            is_admin=_is_admin_user(current_user),
+            db=raw_db,
+        )
+        return {"success": True, **res}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/campaigns/{campaign_id}/cancel")
+async def cancel_auto_leadfinder_campaign_endpoint(
+    campaign_id: str,
+    current_user: UserInDB = Depends(get_current_user),
+    db=Depends(get_db),
+) -> Any:
+    raw_db = getattr(db, "_db", db)
+    try:
+        res = await cancel_campaign_run(
+            campaign_id=campaign_id,
+            user_email=getattr(current_user, "email", ""),
+            is_admin=_is_admin_user(current_user),
+            db=raw_db,
+        )
+        return {"success": True, **res}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))

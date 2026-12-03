@@ -41,6 +41,8 @@ from app.models.user import (
     AdminCreateUserRequest,
     AdminRoleUpdateRequest,
     AdminStatusUpdateRequest,
+    AdminTrialActionRequest,
+    AdminTrialSettingsUpdateRequest,
     AdminUpdateUserRequest,
     UserInDB,
     UserRole,
@@ -48,6 +50,19 @@ from app.models.user import (
 )
 from app.services.audit import log_audit_action
 from app.services.email_provider_registry import build_user_provider_snapshot_async
+from app.services.trial_service import (
+    TRIAL_STATUS_ACTIVE,
+    TRIAL_STATUS_EXPIRED,
+    TRIAL_STATUS_LOCKED,
+    TRIAL_STATUS_UNLOCKED,
+    VALID_TRIAL_STATUSES,
+    admin_change_trial_status,
+    build_new_user_trial_fields,
+    enforce_user_trial_status,
+    get_trial_config,
+    log_account_status_change,
+    update_trial_config,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -203,6 +218,7 @@ async def list_users(
     search: Optional[str] = None,
     role: Optional[str] = None,
     status_param: Optional[str] = Query(None, alias="status"),
+    trial_status: Optional[str] = None,
     presence: Optional[str] = None,
     tenant_id: Optional[str] = None,
     current_admin: UserInDB = Depends(require_admin),
@@ -285,11 +301,28 @@ async def list_users(
     matched_ids = [str(u.get("_id")) for u in all_matched if u.get("_id") is not None]
     session_map = await _get_latest_session_map(raw_db, matched_ids)
     now_utc = datetime.now(timezone.utc)
+    enforced_users: List[Dict[str, Any]] = []
+    for u in all_matched:
+        if str(u.get("trial_status") or "").lower() == TRIAL_STATUS_ACTIVE:
+            u = await enforce_user_trial_status(raw_db, u, now_utc=now_utc)
+        enforced_users.append(u)
 
     serialized_users = [
         serialize_admin_user_record(u, now=now_utc, latest_session_at=session_map.get(str(u.get("_id"))))
-        for u in all_matched
+        for u in enforced_users
     ]
+
+    trial_counts = {
+        "trial_active": sum(1 for u in serialized_users if u.get("trial_status") == TRIAL_STATUS_ACTIVE),
+        "trial_expired": sum(1 for u in serialized_users if u.get("trial_status") == TRIAL_STATUS_EXPIRED),
+        "active": sum(1 for u in serialized_users if u.get("trial_status") == TRIAL_STATUS_UNLOCKED),
+        "locked": sum(1 for u in serialized_users if u.get("trial_status") == TRIAL_STATUS_LOCKED),
+    }
+
+    if trial_status and trial_status.strip() and trial_status.upper() != "ALL":
+        target_ts = trial_status.strip().lower()
+        if target_ts in VALID_TRIAL_STATUSES:
+            serialized_users = [u for u in serialized_users if u.get("trial_status") == target_ts]
 
     if presence and presence.strip() and presence.upper() != "ALL":
         target_pres = presence.strip().lower()
@@ -316,7 +349,51 @@ async def list_users(
         "is_platform_scope": is_plat and not (tenant_id and tenant_id.strip()),
         "tenant_id": scope_tid,
         "workspace_timezone": workspace_timezone,
+        "trial_counts": trial_counts,
     })
+
+
+@router.get("/trial-settings")
+async def get_admin_trial_settings(
+    current_admin: UserInDB = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> Any:
+    """Retrieve global free-trial and company WhatsApp contact settings."""
+    raw_db = _resolve_raw_db(db)
+    cfg = await get_trial_config(raw_db)
+    return sanitize_mongo_doc(cfg)
+
+
+@router.put("/trial-settings")
+async def update_admin_trial_settings(
+    request: Request,
+    payload: AdminTrialSettingsUpdateRequest,
+    current_admin: UserInDB = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> Any:
+    """Update free-trial duration, activation toggle, and company WhatsApp number."""
+    raw_db = _resolve_raw_db(db)
+    updated = await update_trial_config(
+        raw_db,
+        trial_enabled=payload.trial_enabled,
+        trial_duration_days=payload.trial_duration_days,
+        company_whatsapp_number=payload.company_whatsapp_number,
+        admin_email=current_admin.email,
+    )
+    await log_audit_action(
+        action="ADMIN_UPDATE_TRIAL_SETTINGS",
+        user_id=str(current_admin.id),
+        user_email=current_admin.email,
+        tenant_id=resolve_user_tenant_id(current_admin),
+        actor_id=str(current_admin.id),
+        actor_email=current_admin.email,
+        resource="system_settings",
+        resource_id="trial_config",
+        ip_address=request.client.host if request.client else "Unknown",
+        details=updated,
+        db=raw_db,
+    )
+    return sanitize_mongo_doc(updated)
 
 
 @router.get("/{user_id}")
@@ -441,6 +518,19 @@ async def create_user(
         await get_workspace_timezone_for_tenant(raw_db, target_tid, current_admin)
     )
 
+    is_trial_exempt_role = requested_role in ("ADMIN", "SUPER_ADMIN")
+    trial_fields = (
+        {
+            "trial_status": TRIAL_STATUS_UNLOCKED,
+            "trial_start_at": None,
+            "trial_end_at": None,
+            "is_trial_used": False,
+        }
+        if is_trial_exempt_role
+        else await build_new_user_trial_fields(raw_db, now_utc)
+    )
+    is_new_trial_active = trial_fields.get("trial_status") == TRIAL_STATUS_ACTIVE
+
     user_doc = {
         "_id": new_user_oid,
         "email": email_clean,
@@ -458,14 +548,15 @@ async def create_user(
         "tenant_id": target_tid,
         "workspace_id": target_tid,
         "timezone": normalized_tz,
-        "auto_leadfinder_access": bool(payload.auto_leadfinder_access) if payload.auto_leadfinder_access is not None else False,
+        "auto_leadfinder_access": bool(payload.auto_leadfinder_access) if payload.auto_leadfinder_access is not None else is_new_trial_active,
         "auto_leadfinder_keyword": "Travel Agency" if email_clean == "kutchtourguide@gmail.com" else (payload.auto_leadfinder_keyword.strip() if payload.auto_leadfinder_keyword else None),
         "auto_leadfinder_visibility": (payload.auto_leadfinder_visibility or "visible").strip().lower(),
-        "easyadserver_access": bool(payload.easyadserver_access) if payload.easyadserver_access is not None else False,
+        "easyadserver_access": bool(payload.easyadserver_access) if payload.easyadserver_access is not None else is_new_trial_active,
         "easyadserver_token": payload.easyadserver_token.strip() if payload.easyadserver_token else None,
-        "email_automation_access": bool(payload.email_automation_access) if payload.email_automation_access is not None else False,
-        "whatsapp_automation_access": bool(payload.whatsapp_automation_access) if payload.whatsapp_automation_access is not None else False,
+        "email_automation_access": bool(payload.email_automation_access) if payload.email_automation_access is not None else is_new_trial_active,
+        "whatsapp_automation_access": bool(payload.whatsapp_automation_access) if payload.whatsapp_automation_access is not None else is_new_trial_active,
         "email_provider": await build_user_provider_snapshot_async(email_clean),
+        **trial_fields,
         "created_at": now_utc,
         "updated_at": now_utc,
         "last_login": None,
@@ -476,6 +567,20 @@ async def create_user(
     }
 
     await raw_db["users"].insert_one(user_doc)
+
+    if is_new_trial_active:
+        await log_account_status_change(
+            raw_db,
+            user_id=new_user_id,
+            user_email=email_clean,
+            previous_status=None,
+            new_status=TRIAL_STATUS_ACTIVE,
+            action="TRIAL_ACTIVATED",
+            admin_id=str(current_admin.id),
+            admin_email=current_admin.email,
+            reason="Automatic 7-day free trial activated on account creation",
+            timestamp=now_utc,
+        )
 
     ip_address = request.client.host if request.client else "Unknown"
     action_name = "USER_INVITED" if account_status == CANONICAL_STATUS_INVITED else "ADMIN_USER_CREATE"
@@ -1305,3 +1410,146 @@ async def stop_impersonation(
         "success": True,
         "message": "Impersonation session ended successfully.",
     }
+
+
+@router.post("/{user_id}/unlock")
+async def unlock_user_account(
+    user_id: str,
+    request: Request,
+    payload: Optional[AdminTrialActionRequest] = None,
+    current_admin: UserInDB = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> Any:
+    """Unlock a trial-expired or locked user account (Admin only)."""
+    raw_db = _resolve_raw_db(db)
+    user = await raw_db["users"].find_one(build_user_id_query(user_id))
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    await assert_can_manage_target_user(current_admin, user)
+    reason = payload.reason.strip() if payload and payload.reason else None
+
+    try:
+        updated_doc, prev_status, changed = await admin_change_trial_status(
+            raw_db,
+            target_user_id=user["_id"],
+            new_status=TRIAL_STATUS_UNLOCKED,
+            admin_id=str(current_admin.id),
+            admin_email=current_admin.email,
+            reason=reason,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    if changed:
+        await log_audit_action(
+            action="ADMIN_UNLOCK_ACCOUNT",
+            user_id=str(current_admin.id),
+            user_email=current_admin.email,
+            tenant_id=resolve_user_tenant_id(updated_doc),
+            actor_id=str(current_admin.id),
+            actor_email=current_admin.email,
+            target_user_id=str(updated_doc["_id"]),
+            target_email=updated_doc.get("email"),
+            resource="users",
+            resource_id=str(updated_doc["_id"]),
+            ip_address=request.client.host if request.client else "Unknown",
+            details={
+                "previous_status": prev_status,
+                "new_status": TRIAL_STATUS_UNLOCKED,
+                "reason": reason,
+            },
+            db=raw_db,
+        )
+
+    return sanitize_mongo_doc({
+        "success": True,
+        "changed": changed,
+        "message": "User account unlocked and full access restored." if changed else "User account is already active.",
+        "user": serialize_admin_user_record(updated_doc),
+    })
+
+
+@router.post("/{user_id}/lock")
+async def lock_user_account(
+    user_id: str,
+    request: Request,
+    payload: Optional[AdminTrialActionRequest] = None,
+    current_admin: UserInDB = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> Any:
+    """Manually lock a user account (Admin only)."""
+    raw_db = _resolve_raw_db(db)
+    if str(current_admin.id) == user_id:
+        raise HTTPException(status_code=400, detail="Administrators cannot lock their own account.")
+
+    user = await raw_db["users"].find_one(build_user_id_query(user_id))
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    await assert_can_manage_target_user(current_admin, user)
+    reason = payload.reason.strip() if payload and payload.reason else None
+
+    try:
+        updated_doc, prev_status, changed = await admin_change_trial_status(
+            raw_db,
+            target_user_id=user["_id"],
+            new_status=TRIAL_STATUS_LOCKED,
+            admin_id=str(current_admin.id),
+            admin_email=current_admin.email,
+            reason=reason,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    if changed:
+        await log_audit_action(
+            action="ADMIN_LOCK_ACCOUNT",
+            user_id=str(current_admin.id),
+            user_email=current_admin.email,
+            tenant_id=resolve_user_tenant_id(updated_doc),
+            actor_id=str(current_admin.id),
+            actor_email=current_admin.email,
+            target_user_id=str(updated_doc["_id"]),
+            target_email=updated_doc.get("email"),
+            resource="users",
+            resource_id=str(updated_doc["_id"]),
+            ip_address=request.client.host if request.client else "Unknown",
+            details={
+                "previous_status": prev_status,
+                "new_status": TRIAL_STATUS_LOCKED,
+                "reason": reason,
+            },
+            db=raw_db,
+        )
+
+    return sanitize_mongo_doc({
+        "success": True,
+        "changed": changed,
+        "message": "User account locked." if changed else "User account is already locked.",
+        "user": serialize_admin_user_record(updated_doc),
+    })
+
+
+@router.get("/{user_id}/account-logs")
+async def get_user_account_logs(
+    user_id: str,
+    limit: int = Query(50, ge=1, le=200),
+    current_admin: UserInDB = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> Any:
+    """Retrieve trial & lock/unlock audit history for a specific user."""
+    raw_db = _resolve_raw_db(db)
+    user = await raw_db["users"].find_one(build_user_id_query(user_id))
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    await assert_can_manage_target_user(current_admin, user)
+
+    logs = (
+        await raw_db["account_status_logs"]
+        .find({"user_id": str(user["_id"])})
+        .sort("timestamp", -1)
+        .limit(limit)
+        .to_list(limit)
+    )
+    return sanitize_mongo_doc({"items": logs, "total": len(logs)})

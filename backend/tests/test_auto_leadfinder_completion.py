@@ -20,6 +20,9 @@ from app.services.scheduled_tasks_service import schedule_auto_leadfinder_job
 def test_run_is_completed_after_reaching_target():
     assert _get_run_completion_state(500, 500) == {
         "status": "COMPLETED",
+        "completion_reason": "TARGET_REACHED",
+        "target_reached": True,
+        "target_not_reached": False,
         "remaining_leads": 0,
         "error_message": None,
     }
@@ -27,7 +30,10 @@ def test_run_is_completed_after_reaching_target():
 
 def test_partial_or_exhausted_run_completes_without_failed_status():
     assert _get_run_completion_state(155, 500) == {
-        "status": "COMPLETED",
+        "status": "PARTIALLY_COMPLETED",
+        "completion_reason": "TARGET_NOT_REACHED",
+        "target_reached": False,
+        "target_not_reached": True,
         "remaining_leads": 345,
         "error_message": None,
     }

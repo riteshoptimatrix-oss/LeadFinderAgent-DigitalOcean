@@ -72,10 +72,25 @@ export function GlobalSyncProvider({ children }: { children: React.ReactNode }) 
   useEffect(() => {
     let socket: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    const pendingKeys = new Set<string>();
     let isMounted = true;
     let reconnectAttempts = 0;
     let hasConnected = false;
     let socketUnavailable = false;
+
+    const scheduleInvalidation = (keys: string[]) => {
+      for (const k of keys) pendingKeys.add(k);
+      if (flushTimer) return;
+      flushTimer = setTimeout(() => {
+        flushTimer = undefined;
+        const toFlush = Array.from(pendingKeys);
+        pendingKeys.clear();
+        for (const key of toFlush) {
+          queryClient.invalidateQueries({ queryKey: [key] });
+        }
+      }, 900);
+    };
 
     const connect = () => {
       if (!isMounted || socketUnavailable) return;
@@ -144,13 +159,14 @@ export function GlobalSyncProvider({ children }: { children: React.ReactNode }) 
           ];
 
           if (emailEvents.includes(eventType)) {
-            // Immediate real-time invalidation of all Email AI queries
-            queryClient.invalidateQueries({ queryKey: ['email-ai-header-analytics'] });
-            queryClient.invalidateQueries({ queryKey: ['email-ai-analytics'] });
-            queryClient.invalidateQueries({ queryKey: ['email-ai-campaigns'] });
-            queryClient.invalidateQueries({ queryKey: ['email-ai-history'] });
-            queryClient.invalidateQueries({ queryKey: ['email-ai-errors'] });
-            queryClient.invalidateQueries({ queryKey: ['email-ai-smtp'] });
+            scheduleInvalidation([
+              'email-ai-header-analytics',
+              'email-ai-analytics',
+              'email-ai-campaigns',
+              'email-ai-history',
+              'email-ai-errors',
+              'email-ai-smtp',
+            ]);
             if (typeof window !== 'undefined') {
               window.dispatchEvent(new CustomEvent('email-ai-live-event', { detail: payload }));
             }
@@ -168,15 +184,17 @@ export function GlobalSyncProvider({ children }: { children: React.ReactNode }) 
               queryClient.invalidateQueries({ queryKey: ['leadAnalysisComparison', leadId] });
             }
 
-            // Global Invalidation for Dashboards and Lists
-            queryClient.invalidateQueries({ queryKey: ['leads'] });
-            queryClient.invalidateQueries({ queryKey: ['searchHistory'] });
-            queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
-            queryClient.invalidateQueries({ queryKey: ['dashboardCharts'] });
-            queryClient.invalidateQueries({ queryKey: ['dashboard-stats'] });
-            queryClient.invalidateQueries({ queryKey: ['dashboard-charts'] });
-            queryClient.invalidateQueries({ queryKey: ['whatsapp-leads'] });
-            queryClient.invalidateQueries({ queryKey: ['email-sync-leads'] });
+            // Coalesced Global Invalidation for Dashboards and Lists
+            scheduleInvalidation([
+              'leads',
+              'searchHistory',
+              'dashboardStats',
+              'dashboardCharts',
+              'dashboard-stats',
+              'dashboard-charts',
+              'whatsapp-leads',
+              'email-sync-leads',
+            ]);
 
             // Visual Notifications (Toasts) - Strictly scoped to the initiating or assigned user!
             const isForMe = isEventTargetedToCurrentUser(payload);
@@ -246,6 +264,8 @@ export function GlobalSyncProvider({ children }: { children: React.ReactNode }) 
     return () => {
       isMounted = false;
       clearTimeout(reconnectTimer);
+      clearTimeout(flushTimer);
+      pendingKeys.clear();
       if (socket) {
         if (socket.readyState === 0) {
           socket.onopen = () => socket?.close();

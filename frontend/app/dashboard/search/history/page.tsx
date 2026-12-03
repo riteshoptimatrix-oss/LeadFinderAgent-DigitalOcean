@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 import { getWebSocketUrl } from '@/src/lib/wsUrl';
+import { parseSafeDate } from '@/src/lib/dateUtils';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/src/features/auth/store';
 import {
@@ -25,6 +26,8 @@ import {
   Clock,
   MapPin,
   Layers,
+  Sparkles,
+  Users,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -102,6 +105,23 @@ function getNormalizedStatus(job: any): StatusMeta {
   const collected = getCollectedCount(job);
   const target = getTargetCount(job);
 
+  if (isAutoLeadFinderJob(job)) {
+    const campStatus = String(job?.campaign_status || '').toUpperCase();
+    const campTargetReached = job?.campaign_target_reached === true;
+
+    if (rawStatus === 'FAILED') return STATUS_META_MAP.FAILED;
+    if (rawStatus === 'CANCELLED' || rawStatus === 'STOPPED') return STATUS_META_MAP.CANCELLED;
+    if (rawStatus === 'PENDING' || rawStatus === 'QUEUED') return STATUS_META_MAP.PENDING;
+    if (
+      rawStatus === 'RUNNING' ||
+      rawStatus === 'PROCESSING' ||
+      (campStatus === 'RUNNING' && !campTargetReached)
+    ) {
+      return STATUS_META_MAP.PROCESSING;
+    }
+    return STATUS_META_MAP.COMPLETED;
+  }
+
   if (rawStatus === 'RUNNING' || rawStatus === 'PROCESSING') {
     return STATUS_META_MAP.PROCESSING;
   }
@@ -131,8 +151,48 @@ function getNormalizedStatus(job: any): StatusMeta {
 }
 
 function getLocationLabel(job: any): string {
-  const parts = [job?.city, job?.state, job?.country].filter(Boolean);
+  const parts = [job?.area, job?.city, job?.state, job?.country].filter(Boolean);
   return parts.length > 0 ? parts.join(', ') : 'Any Location';
+}
+
+type SearchSourceFilter = 'all' | 'manual' | 'auto';
+
+function isAutoLeadFinderJob(job: any): boolean {
+  const leadSource = String(job?.lead_source || '').trim().toLowerCase();
+  const source = String(job?.source || '').trim().toLowerCase();
+  const provider = String(job?.provider || '').trim().toLowerCase();
+  const requestedProvider = String(job?.requested_provider || '').trim().toLowerCase();
+  return (
+    leadSource === 'auto_leadfinder' ||
+    job?.is_auto_lead === true ||
+    source === 'auto_leadfinder' ||
+    provider === 'auto leadfinder' ||
+    requestedProvider === 'auto leadfinder'
+  );
+}
+
+function getLeadSourceMeta(job: any): {
+  key: 'auto' | 'manual';
+  label: string;
+  badgeClass: string;
+  providerLabel: string | null;
+} {
+  if (isAutoLeadFinderJob(job)) {
+    return {
+      key: 'auto',
+      label: 'Auto LeadFinder',
+      badgeClass: 'bg-teal-50 text-teal-700 border-teal-200/80',
+      providerLabel: 'Automated Discovery',
+    };
+  }
+  const rawProvider = job?.requested_provider || job?.provider;
+  const providerLabel = rawProvider ? String(rawProvider).replace(/_/g, ' ') : null;
+  return {
+    key: 'manual',
+    label: 'Manual Search',
+    badgeClass: 'bg-blue-50 text-blue-700 border-blue-200/80',
+    providerLabel,
+  };
 }
 
 function getSearchName(job: any): string {
@@ -146,9 +206,8 @@ function getSearchName(job: any): string {
 }
 
 function formatTimestamp(value?: string | null): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
+  const date = parseSafeDate(value);
+  if (!date) return null;
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: '2-digit',
@@ -189,16 +248,41 @@ export default function SearchHistoryPage() {
   const [pageSize] = useState(10);
   const [keyword, setKeyword] = useState('');
   const [status, setStatus] = useState('ALL');
+  const [leadSource, setLeadSource] = useState<SearchSourceFilter>('all');
+  const [campaignId, setCampaignId] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      const cid = sp.get('campaign_id');
+      if (cid) {
+        setCampaignId(cid);
+        setLeadSource('auto');
+      }
+    }
+  }, []);
   const [sortBy, setSortBy] = useState('started_at');
   const [sortOrder, setSortOrder] = useState(-1);
 
   const [selectedJobs, setSelectedJobs] = useState<Set<string>>(new Set());
   const [deletingJobId, setDeletingJobId] = useState<string | null>(null);
 
-  const needsClientSideFilter =
-    Boolean(dateFrom) || Boolean(dateTo) || status === 'PARTIAL';
+  const needsClientSideFilter = status === 'PARTIAL';
+
+  const { data: campaignsData } = useQuery({
+    queryKey: ['autoLeadfinderCampaignsFilter'],
+    queryFn: async () => {
+      try {
+        const res = await api.get('/auto-leadfinder/campaigns', { params: { limit: 50 } });
+        return res.data?.data || [];
+      } catch {
+        return [];
+      }
+    },
+  });
+  const campaignOptions: any[] = campaignsData || [];
 
   // Fetch main table data using existing /search/history endpoint
   const { data, isLoading } = useQuery({
@@ -208,6 +292,10 @@ export default function SearchHistoryPage() {
       needsClientSideFilter ? 200 : pageSize,
       keyword,
       status === 'PARTIAL' ? 'ALL' : status,
+      leadSource,
+      campaignId,
+      dateFrom,
+      dateTo,
       sortBy,
       sortOrder,
     ],
@@ -218,22 +306,34 @@ export default function SearchHistoryPage() {
           limit: needsClientSideFilter ? 200 : pageSize,
           keyword: keyword.trim() || undefined,
           status: status === 'PARTIAL' || status === 'ALL' ? undefined : status,
+          source: leadSource === 'all' ? undefined : leadSource,
+          campaign_id: campaignId.trim() || undefined,
+          date_from: dateFrom || undefined,
+          date_to: dateTo || undefined,
+          tz_offset: (dateFrom || dateTo) ? new Date().getTimezoneOffset() : undefined,
           sort_by: sortBy,
           sort_order: sortOrder,
         },
       });
       return res.data;
     },
+    refetchInterval: (query) => {
+      const list = (query.state.data as any)?.data || [];
+      return list.some((j: any) => ['RUNNING', 'QUEUED', 'PENDING'].includes(String(j?.status || '').toUpperCase()))
+        ? 5000
+        : false;
+    },
   });
 
   // Fetch summary counts from existing endpoint without inventing statistics
   const { data: summaryData } = useQuery({
-    queryKey: ['searchHistorySummary'],
+    queryKey: ['searchHistorySummary', leadSource],
     queryFn: async () => {
       const res = await api.get('/search/history', {
         params: {
           skip: 0,
           limit: 200,
+          source: leadSource === 'all' ? undefined : leadSource,
           sort_by: 'started_at',
           sort_order: -1,
         },
@@ -279,8 +379,9 @@ export default function SearchHistoryPage() {
       if (fromTime !== null || toTime !== null) {
         const rawTs = job?.started_at || job?.created_at;
         if (!rawTs) return false;
-        const jobTime = new Date(rawTs).getTime();
-        if (Number.isNaN(jobTime)) return false;
+        const parsed = parseSafeDate(rawTs);
+        if (!parsed) return false;
+        const jobTime = parsed.getTime();
         if (fromTime !== null && jobTime < fromTime) return false;
         if (toTime !== null && jobTime > toTime) return false;
       }
@@ -296,15 +397,24 @@ export default function SearchHistoryPage() {
   }, [filteredJobs, needsClientSideFilter, page, pageSize]);
 
   const hasActiveFilters =
-    Boolean(keyword.trim()) || status !== 'ALL' || Boolean(dateFrom) || Boolean(dateTo);
+    Boolean(keyword.trim()) ||
+    status !== 'ALL' ||
+    leadSource !== 'all' ||
+    Boolean(campaignId.trim()) ||
+    Boolean(dateFrom) ||
+    Boolean(dateTo);
 
   const clearFilters = () => {
     setKeyword('');
     setStatus('ALL');
+    setLeadSource('all');
+    setCampaignId('');
     setDateFrom('');
     setDateTo('');
     setPage(0);
   };
+
+  const sourceCounts = data?.source_counts || summaryData?.source_counts || null;
 
   // Real-time UI updates for active jobs without polling
   const activeJobSignature = jobs
@@ -325,6 +435,8 @@ export default function SearchHistoryPage() {
       needsClientSideFilter ? 200 : pageSize,
       keyword,
       status === 'PARTIAL' ? 'ALL' : status,
+      leadSource,
+      campaignId,
       sortBy,
       sortOrder,
     ];
@@ -424,6 +536,8 @@ export default function SearchHistoryPage() {
     pageSize,
     keyword,
     status,
+    leadSource,
+    campaignId,
     sortBy,
     sortOrder,
     needsClientSideFilter,
@@ -651,8 +765,83 @@ export default function SearchHistoryPage() {
       {/* Main History Table Card */}
       <div className="bg-white border border-slate-200/70 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex-1 flex flex-col overflow-hidden">
         {/* Filter Toolbar */}
-        <div className="px-5 py-4 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-center gap-3 flex-1">
+        <div className="px-5 py-4 border-b border-slate-100 flex flex-col gap-3">
+          {/* Source Switcher Row */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div
+              className="inline-flex items-center p-1 bg-slate-100/80 border border-slate-200/70 rounded-xl gap-1"
+              role="group"
+              aria-label="Filter by lead source"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setLeadSource('all');
+                  setPage(0);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  leadSource === 'all'
+                    ? 'bg-white text-slate-900 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>All Sources</span>
+                {sourceCounts && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 tabular-nums">
+                    {sourceCounts.all}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLeadSource('manual');
+                  setPage(0);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  leadSource === 'manual'
+                    ? 'bg-white text-blue-700 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>Manual Search</span>
+                {sourceCounts && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 tabular-nums">
+                    {sourceCounts.manual}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLeadSource('auto');
+                  setPage(0);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                  leadSource === 'auto'
+                    ? 'bg-white text-teal-700 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Auto LeadFinder</span>
+                {sourceCounts && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-700 tabular-nums">
+                    {sourceCounts.auto}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            <span className="px-3 py-1 rounded-full bg-slate-50 border border-slate-200/70 text-xs font-semibold text-slate-500 shrink-0">
+              {total} {total === 1 ? 'job' : 'jobs'}
+            </span>
+          </div>
+
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-center gap-3 flex-1">
             {/* Keyword / Search Name */}
             <div className="relative flex-1 min-w-[200px] lg:max-w-xs">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
@@ -703,6 +892,30 @@ export default function SearchHistoryPage() {
               </select>
             </div>
 
+            {/* Campaign Filter */}
+            {campaignOptions.length > 0 && (
+              <div className="relative sm:w-52">
+                <Layers className="absolute left-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+                <select
+                  value={campaignId}
+                  onChange={(e) => {
+                    setCampaignId(e.target.value);
+                    if (e.target.value) setLeadSource('auto');
+                    setPage(0);
+                  }}
+                  aria-label="Filter by campaign"
+                  className="w-full h-10 pl-9 pr-8 bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200/80 rounded-xl text-[13.5px] text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-500 appearance-none cursor-pointer transition-all truncate"
+                >
+                  <option value="">All Campaigns</option>
+                  {campaignOptions.map((c: any) => (
+                    <option key={c.campaign_id} value={c.campaign_id}>
+                      {c.campaign_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {/* Date Range Filter */}
             <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-1">
               <div className="relative flex-1 sm:w-36">
@@ -747,10 +960,7 @@ export default function SearchHistoryPage() {
               </button>
             )}
           </div>
-
-          <span className="px-3 py-1 rounded-full bg-slate-50 border border-slate-200/70 text-xs font-semibold text-slate-500 self-start lg:self-center shrink-0">
-            {total} {total === 1 ? 'job' : 'jobs'}
-          </span>
+          </div>
         </div>
 
         {isLoading ? (
@@ -763,7 +973,13 @@ export default function SearchHistoryPage() {
             <div className="w-12 h-12 rounded-2xl bg-slate-50 border border-slate-200/70 text-slate-400 flex items-center justify-center mb-3">
               <Search className="w-5 h-5" />
             </div>
-            <h3 className="text-sm font-semibold text-slate-800">No search jobs found</h3>
+            <h3 className="text-sm font-semibold text-slate-800">
+              {leadSource === 'auto'
+                ? 'No Auto LeadFinder jobs found'
+                : leadSource === 'manual'
+                  ? 'No manual search jobs found'
+                  : 'No search jobs found'}
+            </h3>
             <p className="text-xs text-slate-500 mt-1 max-w-sm">
               {hasActiveFilters
                 ? 'No search records match your current filters. Try adjusting or clearing your filters.'
@@ -817,6 +1033,7 @@ export default function SearchHistoryPage() {
                       Search Name {sortBy === 'keyword' && (sortOrder === 1 ? '↑' : '↓')}
                     </th>
                     <th className="min-w-[180px] px-4 py-3.5">Keyword / Location</th>
+                    <th className="w-40 px-4 py-3.5">Source</th>
                     <th
                       className="w-36 px-4 py-3.5 cursor-pointer hover:text-slate-700"
                       onClick={() => handleSort('status')}
@@ -850,6 +1067,7 @@ export default function SearchHistoryPage() {
                     const searchName = getSearchName(job);
                     const locationLabel = getLocationLabel(job);
                     const statusMeta = getNormalizedStatus(job);
+                    const sourceMeta = getLeadSourceMeta(job);
                     const collected = getCollectedCount(job);
                     const target = getTargetCount(job);
                     const startedAt = formatTimestamp(job?.started_at || job?.created_at);
@@ -885,11 +1103,6 @@ export default function SearchHistoryPage() {
                           >
                             {searchName}
                           </Link>
-                          {job?.provider && (
-                            <span className="inline-block text-[11px] text-slate-400 mt-0.5 capitalize">
-                              Source: {String(job.provider).replace(/_/g, ' ')}
-                            </span>
-                          )}
                         </td>
 
                         <td className="px-4 py-4 align-middle">
@@ -899,6 +1112,35 @@ export default function SearchHistoryPage() {
                           <div className="flex items-center gap-1 text-xs text-slate-500 mt-0.5 line-clamp-1">
                             <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
                             <span className="truncate">{locationLabel}</span>
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-4 whitespace-nowrap align-middle">
+                          <div className="flex flex-col items-start gap-1">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${sourceMeta.badgeClass}`}
+                            >
+                              {sourceMeta.key === 'auto' ? (
+                                <Sparkles className="w-3 h-3 shrink-0" />
+                              ) : (
+                                <Search className="w-3 h-3 shrink-0" />
+                              )}
+                              {sourceMeta.label}
+                            </span>
+                            {sourceMeta.providerLabel && sourceMeta.key === 'manual' && (
+                              <span className="text-[11px] text-slate-400 pl-1 capitalize">
+                                {sourceMeta.providerLabel}
+                              </span>
+                            )}
+                            {job?.campaign_name && (
+                              <Link
+                                href="/dashboard/campaigns"
+                                className="text-[11px] text-teal-600 hover:underline pl-1 truncate max-w-[160px]"
+                                title={job.campaign_name}
+                              >
+                                {job.campaign_name}
+                              </Link>
+                            )}
                           </div>
                         </td>
 
@@ -915,6 +1157,11 @@ export default function SearchHistoryPage() {
                           <div className="text-[13px]">
                             <span className="font-bold text-slate-900">{collected}</span>
                             <span className="text-slate-400"> / {target ?? '—'}</span>
+                            {Number(job?.duplicates_removed || 0) > 0 && (
+                              <span className="text-[10px] text-amber-600 ml-1.5 font-medium">
+                                ({job.duplicates_removed} dups)
+                              </span>
+                            )}
                           </div>
                           {target !== null && target > 0 && (
                             <div className="w-24 h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1.5">
@@ -956,6 +1203,24 @@ export default function SearchHistoryPage() {
 
                         <td className="px-5 py-4 whitespace-nowrap text-right align-middle">
                           <div className="flex items-center justify-end gap-1">
+                            <Link
+                              href={`/dashboard/leads?job_id=${jobId}`}
+                              className="p-2 text-slate-500 hover:text-teal-600 hover:bg-teal-50 rounded-full transition-colors"
+                              title="View Generated Leads"
+                              aria-label="View Generated Leads"
+                            >
+                              <Users className="w-4 h-4" />
+                            </Link>
+                            {job?.campaign_id && (
+                              <Link
+                                href={`/dashboard/campaigns?campaign_id=${job.campaign_id}`}
+                                className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-full transition-colors"
+                                title="View Associated Campaign"
+                                aria-label="View Associated Campaign"
+                              >
+                                <Layers className="w-4 h-4" />
+                              </Link>
+                            )}
                             <Link
                               href={`/dashboard/search/job/detail?id=${jobId}`}
                               className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-full transition-colors"
@@ -1012,6 +1277,7 @@ export default function SearchHistoryPage() {
                 const searchName = getSearchName(job);
                 const locationLabel = getLocationLabel(job);
                 const statusMeta = getNormalizedStatus(job);
+                const sourceMeta = getLeadSourceMeta(job);
                 const collected = getCollectedCount(job);
                 const target = getTargetCount(job);
                 const startedAt = formatTimestamp(job?.started_at || job?.created_at);
@@ -1051,6 +1317,23 @@ export default function SearchHistoryPage() {
                               {job?.keyword ? `${job.keyword} · ` : ''}
                               {locationLabel}
                             </span>
+                          </div>
+                          <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${sourceMeta.badgeClass}`}
+                            >
+                              {sourceMeta.key === 'auto' ? (
+                                <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                              ) : (
+                                <Search className="w-2.5 h-2.5 shrink-0" />
+                              )}
+                              {sourceMeta.label}
+                            </span>
+                            {sourceMeta.providerLabel && sourceMeta.key === 'manual' && (
+                              <span className="text-[10px] text-slate-400 capitalize">
+                                {sourceMeta.providerLabel}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>

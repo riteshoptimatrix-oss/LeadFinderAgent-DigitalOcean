@@ -168,7 +168,7 @@ export default function RegisterPage() {
         company_name: companyName.trim()
       });
 
-      setSuccess('Account Created Successfully. Redirecting to Login...');
+      setSuccess('Account Created! Your 7-day free trial is now active. Redirecting to Login...');
       setTimeout(() => {
         router.push('/login');
       }, 2000);
@@ -193,7 +193,7 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-white">
+    <div className="min-h-screen flex flex-col bg-transparent">
       <PublicNavbar />
       <div className="flex flex-1">
         <AuthBrandPanel mode="register" />

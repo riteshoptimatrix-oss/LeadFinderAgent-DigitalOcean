@@ -12,6 +12,33 @@ logger = logging.getLogger(__name__)
 
 _PHONE_PLACEHOLDERS = ("null", "undefined", "n/a", "-", "unknown", "none", "--")
 TOLL_FREE_PREFIXES = ("800", "833", "844", "855", "866", "877", "888")
+_SHARED_SOCIAL_DOMAINS = {
+    "facebook.com", "m.facebook.com", "instagram.com", "linkedin.com",
+    "youtube.com", "youtu.be", "twitter.com", "x.com", "wa.me",
+    "api.whatsapp.com", "sites.google.com", "business.site", "linktr.ee",
+}
+
+
+def _normalize_domain(website: Optional[str]) -> Optional[str]:
+    """Extract normalized lowercase domain from a website URL, skipping shared social/directory hosts."""
+    if not website or not isinstance(website, str):
+        return None
+    raw = website.strip().lower()
+    if not raw or raw in _PHONE_PLACEHOLDERS:
+        return None
+    if "://" not in raw:
+        raw = f"https://{raw}"
+    try:
+        from urllib.parse import urlparse
+        parsed = urlparse(raw)
+        host = (parsed.netloc or "").split(":")[0].strip().lower()
+        if host.startswith("www."):
+            host = host[4:]
+        if not host or "." not in host or host in _SHARED_SOCIAL_DOMAINS:
+            return None
+        return host
+    except Exception:
+        return None
 
 
 def _extract_phone_values(value):
@@ -213,21 +240,29 @@ class Storage:
             )
             
             # Strict Deduplication Query
-            # Matches against Google Maps URL, Phone (digits), Website, Coordinates, or exact Name + Address
+            # Matches against Google Maps URL, Phone (digits), Website/Domain, Coordinates, or Name + Address
             dup_query = {"$or": []}
             if data.get("url"): dup_query["$or"].append({"google_maps_url": data.get("url")})
             if phone_digits: dup_query["$or"].append({"phone_digits": phone_digits})
+            normalized_domain = _normalize_domain(data.get("website"))
+            if normalized_domain:
+                dup_query["$or"].append({"normalized_domain": normalized_domain})
             if data.get("website"): dup_query["$or"].append({"website": data.get("website")})
             if data.get("coordinates"): dup_query["$or"].append({"coordinates": data.get("coordinates")})
             
             raw_name = data.get("name") or ""
             clean_name = clean_business_or_lead_name(raw_name)
             name = clean_name or raw_name
+            normalized_name = re.sub(r"\s+", " ", name.strip().lower()) if name else ""
             address = data.get("address")
             if raw_name and address:
                 dup_query["$or"].append({"name": name, "address": address})
                 dup_query["$or"].append({"raw_name": raw_name, "address": address})
                 dup_query["$or"].append({"name": raw_name, "address": address})
+                if normalized_name:
+                    dup_query["$or"].append({"normalized_name": normalized_name, "address": address})
+            elif normalized_name and city and not phone_digits:
+                dup_query["$or"].append({"normalized_name": normalized_name, "city": city})
                 
             dup_query["$or"].append({"fingerprint": fingerprint})
             
@@ -254,6 +289,7 @@ class Storage:
                 "assigned_to": user_id,
                 "name": name,
                 "raw_name": raw_name,
+                "normalized_name": normalized_name or None,
                 "company_name": name,
                 "business_name": name,
                 "google_maps_url": data.get("url"),
@@ -264,6 +300,7 @@ class Storage:
                 "reviews_count": data.get("reviews_count"),
                 "business_cap": business_cap,
                 "website": data.get("website"),
+                "normalized_domain": normalized_domain,
                 "phone": phone,
                 "phones": phones,
                 "phone_number": data.get("phone"),
@@ -300,15 +337,24 @@ class Storage:
             )
             if existing:
                 # Heal legacy/uncategorized duplicate lead if we now have a search keyword/category
+                # and link this duplicate occurrence back to the original lead
                 existing_cat = str(existing.get("category") or "").strip()
-                heal_fields = {}
+                heal_fields = {
+                    "updated_at": datetime.now(timezone.utc),
+                    "last_duplicate_seen_at": datetime.now(timezone.utc),
+                }
                 if effective_category and (not existing_cat or existing_cat.upper() == "UNCATEGORIZED"):
                     heal_fields["category"] = effective_category
                 if clean_keyword and not existing.get("search_keyword"):
                     heal_fields["search_keyword"] = clean_keyword
-                if heal_fields:
-                    heal_fields["updated_at"] = datetime.now(timezone.utc)
-                    await db["leads"].update_one({"_id": existing["_id"]}, {"$set": heal_fields})
+
+                update_ops: dict = {
+                    "$set": heal_fields,
+                    "$inc": {"duplicate_hit_count": 1},
+                }
+                if job_id:
+                    update_ops["$addToSet"] = {"duplicate_seen_in_jobs": job_id}
+                await db["leads"].update_one({"_id": existing["_id"]}, update_ops)
                 return "DUPLICATE"
 
             insert_res = await db["leads"].insert_one(lead_doc)

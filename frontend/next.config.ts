@@ -18,6 +18,31 @@ const nextConfig: NextConfig = {
   // Trailing slash configuration
   trailingSlash: false,
 
+  // Disable ETags so dynamic dashboard documents don't return 304 Not Modified
+  generateEtags: false,
+
+  async headers() {
+    return [
+      {
+        source: '/dashboard/:path*',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'no-store, no-cache, must-revalidate, proxy-revalidate',
+          },
+          {
+            key: 'Pragma',
+            value: 'no-cache',
+          },
+          {
+            key: 'Expires',
+            value: '0',
+          },
+        ],
+      },
+    ];
+  },
+
   async rewrites() {
     return [
       {

@@ -260,6 +260,20 @@ def serialize_admin_user_record(
     if not ep or (isinstance(ep, dict) and ep.get("email") != email):
         user["email_provider"] = build_user_provider_snapshot(email)
 
+    from app.services.trial_service import compute_trial_metadata
+    trial_meta = compute_trial_metadata(user, now_utc=now)
+    user["trial_status"] = trial_meta["trial_status"]
+    user["trial_start_at"] = format_utc_iso(trial_meta["trial_start_at"])
+    user["trial_end_at"] = format_utc_iso(trial_meta["trial_end_at"])
+    user["is_trial_used"] = trial_meta["is_trial_used"]
+    user["trial_remaining_seconds"] = trial_meta["trial_remaining_seconds"]
+    user["is_account_locked"] = trial_meta["is_account_locked"]
+    user["unlocked_at"] = format_utc_iso(trial_meta["unlocked_at"])
+    user["unlocked_by"] = trial_meta["unlocked_by"]
+    user["locked_at"] = format_utc_iso(trial_meta["locked_at"])
+    user["locked_by"] = trial_meta["locked_by"]
+    user["lock_reason"] = trial_meta["lock_reason"]
+
     return user
 
 

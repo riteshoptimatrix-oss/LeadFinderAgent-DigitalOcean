@@ -154,8 +154,8 @@ async def send_leads_to_easyadserver(
             "message": "No matching leads found to dispatch."
         }
 
-    # Execute dispatch via service (for explicit single lead send, never skip even if previously sent)
-    skip_sent = False if payload.lead_id else bool(payload.skip_already_sent)
+    # Execute dispatch via service (respect skip_already_sent to prevent duplicate submissions)
+    skip_sent = bool(payload.skip_already_sent)
     batch_result = await send_leads_batch(
         leads=leads,
         token=token,

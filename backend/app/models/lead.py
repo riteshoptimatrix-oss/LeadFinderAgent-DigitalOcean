@@ -761,6 +761,11 @@ class LeadBase(BaseModel):
     contact_availability: Optional[Dict[str, bool]] = None
     completeness_score: Optional[int] = Field(default=0)
     next_action: Optional[str] = None
+    easyadserver_sent: bool = Field(default=False)
+    easyadserver_status: Optional[str] = None
+    easyadserver_contact_id: Optional[str] = None
+    easyadserver_sent_at: Optional[datetime] = None
+    easyadserver_error: Optional[str] = None
 
 
 

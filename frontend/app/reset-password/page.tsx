@@ -244,7 +244,7 @@ function ResetPasswordForm() {
 
 export default function ResetPasswordPage() {
   return (
-    <div className="min-h-screen flex flex-col bg-white font-sans">
+    <div className="min-h-screen flex flex-col bg-transparent font-sans">
       <PublicNavbar />
       <div className="flex flex-1">
         <AuthBrandPanel mode="login" />

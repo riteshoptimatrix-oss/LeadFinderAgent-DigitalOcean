@@ -19,15 +19,19 @@ import DeleteUserDialog from '@/src/components/admin/DeleteUserDialog';
 import DeactivateUserDialog from '@/src/components/admin/DeactivateUserDialog';
 import RoleChangeModal from '@/src/components/admin/RoleChangeModal';
 import EasyAdServerConfigModal from '@/src/components/admin/EasyAdServerConfigModal';
+import TrialActionModal from '@/src/components/admin/TrialActionModal';
+import TrialSettingsModal from '@/src/components/admin/TrialSettingsModal';
 import UsersFilterBar from '@/src/components/admin/UsersFilterBar';
 import {
   AVATAR_PALETTES,
   AdminUserRecord,
   PRIMARY_PILL_BUTTON_CLASS,
+  formatTrialRemaining,
   formatUserDate,
   formatUserDateTime,
   formatUserDateTooltip,
   getPaginationPages,
+  getTrialStatusMeta,
   getUserId,
   getUserInitials,
   getUserPresenceMeta,
@@ -61,6 +65,10 @@ import {
   Shield,
   ShieldCheck,
   Globe,
+  Unlock,
+  Lock,
+  Clock,
+  Sliders,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -100,6 +108,7 @@ export default function AdminUsersPage() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [trialFilter, setTrialFilter] = useState('ALL');
   const [presenceFilter, setPresenceFilter] = useState('ALL');
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
   const [page, setPage] = useState(1);
@@ -118,6 +127,12 @@ export default function AdminUsersPage() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [selectedUserForEdit, setSelectedUserForEdit] = useState<AdminUserRecord | null>(null);
   const [selectedUserForRole, setSelectedUserForRole] = useState<AdminUserRecord | null>(null);
+  const [trialActionTarget, setTrialActionTarget] = useState<{
+    user: AdminUserRecord;
+    mode: 'unlock' | 'lock';
+  } | null>(null);
+  const [isSubmittingTrialAction, setIsSubmittingTrialAction] = useState(false);
+  const [isTrialSettingsOpen, setIsTrialSettingsOpen] = useState(false);
   const [selectedUserIdForView, setSelectedUserIdForView] = useState<string | null>(null);
   const [selectedUserForDelete, setSelectedUserForDelete] = useState<AdminUserRecord | null>(null);
   const [easyAdServerUser, setEasyAdServerUser] = useState<AdminUserRecord | null>(null);
@@ -189,6 +204,7 @@ export default function AdminUsersPage() {
       debouncedSearch,
       roleFilter,
       statusFilter,
+      trialFilter,
       presenceFilter,
       page,
       limit,
@@ -201,6 +217,7 @@ export default function AdminUsersPage() {
           search: debouncedSearch.trim() || undefined,
           role: roleFilter !== 'ALL' ? roleFilter : undefined,
           status: statusFilter !== 'ALL' ? statusFilter : undefined,
+          trial_status: trialFilter !== 'ALL' ? trialFilter : undefined,
           presence: presenceFilter !== 'ALL' ? presenceFilter : undefined,
         },
       });
@@ -266,8 +283,39 @@ export default function AdminUsersPage() {
     setDebouncedSearch('');
     setRoleFilter('ALL');
     setStatusFilter('ALL');
+    setTrialFilter('ALL');
     setPresenceFilter('ALL');
     setPage(1);
+  };
+
+  const handleTrialActionConfirm = async (
+    targetUser: AdminUserRecord,
+    mode: 'unlock' | 'lock',
+    reason: string
+  ) => {
+    const targetId = getUserId(targetUser);
+    if (!targetId) return;
+    setIsSubmittingTrialAction(true);
+    try {
+      await api.post(`/admin/users/${targetId}/${mode}`, {
+        reason: reason.trim() || undefined,
+      });
+      toast.success(
+        mode === 'unlock'
+          ? `${targetUser.email} has been unlocked and restored to active access.`
+          : `${targetUser.email} has been locked.`
+      );
+      setTrialActionTarget(null);
+      refetchUsers();
+      refetchStats();
+      rqClient.invalidateQueries({ queryKey: ['admin-audit-logs'] });
+    } catch (err: unknown) {
+      toast.error(
+        getErrorMessage(err, mode === 'unlock' ? 'Failed to unlock user.' : 'Failed to lock user.')
+      );
+    } finally {
+      setIsSubmittingTrialAction(false);
+    }
   };
 
   const handleToggleRowMenu = (
@@ -448,6 +496,7 @@ export default function AdminUsersPage() {
     Boolean(searchTerm.trim()) ||
     roleFilter !== 'ALL' ||
     statusFilter !== 'ALL' ||
+    trialFilter !== 'ALL' ||
     presenceFilter !== 'ALL';
 
   const renderRowActionMenu = (
@@ -570,6 +619,39 @@ export default function AdminUsersPage() {
             {!isProtected && (
               <>
                 <hr className="my-1 border-slate-100" />
+                {u.trial_status === 'trial_expired' || u.trial_status === 'locked' ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpenRowMenuId(null);
+                      setTrialActionTarget({ user: u, mode: 'unlock' });
+                    }}
+                    className="w-full text-left px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 rounded-lg flex items-center gap-2 cursor-pointer"
+                  >
+                    <Unlock className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
+                    <span>Unlock Account</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpenRowMenuId(null);
+                      setTrialActionTarget({ user: u, mode: 'lock' });
+                    }}
+                    className="w-full text-left px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-50 rounded-lg flex items-center gap-2 cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5 text-rose-600" aria-hidden="true" />
+                    <span>Lock Account</span>
+                  </button>
+                )}
+              </>
+            )}
+
+            {!isProtected && (
+              <>
+                <hr className="my-1 border-slate-100" />
                 {isUserActive ? (
                   <button
                     type="button"
@@ -674,6 +756,16 @@ export default function AdminUsersPage() {
               ))}
             </select>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setIsTrialSettingsOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-slate-50/80 text-slate-700 hover:text-slate-900 border border-slate-200/80 hover:bg-slate-100 transition-all cursor-pointer"
+            title="Configure 7-day free trial and company WhatsApp number"
+          >
+            <Sliders className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+            <span>Trial &amp; WhatsApp</span>
+          </button>
 
           <button
             type="button"
@@ -802,6 +894,48 @@ export default function AdminUsersPage() {
         onClearAll={handleClearAllFilters}
       />
 
+      {/* TRIAL & ACCESS STATUS FILTER PILLS */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mr-1">
+          Trial / Access:
+        </span>
+        {[
+          { key: 'ALL', label: 'All' },
+          { key: 'trial_active', label: 'Trial Active', count: usersData?.trial_counts?.trial_active },
+          { key: 'trial_expired', label: 'Trial Expired', count: usersData?.trial_counts?.trial_expired },
+          { key: 'active', label: 'Active (Unlocked)', count: usersData?.trial_counts?.active },
+          { key: 'locked', label: 'Locked', count: usersData?.trial_counts?.locked },
+        ].map((tab) => {
+          const isSelected = trialFilter === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => {
+                setTrialFilter(tab.key);
+                setPage(1);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
+                isSelected
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-900'
+              }`}
+            >
+              <span>{tab.label}</span>
+              {typeof tab.count === 'number' && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                    isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
       {/* MAIN CONTENT: LOADING SKELETON / ERROR / EMPTY / TABLE / GRID / MOBILE CARDS */}
       {loadingUsers ? (
         viewMode === 'list' ? (
@@ -863,6 +997,16 @@ export default function AdminUsersPage() {
           <p className="text-sm text-slate-500 mt-1 max-w-sm">
             Something went wrong while fetching the user directory. Please try again.
           </p>
+          <button
+            type="button"
+            onClick={() => setIsTrialSettingsOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-slate-50/80 text-slate-700 hover:text-slate-900 border border-slate-200/80 hover:bg-slate-100 transition-all cursor-pointer"
+            title="Configure 7-day free trial and company WhatsApp number"
+          >
+            <Sliders className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+            <span>Trial &amp; WhatsApp</span>
+          </button>
+
           <button
             type="button"
             onClick={handleRefresh}
@@ -1020,6 +1164,30 @@ export default function AdminUsersPage() {
                                 />
                                 <span>{presenceMeta.label}</span>
                               </span>
+                              {(() => {
+                                const tMeta = getTrialStatusMeta(u.trial_status);
+                                return (
+                                  <>
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-2 py-0.2 rounded-full text-[10px] font-semibold border ${tMeta.badgeClass}`}
+                                      title={
+                                        u.trial_end_at
+                                          ? `Trial ends: ${formatUserDateTime(u.trial_end_at, '—', workspaceTimezone)}`
+                                          : undefined
+                                      }
+                                    >
+                                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${tMeta.dotClass}`} />
+                                      <span>{tMeta.label}</span>
+                                    </span>
+                                    {u.trial_status === 'trial_active' && (
+                                      <span className="inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 tabular-nums">
+                                        <Clock className="w-2.5 h-2.5" />
+                                        {formatTrialRemaining(u.trial_remaining_seconds)}
+                                      </span>
+                                    )}
+                                  </>
+                                );
+                              })()}
                             </div>
                           </td>
 
@@ -1169,6 +1337,32 @@ export default function AdminUsersPage() {
                             onClick={(e) => e.stopPropagation()}
                           >
                             <div className="inline-flex items-center justify-end gap-1">
+                              {u.trial_status === 'trial_expired' || u.trial_status === 'locked' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setTrialActionTarget({ user: u, mode: 'unlock' })}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-semibold text-emerald-700 transition-colors cursor-pointer whitespace-nowrap"
+                                  title="Unlock user account"
+                                >
+                                  <Unlock className="w-3 h-3" aria-hidden="true" />
+                                  <span>Unlock</span>
+                                </button>
+                              ) : (
+                                !isCurrentAdmin &&
+                                roleKey !== 'SUPER_ADMIN' &&
+                                roleKey !== 'OWNER' &&
+                                roleKey !== 'ADMIN' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setTrialActionTarget({ user: u, mode: 'lock' })}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-xs font-semibold text-rose-700 transition-colors cursor-pointer whitespace-nowrap"
+                                    title="Lock user account"
+                                  >
+                                    <Lock className="w-3 h-3" aria-hidden="true" />
+                                    <span>Lock</span>
+                                  </button>
+                                )
+                              )}
                               <button
                                 type="button"
                                 onClick={() => setSelectedUserIdForView(userId)}
@@ -1230,6 +1424,20 @@ export default function AdminUsersPage() {
                             <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
                             {statusMeta.label}
                           </span>
+                          {(() => {
+                            const tMeta = getTrialStatusMeta(u.trial_status);
+                            return (
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${tMeta.badgeClass}`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${tMeta.dotClass}`} />
+                                {tMeta.label}
+                                {u.trial_status === 'trial_active'
+                                  ? ` · ${formatTrialRemaining(u.trial_remaining_seconds)}`
+                                  : ''}
+                              </span>
+                            );
+                          })()}
                           {isCurrentAdmin && (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
                               You
@@ -1278,6 +1486,30 @@ export default function AdminUsersPage() {
                         </strong>
                       </span>
                       <div className="flex items-center gap-1.5">
+                        {u.trial_status === 'trial_expired' || u.trial_status === 'locked' ? (
+                          <button
+                            type="button"
+                            onClick={() => setTrialActionTarget({ user: u, mode: 'unlock' })}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-semibold text-emerald-700 cursor-pointer"
+                          >
+                            <Unlock className="w-3 h-3" />
+                            Unlock
+                          </button>
+                        ) : (
+                          !isCurrentAdmin &&
+                          roleKey !== 'SUPER_ADMIN' &&
+                          roleKey !== 'OWNER' &&
+                          roleKey !== 'ADMIN' && (
+                            <button
+                              type="button"
+                              onClick={() => setTrialActionTarget({ user: u, mode: 'lock' })}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-semibold text-rose-700 cursor-pointer"
+                            >
+                              <Lock className="w-3 h-3" />
+                              Lock
+                            </button>
+                          )
+                        )}
                         <button
                           type="button"
                           onClick={() => setSelectedUserForEdit(u)}
@@ -1362,6 +1594,20 @@ export default function AdminUsersPage() {
                     >
                       {roleMeta.label}
                     </span>
+                    {(() => {
+                      const tMeta = getTrialStatusMeta(u.trial_status);
+                      return (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${tMeta.badgeClass}`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${tMeta.dotClass}`} />
+                          {tMeta.label}
+                          {u.trial_status === 'trial_active'
+                            ? ` · ${formatTrialRemaining(u.trial_remaining_seconds)}`
+                            : ''}
+                        </span>
+                      );
+                    })()}
                     <span className="text-slate-400">·</span>
                     <span className="truncate">
                       {u.company_name || 'No company'}
@@ -1412,19 +1658,43 @@ export default function AdminUsersPage() {
                   </div>
 
                   <div
-                    className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs"
+                    className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <span className="text-slate-500">
+                    <span className="text-slate-500 truncate">
                       Last login: {formatUserDateTime(u.last_login, 'Never', workspaceTimezone)}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedUserIdForView(userId)}
-                      className="px-3 py-1 rounded-lg bg-blue-50 text-blue-700 font-semibold cursor-pointer"
-                    >
-                      View Details
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {u.trial_status === 'trial_expired' || u.trial_status === 'locked' ? (
+                        <button
+                          type="button"
+                          onClick={() => setTrialActionTarget({ user: u, mode: 'unlock' })}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold cursor-pointer"
+                        >
+                          <Unlock className="w-3 h-3" /> Unlock
+                        </button>
+                      ) : (
+                        !isCurrentAdmin &&
+                        roleKey !== 'SUPER_ADMIN' &&
+                        roleKey !== 'OWNER' &&
+                        roleKey !== 'ADMIN' && (
+                          <button
+                            type="button"
+                            onClick={() => setTrialActionTarget({ user: u, mode: 'lock' })}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-semibold cursor-pointer"
+                          >
+                            <Lock className="w-3 h-3" /> Lock
+                          </button>
+                        )
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedUserIdForView(userId)}
+                        className="px-3 py-1 rounded-lg bg-blue-50 text-blue-700 font-semibold cursor-pointer"
+                      >
+                        View Details
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -1530,6 +1800,19 @@ export default function AdminUsersPage() {
         isLoading={Boolean(updatingStatusUserId)}
         onClose={() => setDeactivateTarget(null)}
         onConfirm={(target) => handleUpdateActiveStatus(target, false)}
+      />
+
+      <TrialActionModal
+        user={trialActionTarget?.user || null}
+        mode={trialActionTarget?.mode || null}
+        isSubmitting={isSubmittingTrialAction}
+        onClose={() => setTrialActionTarget(null)}
+        onConfirm={handleTrialActionConfirm}
+      />
+
+      <TrialSettingsModal
+        isOpen={isTrialSettingsOpen}
+        onClose={() => setIsTrialSettingsOpen(false)}
       />
 
       {/* Modals & Drawers */}

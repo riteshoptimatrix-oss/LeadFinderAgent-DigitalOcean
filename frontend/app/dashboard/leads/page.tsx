@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, Suspense, useCallback, useRef, useMemo } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api/v1').replace('localhost', '127.0.0.1');
@@ -147,6 +147,7 @@ function LeadsPageContent() {
   const queryClient = useQueryClient();
 
   const urlJobId = searchParams.get('job_id');
+  const urlCampaignId = searchParams.get('campaign_id') || '';
   const urlPage = searchParams.get('page');
   const urlLimit = searchParams.get('limit');
   const urlSearch = searchParams.get('keyword') || searchParams.get('search');
@@ -175,6 +176,7 @@ function LeadsPageContent() {
   const [dateTo, setDateTo] = useState(() => urlDateTo);
   const [lifecycleStatus, setLifecycleStatus] = useState<LifecycleStatusFilter>('all');
   const [duplicateFilter, setDuplicateFilter] = useState<DuplicateFilter>('all');
+  const [easStatusFilter, setEasStatusFilter] = useState<'all' | 'sent' | 'failed' | 'pending'>('all');
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportFormat, setExportFormat] = useState<'excel' | 'csv'>('excel');
   const [exportColumns, setExportColumns] = useState<string[]>([
@@ -520,6 +522,7 @@ function LeadsPageContent() {
           duration: 5000,
         });
         queryClient.invalidateQueries({ queryKey: ['leads'] });
+        queryClient.invalidateQueries({ queryKey: ['leadsSummary'] });
         refetchEasyAdServerStatus();
       } else if (data.skipped_count > 0 && data.failed_count === 0) {
         toast.info('All requested leads were skipped because they were already dispatched previously.');
@@ -838,6 +841,7 @@ function LeadsPageContent() {
     setFilterIsAutoLead('all');
     setLifecycleStatus('all');
     setDuplicateFilter('all');
+    setEasStatusFilter('all');
     setSortBy('created_at');
     setSortOrder(-1);
     router.replace('/dashboard/leads');
@@ -903,6 +907,7 @@ function LeadsPageContent() {
       const includeStageAndDup = opts?.includeStageAndDup ?? true;
       const { isoFrom, isoTo } = computeDateIsoRange(datePreset, dateFrom, dateTo);
       if (activeSession?.job_id) params.append('job_id', activeSession.job_id);
+      if (urlCampaignId) params.append('campaign_id', urlCampaignId);
       if (debouncedSearch.trim()) params.append('keyword', debouncedSearch.trim());
       if (isoFrom) params.append('date_from', isoFrom);
       if (isoTo) params.append('date_to', isoTo);
@@ -918,10 +923,12 @@ function LeadsPageContent() {
         if (lifecycleStatus !== 'all') params.append('lifecycle_status', lifecycleStatus);
         if (duplicateFilter === 'duplicates') params.append('is_duplicate', 'true');
         if (duplicateFilter === 'unique') params.append('is_duplicate', 'false');
+        if (easStatusFilter !== 'all') params.append('eas_status', easStatusFilter);
       }
     },
     [
       activeSession?.job_id,
+      urlCampaignId,
       debouncedSearch,
       datePreset,
       dateFrom,
@@ -952,11 +959,15 @@ function LeadsPageContent() {
     contacted: number;
     excluded: number;
     duplicates: number;
+    eas_sent?: number;
+    eas_failed?: number;
+    eas_pending?: number;
   }>({
     queryKey: [
       'leadsSummary',
       debouncedSearch,
       activeSession?.job_id,
+      urlCampaignId,
       datePreset,
       dateFrom,
       dateTo,
@@ -982,6 +993,7 @@ function LeadsPageContent() {
       limit,
       debouncedSearch,
       activeSession?.job_id,
+      urlCampaignId,
       datePreset,
       dateFrom,
       dateTo,
@@ -991,6 +1003,7 @@ function LeadsPageContent() {
       filterIsAutoLead,
       lifecycleStatus,
       duplicateFilter,
+      easStatusFilter,
       sortBy,
       sortOrder
     ],
@@ -1006,12 +1019,14 @@ function LeadsPageContent() {
       const res = await api.get(`/leads?${params.toString()}`);
       return res.data;
     },
-    // Auto-poll every 3s while any analysis is non-terminal or bulk is active, else 15s
+    placeholderData: keepPreviousData,
+    // Auto-poll every 4s while any analysis is non-terminal or bulk is active, else 30s
     refetchInterval: (query: any) => {
       const currentLeads = query.state.data?.data || [];
       const hasActiveLead = currentLeads.some((l: any) => getLeadAnalysisState(l).isActive);
-      return hasActiveLead || Boolean(activeBulkQueue) ? 3000 : 15000;
+      return hasActiveLead || Boolean(activeBulkQueue) ? 4000 : 30000;
     },
+    refetchIntervalInBackground: false,
   });
 
   const leads = data?.data || [];
@@ -2046,20 +2061,21 @@ function LeadsPageContent() {
       </div>
 
       {/* DASHBOARD SUMMARY CARDS */}
-      <section aria-label="Leads summary" className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+      <section aria-label="Leads summary" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
         {[
           {
             key: 'total',
             label: 'Total Leads',
             value: summaryData?.total ?? total,
             desc: 'All business records matching current filters',
-            active: lifecycleStatus === 'all' && duplicateFilter === 'all',
+            active: lifecycleStatus === 'all' && duplicateFilter === 'all' && easStatusFilter === 'all',
             accent: 'border-slate-200 bg-white text-slate-900',
             activeRing: 'ring-2 ring-blue-500/25 border-blue-400 bg-blue-50/30',
             dot: 'bg-blue-600',
             onClick: () => {
               setLifecycleStatus('all');
               setDuplicateFilter('all');
+              setEasStatusFilter('all');
               setPage(0);
             },
           },
@@ -2075,51 +2091,6 @@ function LeadsPageContent() {
             onClick: () => {
               setDuplicateFilter('all');
               setLifecycleStatus(lifecycleStatus === 'discovered' ? 'all' : 'discovered');
-              setPage(0);
-            },
-          },
-          {
-            key: 'enriched',
-            label: 'Enriched',
-            value: summaryData?.enriched ?? 0,
-            desc: 'Records with email or AI website insights',
-            active: lifecycleStatus === 'enriched',
-            accent: 'border-slate-200 bg-white text-sky-800',
-            activeRing: 'ring-2 ring-sky-500/25 border-sky-400 bg-sky-50/40',
-            dot: 'bg-sky-500',
-            onClick: () => {
-              setDuplicateFilter('all');
-              setLifecycleStatus(lifecycleStatus === 'enriched' ? 'all' : 'enriched');
-              setPage(0);
-            },
-          },
-          {
-            key: 'qualified',
-            label: 'Qualified',
-            value: summaryData?.qualified ?? 0,
-            desc: 'Reviewed and ready for sales outreach',
-            active: lifecycleStatus === 'qualified',
-            accent: 'border-slate-200 bg-white text-emerald-800',
-            activeRing: 'ring-2 ring-emerald-500/25 border-emerald-400 bg-emerald-50/40',
-            dot: 'bg-emerald-500',
-            onClick: () => {
-              setDuplicateFilter('all');
-              setLifecycleStatus(lifecycleStatus === 'qualified' ? 'all' : 'qualified');
-              setPage(0);
-            },
-          },
-          {
-            key: 'contacted',
-            label: 'Contacted',
-            value: summaryData?.contacted ?? 0,
-            desc: 'Outreach has been started',
-            active: lifecycleStatus === 'contacted',
-            accent: 'border-slate-200 bg-white text-indigo-800',
-            activeRing: 'ring-2 ring-indigo-500/25 border-indigo-400 bg-indigo-50/40',
-            dot: 'bg-indigo-500',
-            onClick: () => {
-              setDuplicateFilter('all');
-              setLifecycleStatus(lifecycleStatus === 'contacted' ? 'all' : 'contacted');
               setPage(0);
             },
           },
@@ -2149,7 +2120,24 @@ function LeadsPageContent() {
             dot: 'bg-amber-500',
             onClick: () => {
               setLifecycleStatus('all');
+              setEasStatusFilter('all');
               setDuplicateFilter(duplicateFilter === 'duplicates' ? 'all' : 'duplicates');
+              setPage(0);
+            },
+          },
+          {
+            key: 'eas_sent',
+            label: 'Sent to EAS',
+            value: summaryData?.eas_sent ?? 0,
+            desc: `Successfully delivered to EasyAdServer (${summaryData?.eas_pending ?? 0} pending, ${summaryData?.eas_failed ?? 0} failed)`,
+            active: easStatusFilter === 'sent',
+            accent: 'border-slate-200 bg-white text-teal-800',
+            activeRing: 'ring-2 ring-teal-500/25 border-teal-400 bg-teal-50/40',
+            dot: 'bg-teal-500',
+            onClick: () => {
+              setLifecycleStatus('all');
+              setDuplicateFilter('all');
+              setEasStatusFilter(easStatusFilter === 'sent' ? 'all' : 'sent');
               setPage(0);
             },
           },
@@ -2531,6 +2519,40 @@ function LeadsPageContent() {
                                     Duplicate
                                   </span>
                                 )}
+                                {(() => {
+                                  const easRaw = String(lead.easyadserver_status || '').toUpperCase();
+                                  if (lead.easyadserver_sent && easRaw !== 'FAILED' && easRaw !== 'ERROR') {
+                                    return (
+                                      <span
+                                        title={`Sent to EasyAdServer${lead.easyadserver_contact_id ? ` (Contact #${lead.easyadserver_contact_id})` : ''}`}
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                      >
+                                        <Send className="w-2.5 h-2.5" /> EAS Sent
+                                      </span>
+                                    );
+                                  }
+                                  if (easRaw === 'FAILED' || easRaw === 'ERROR') {
+                                    return (
+                                      <span
+                                        title={lead.easyadserver_error || 'EasyAdServer delivery failed'}
+                                        className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200"
+                                      >
+                                        EAS Failed
+                                      </span>
+                                    );
+                                  }
+                                  if (isEasyAdServerEnabled) {
+                                    return (
+                                      <span
+                                        title="Pending EasyAdServer delivery"
+                                        className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200"
+                                      >
+                                        EAS Pending
+                                      </span>
+                                    );
+                                  }
+                                  return null;
+                                })()}
                               </div>
                             </div>
                           </div>

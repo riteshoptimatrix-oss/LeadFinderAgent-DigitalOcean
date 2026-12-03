@@ -286,8 +286,12 @@ def is_run_stale(run_doc: Dict[str, Any], now_utc: Optional[datetime] = None) ->
 
 def _get_run_completion_state(total_collected: int, target: int) -> Dict[str, Any]:
     remaining = max(target - total_collected, 0)
+    target_reached = remaining == 0
     return {
-        "status": "COMPLETED",
+        "status": "COMPLETED" if target_reached else "PARTIALLY_COMPLETED",
+        "completion_reason": "TARGET_REACHED" if target_reached else "TARGET_NOT_REACHED",
+        "target_reached": target_reached,
+        "target_not_reached": not target_reached,
         "remaining_leads": remaining,
         "error_message": None,
     }
@@ -395,7 +399,7 @@ async def get_or_create_settings(user_email: Optional[str] = None, db = None) ->
                 "user_id": user_id,
                 "is_configured": False,
                 "is_active": True,
-                "daily_limit": 100,
+                "daily_limit": 500,
                 "priority_region": "",
                 "country": "",
                 "country_code": "",
@@ -539,6 +543,11 @@ async def update_settings(payload: Dict[str, Any], user_email: Optional[str] = N
                 update_data["max_areas_per_run"] = min(max(int(payload["max_areas_per_run"]), 1), 500)
             except (ValueError, TypeError):
                 pass
+    if "area_cooldown_days" in payload and payload["area_cooldown_days"] is not None:
+        try:
+            update_data["area_cooldown_days"] = min(max(int(payload["area_cooldown_days"]), 0), 90)
+        except (ValueError, TypeError):
+            pass
     if "auto_send_eas_mode" in payload and payload["auto_send_eas_mode"] is not None:
         mode = str(payload["auto_send_eas_mode"]).strip().lower()
         if mode not in ("disabled", "after_completion", "custom_time"):
@@ -1052,13 +1061,43 @@ async def get_kpi_stats(user_email: Optional[str] = None, db = None) -> Dict[str
             if not eas_mode:
                 eas_mode = "after_completion" if settings.get("auto_send_eas") else "disabled"
 
+    effective_daily_limit = int(settings.get("daily_limit", 500) or 500)
+    remaining_daily_target = max(effective_daily_limit - today_leads_collected, 0)
+    target_completion_pct = (
+        min(100.0, round((today_leads_collected / effective_daily_limit) * 100, 1))
+        if effective_daily_limit > 0
+        else 0.0
+    )
+
+    ref_run = active_run or last_run_data
+    ref_queue: List[Dict[str, Any]] = []
+    if ref_run:
+        ref_queue = list(ref_run.get("area_queue_items") or ref_run.get("localities_processed") or [])
+
+    areas_scheduled = len(ref_queue)
+    areas_completed = sum(
+        1 for a in ref_queue
+        if str(a.get("status") or "").lower() in ("completed", "partially completed", "partial")
+    )
+    areas_running = sum(1 for a in ref_queue if str(a.get("status") or "").lower() == "running")
+    areas_failed = sum(1 for a in ref_queue if str(a.get("status") or "").lower() == "failed")
+    areas_no_results = sum(
+        1 for a in ref_queue
+        if str(a.get("status") or "").lower() in ("no results", "zero_leads", "skipped")
+    )
+    areas_remaining = sum(
+        1 for a in ref_queue
+        if str(a.get("status") or "").lower() in ("pending", "scheduled", "running")
+    )
+    duplicates_excluded_today = int((ref_run or {}).get("duplicates_filtered") or 0)
+
     return {
         "user_email": clean_email,
         "user_name": user_display_name,
         "is_configured": is_configured,
         "is_active": effective_is_active,
         "easyadserver_access": easyadserver_access,
-        "daily_limit": settings.get("daily_limit", 500 if is_kutch_target else 100),
+        "daily_limit": effective_daily_limit,
         "schedule_time": sched_time,
         "timezone": user_tz,
         "daily_reset_time": daily_reset_time,
@@ -1067,6 +1106,7 @@ async def get_kpi_stats(user_email: Optional[str] = None, db = None) -> Dict[str
         "area_retry_delay_seconds": settings.get("area_retry_delay_seconds", 5),
         "area_execution_delay_seconds": settings.get("area_execution_delay_seconds", 0),
         "max_areas_per_run": settings.get("max_areas_per_run"),
+        "area_cooldown_days": settings.get("area_cooldown_days", 7),
         "auto_send_eas": bool(settings.get("auto_send_eas", False)) and easyadserver_access,
         "auto_send_eas_mode": eas_mode,
         "auto_send_eas_time": eas_time,
@@ -1099,7 +1139,16 @@ async def get_kpi_stats(user_email: Optional[str] = None, db = None) -> Dict[str
         "default_visibility": settings.get("default_visibility", "visible"),
         "total_leads_collected": total_leads_collected,
         "today_leads_collected": today_leads_collected,
-        "remaining_daily_target": max(int(settings.get("daily_limit", 500 if is_kutch_target else 100)) - today_leads_collected, 0),
+        "remaining_daily_target": remaining_daily_target,
+        "target_completion_pct": target_completion_pct,
+        "areas_scheduled": areas_scheduled,
+        "areas_completed": areas_completed,
+        "areas_running": areas_running,
+        "areas_remaining": areas_remaining,
+        "areas_failed": areas_failed,
+        "areas_no_results": areas_no_results,
+        "duplicates_excluded_today": duplicates_excluded_today,
+        "area_execution_rows": ref_queue,
         "is_running": is_running,
         "next_run_ist": next_run_ist.strftime("%Y-%m-%d %I:%M %p %Z"),
         "last_run": last_run_data,
@@ -1171,9 +1220,14 @@ async def _count_today_leads(
     db,
     clean_email: str,
     user_id: Optional[str],
-    today_midnight_utc: datetime,
+    today_midnight_utc: Optional[datetime] = None,
+    tz_name: Optional[str] = None,
+    daily_reset_time: Optional[str] = None,
 ) -> int:
     """Count valid unique Auto LeadFinder leads collected since the configured daily reset boundary."""
+    if today_midnight_utc is None:
+        today_midnight_utc = get_today_midnight_utc(tz_name=tz_name, reset_time=daily_reset_time)
+
     user_match_filters: List[Dict[str, Any]] = [
         {"assigned_user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}}
     ]
@@ -1192,6 +1246,128 @@ async def _count_today_leads(
             ]
         }],
     })
+
+
+async def _upsert_daily_lead_stats(
+    db,
+    clean_email: str,
+    user_id: Optional[str],
+    run_date: str,
+    daily_target: int,
+    unique_leads_generated: int,
+    areas_processed: int,
+    duplicates_excluded: int = 0,
+) -> None:
+    """Persist daily lead target statistics in daily_lead_stats for reporting and reliability."""
+    try:
+        coll = db["daily_lead_stats"]
+        if not hasattr(coll, "update_one"):
+            return
+        remaining = max(daily_target - unique_leads_generated, 0)
+        completion_status = (
+            "COMPLETED" if remaining == 0 and daily_target > 0
+            else ("IN_PROGRESS" if unique_leads_generated > 0 else "PENDING")
+        )
+        now_utc = datetime.now(timezone.utc)
+        await coll.update_one(
+            {"user_email": clean_email, "date": run_date},
+            {
+                "$set": {
+                    "user_email": clean_email,
+                    "user_id": user_id,
+                    "date": run_date,
+                    "daily_target": daily_target,
+                    "unique_leads_generated": unique_leads_generated,
+                    "unique_leads_reserved": unique_leads_generated,
+                    "remaining_leads": remaining,
+                    "areas_processed": areas_processed,
+                    "duplicates_excluded": duplicates_excluded,
+                    "target_completion_status": completion_status,
+                    "updated_at": now_utc,
+                },
+                "$setOnInsert": {"created_at": now_utc},
+            },
+            upsert=True,
+        )
+    except Exception as stats_err:
+        logger.debug(f"[AUTO_LEADFINDER] Failed updating daily_lead_stats for {clean_email}: {stats_err}")
+
+
+async def _reserve_daily_lead_budget(
+    db,
+    clean_email: str,
+    user_id: Optional[str],
+    run_date: str,
+    daily_target: int,
+    requested: int,
+    current_generated: int = 0,
+) -> int:
+    """
+    Atomically reserve up to `requested` lead slots for `run_date` in `daily_lead_stats`
+    so concurrent workers cannot overshoot `daily_target`.
+    """
+    if requested <= 0 or daily_target <= 0:
+        return 0
+    try:
+        coll = db["daily_lead_stats"]
+        if not hasattr(coll, "find_one_and_update"):
+            return min(requested, max(daily_target - current_generated, 0))
+
+        now_utc = datetime.now(timezone.utc)
+        await coll.update_one(
+            {"user_email": clean_email, "date": run_date},
+            {
+                "$setOnInsert": {
+                    "user_email": clean_email,
+                    "user_id": user_id,
+                    "date": run_date,
+                    "daily_target": daily_target,
+                    "unique_leads_generated": current_generated,
+                    "unique_leads_reserved": current_generated,
+                    "remaining_leads": max(daily_target - current_generated, 0),
+                    "areas_processed": 0,
+                    "duplicates_excluded": 0,
+                    "target_completion_status": "PENDING",
+                    "created_at": now_utc,
+                    "updated_at": now_utc,
+                }
+            },
+            upsert=True,
+        )
+
+        # Ensure unique_leads_reserved is at least current_generated
+        doc = await coll.find_one({"user_email": clean_email, "date": run_date})
+        reserved_now = int((doc or {}).get("unique_leads_reserved") or (doc or {}).get("unique_leads_generated") or 0)
+        effective_used = max(reserved_now, current_generated)
+        grant = min(requested, max(daily_target - effective_used, 0))
+        if grant <= 0:
+            return 0
+
+        from pymongo import ReturnDocument
+        updated = await coll.find_one_and_update(
+            {
+                "user_email": clean_email,
+                "date": run_date,
+                "$or": [
+                    {"unique_leads_reserved": {"$lte": daily_target - grant}},
+                    {"unique_leads_reserved": {"$exists": False}},
+                ],
+            },
+            {
+                "$inc": {"unique_leads_reserved": grant},
+                "$set": {"updated_at": now_utc},
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated is not None:
+            return grant
+        # Re-read remaining budget if another worker raced
+        latest = await coll.find_one({"user_email": clean_email, "date": run_date})
+        latest_used = int((latest or {}).get("unique_leads_reserved") or current_generated)
+        return max(min(requested, daily_target - latest_used), 0)
+    except Exception as res_err:
+        logger.debug(f"[AUTO_LEADFINDER] Atomic budget reservation fallback for {clean_email}: {res_err}")
+        return min(requested, max(daily_target - current_generated, 0))
 
 
 def _build_ordered_area_queue(
@@ -1220,41 +1396,75 @@ def _build_ordered_area_queue(
     ]
 
 
+def _parse_optional_utc_dt(value: Any) -> Optional[datetime]:
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    if isinstance(value, str) and value.strip():
+        try:
+            raw = value.strip()
+            if raw.endswith("Z"):
+                raw = raw[:-1] + "+00:00"
+            dt = datetime.fromisoformat(raw)
+            return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+        except Exception:
+            return None
+    return None
+
+
 async def _get_completed_area_keys(
     db,
     clean_email: str,
     settings: Optional[Dict[str, Any]] = None,
     default_city: str = "",
+    cooldown_days: int = 7,
+    since_utc: Optional[datetime] = None,
 ) -> set[tuple[str, str]]:
-    """Return normalized (area_name, city) keys for all areas already completed by this user."""
+    """
+    Return normalized (area_name, city) keys for areas completed within the cooldown window
+    (or since `since_utc` if explicitly provided).
+    """
     completed: set[tuple[str, str]] = set()
+    now_utc = datetime.now(timezone.utc)
+    cutoff_utc = since_utc if since_utc is not None else (
+        now_utc - timedelta(days=max(int(cooldown_days or 0), 0))
+        if cooldown_days is not None and cooldown_days > 0
+        else None
+    )
+
     if settings:
         for entry in (settings.get("completed_areas") or []):
             if isinstance(entry, dict):
                 nm = str(entry.get("name") or entry.get("locality") or "").strip().casefold()
                 ct = str(entry.get("city") or default_city).strip().casefold()
+                entry_dt = _parse_optional_utc_dt(entry.get("last_searched_at") or entry.get("completed_at"))
                 if nm:
-                    completed.add((nm, ct))
+                    if cutoff_utc is None or entry_dt is None or entry_dt >= cutoff_utc:
+                        completed.add((nm, ct))
             elif isinstance(entry, str) and entry.strip():
-                completed.add((entry.strip().casefold(), default_city.strip().casefold()))
+                if since_utc is None:
+                    completed.add((entry.strip().casefold(), default_city.strip().casefold()))
 
-    # Also inspect historical auto_leadfinder_runs so previously completed areas are never re-run
+    # Also inspect historical auto_leadfinder_runs so recently completed areas are not re-run
     try:
         runs_coll = db["auto_leadfinder_runs"]
         if hasattr(runs_coll, "find"):
             cursor = runs_coll.find(
                 {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
-                {"localities_processed": 1, "target_city": 1},
+                {"localities_processed": 1, "target_city": 1, "started_at": 1, "completed_at": 1},
             )
             if hasattr(cursor, "to_list"):
                 past_runs = await cursor.to_list(length=500)
                 for r in past_runs:
                     r_city = str(r.get("target_city") or default_city).strip()
+                    run_dt = _parse_optional_utc_dt(r.get("completed_at") or r.get("started_at"))
                     for loc in (r.get("localities_processed") or []):
                         if not isinstance(loc, dict):
                             continue
                         loc_status = str(loc.get("status") or "").strip().upper()
                         if loc_status == "FAILED":
+                            continue
+                        loc_dt = _parse_optional_utc_dt(loc.get("completed_at") or loc.get("actual_started_at")) or run_dt
+                        if cutoff_utc is not None and loc_dt is not None and loc_dt < cutoff_utc:
                             continue
                         nm = str(loc.get("locality") or loc.get("area") or loc.get("name") or "").strip().casefold()
                         ct = str(loc.get("city") or r_city or default_city).strip().casefold()
@@ -1331,7 +1541,7 @@ async def _run_single_user_pipeline_locked(
     settings = await get_or_create_settings(user_email=clean_email, db=db)
     is_kutch_target = clean_email == TARGET_USER_EMAIL.lower()
     is_active = bool(settings.get("is_active", True)) and user_access
-    daily_limit = max(int(settings.get("daily_limit") or (500 if is_kutch_target else 100)), 1)
+    daily_limit = max(int(settings.get("daily_limit") or 500), 1)
     user_tz_name = settings.get("timezone") or "Asia/Kolkata"
     user_tz = _resolve_timezone(user_tz_name)
     daily_reset_time = settings.get("daily_reset_time") or "00:00"
@@ -1412,12 +1622,17 @@ async def _run_single_user_pipeline_locked(
             f"({already_collected_today}/{daily_limit} leads collected today). Skipping unnecessary execution."
         )
         if existing_run_id:
+            existing_done_doc = await db["auto_leadfinder_runs"].find_one({"_id": existing_run_id})
+            preserved_collected = int((existing_done_doc or {}).get("total_collected") or 0)
             await db["auto_leadfinder_runs"].update_one(
                 {"_id": existing_run_id},
                 {"$set": {
                     "status": "COMPLETED",
+                    "completion_reason": "TARGET_REACHED",
+                    "target_reached": True,
+                    "target_not_reached": False,
                     "completed_at": datetime.now(timezone.utc),
-                    "total_collected": 0,
+                    "total_collected": preserved_collected,
                     "daily_collected_today": already_collected_today,
                     "remaining_leads": 0,
                     "error_message": None,
@@ -1437,6 +1652,7 @@ async def _run_single_user_pipeline_locked(
         }
 
     target_for_this_run = remaining_daily_target
+    daily_collected_before_run = already_collected_today
 
     now_utc = datetime.now(timezone.utc)
     now_local = datetime.now(user_tz)
@@ -1447,16 +1663,35 @@ async def _run_single_user_pipeline_locked(
     target_city = settings.get("city") or ("Kutch district" if is_kutch_target else "")
     is_custom_city = location_mode == "custom_city" and target_city and "kutch" not in target_city.lower()
 
+    campaign_name = f"Auto LeadFinder · {target_city or 'All Areas'} ({now_local.strftime('%Y-%m-%d')})"
+    total_collected = 0
+    total_duplicates = 0
+    localities_processed = []
+    existing_area_queue_items: List[Dict[str, Any]] = []
+
     if existing_run_id:
         run_id = existing_run_id
+        existing_run_doc = await db["auto_leadfinder_runs"].find_one({"_id": existing_run_id})
+        if existing_run_doc:
+            campaign_name = existing_run_doc.get("campaign_name") or campaign_name
+            total_collected = int(existing_run_doc.get("total_collected") or 0)
+            total_duplicates = int(existing_run_doc.get("duplicates_filtered") or 0)
+            localities_processed = list(existing_run_doc.get("localities_processed") or [])
+            existing_area_queue_items = list(existing_run_doc.get("area_queue_items") or [])
+            # Recompute daily_collected_before_run & target_for_this_run without double-counting
+            # leads already collected by this resumed run today.
+            daily_collected_before_run = max(already_collected_today - total_collected, 0)
+            target_for_this_run = max(daily_limit - daily_collected_before_run, 0)
+
         await db["auto_leadfinder_runs"].update_one(
-            {"_id": run_id},
+            {"_id": existing_run_id},
             {"$set": {
+                "campaign_name": campaign_name,
                 "status": "RUNNING",
                 "last_heartbeat": now_utc,
                 "target_for_this_run": target_for_this_run,
                 "daily_limit_target": daily_limit,
-                "daily_collected_before_run": already_collected_today,
+                "daily_collected_before_run": daily_collected_before_run,
                 "scheduled_time": sched_time,
                 "timezone": user_tz_name,
                 "target_city": target_city,
@@ -1468,6 +1703,9 @@ async def _run_single_user_pipeline_locked(
         run_id = ObjectId()
         run_doc = {
             "_id": run_id,
+            "campaign_id": str(run_id),
+            "campaign_name": campaign_name,
+            "source": "Auto LeadFinder",
             "user_id": user_id,
             "user_email": clean_email,
             "run_date": now_local.strftime("%Y-%m-%d"),
@@ -1488,6 +1726,7 @@ async def _run_single_user_pipeline_locked(
             "total_collected": 0,
             "duplicates_filtered": 0,
             "localities_processed": [],
+            "area_queue_items": [],
             "error_message": None,
         }
         await db["auto_leadfinder_runs"].insert_one(run_doc)
@@ -1502,9 +1741,6 @@ async def _run_single_user_pipeline_locked(
         f"City: {target_city} | Keywords: {active_keywords} | Schedule: {sched_time} ({user_tz_name})"
     )
 
-    total_collected = 0
-    total_duplicates = 0
-    localities_processed = []
     progress_service = Progress()
     search_service = SearchService()
 
@@ -1641,7 +1877,14 @@ async def _run_single_user_pipeline_locked(
             target_city,
         ])
 
-    completed_area_keys = await _get_completed_area_keys(db, clean_email, settings=settings, default_city=target_city)
+    area_cooldown_days = int(settings.get("area_cooldown_days") if settings.get("area_cooldown_days") is not None else 7)
+    completed_area_keys = await _get_completed_area_keys(
+        db,
+        clean_email,
+        settings=settings,
+        default_city=target_city,
+        cooldown_days=area_cooldown_days,
+    )
     area_queue = _build_ordered_area_queue(
         discovered_areas=discovered_areas,
         start_area_idx=start_area_idx,
@@ -1651,6 +1894,31 @@ async def _run_single_user_pipeline_locked(
         default_country=target_country or "India",
         completed_area_keys=completed_area_keys,
     )
+    # Auto-rotation: if all areas were searched within cooldown_days in previous days,
+    # rotate cleanly while still skipping areas already searched today.
+    if not area_queue:
+        today_area_keys = await _get_completed_area_keys(
+            db,
+            clean_email,
+            settings=None,
+            default_city=target_city,
+            cooldown_days=0,
+            since_utc=today_midnight_utc,
+        )
+        area_queue = _build_ordered_area_queue(
+            discovered_areas=discovered_areas,
+            start_area_idx=start_area_idx,
+            fallback_areas=fallback_areas,
+            default_city=target_city,
+            default_state=target_state or "Gujarat",
+            default_country=target_country or "India",
+            completed_area_keys=today_area_keys,
+        )
+        if area_queue:
+            logger.info(
+                f"[AUTO_LEADFINDER] [{clean_email}] All areas were within {area_cooldown_days}d cooldown; "
+                f"auto-rotating {len(area_queue)} areas not yet searched today."
+            )
     if max_areas_per_run and int(max_areas_per_run) > 0:
         area_queue = area_queue[:int(max_areas_per_run)]
 
@@ -1661,6 +1929,46 @@ async def _run_single_user_pipeline_locked(
 
     try:
         total_queue_len = len(area_queue)
+
+        # Initialize or merge full area_queue_items for real-time Area-Wise Execution Monitor.
+        # Preserve already-finished areas from existing_area_queue_items when resuming.
+        finished_prior_items: List[Dict[str, Any]] = []
+        seen_finished_keys: set = set()
+        for it in existing_area_queue_items:
+            st_low = str(it.get("status") or "").lower()
+            if st_low not in ("pending", "scheduled", "running"):
+                k = (str(it.get("area") or it.get("locality") or "").casefold(), str(it.get("city") or target_city).casefold())
+                if k[0] and k not in seen_finished_keys:
+                    seen_finished_keys.add(k)
+                    finished_prior_items.append(it)
+
+        area_queue_items: List[Dict[str, Any]] = list(finished_prior_items)
+        queue_offset = len(finished_prior_items)
+        for idx, a in enumerate(area_queue):
+            area_queue_items.append({
+                "area_id": f"{run_id}:{queue_offset + idx}",
+                "area": a["name"],
+                "locality": a["name"],
+                "city": a.get("city") or target_city,
+                "pincode": a.get("pincode", ""),
+                "priority": queue_offset + idx + 1,
+                "status": "Pending",
+                "leads_collected": 0,
+                "duplicates": 0,
+                "search_job_ids": [],
+                "started_at": None,
+                "completed_at": None,
+                "failure_reason": None,
+            })
+
+        await db["auto_leadfinder_runs"].update_one(
+            {"_id": run_id},
+            {"$set": {
+                "area_queue_items": area_queue_items,
+                "areas_scheduled": len(area_queue_items),
+            }},
+        )
+
         logger.info(
             f"[AUTO_LEADFINDER] [{clean_email}] Executing unified area-to-area queue: "
             f"{total_queue_len} eligible areas, target={target_for_this_run} remaining leads "
@@ -1668,27 +1976,56 @@ async def _run_single_user_pipeline_locked(
         )
 
         was_stopped = False
+        was_paused = False
 
         async def _check_cancelled() -> bool:
+            nonlocal was_paused
             if str(run_id) in _stopped_runs:
                 return True
             cur_doc = await db["auto_leadfinder_runs"].find_one({"_id": run_id}, {"status": 1})
-            if cur_doc is None or str(cur_doc.get("status") or "").upper() in ("CANCELLED", "STOPPED"):
+            if cur_doc is None:
+                return True
+            st = str(cur_doc.get("status") or "").upper()
+            if st == "PAUSED":
+                was_paused = True
+                return True
+            if st in ("CANCELLED", "STOPPED"):
                 return True
             return False
 
         for q_idx, area_item in enumerate(area_queue):
             if await _check_cancelled():
-                was_stopped = True
-                logger.info(f"[AUTO_LEADFINDER] [{clean_email}] Run {run_id} stopped/deleted by user. Halting area loop.")
+                if not was_paused:
+                    was_stopped = True
+                logger.info(f"[AUTO_LEADFINDER] [{clean_email}] Run {run_id} {'paused' if was_paused else 'stopped'} by user. Halting area loop.")
                 break
 
-            if total_collected >= target_for_this_run:
+            live_today = await _count_today_leads(
+                db=db,
+                clean_email=clean_email,
+                user_id=user_id,
+                today_midnight_utc=today_midnight_utc,
+            )
+            if live_today >= daily_limit or total_collected >= target_for_this_run:
                 logger.info(
                     f"[AUTO_LEADFINDER] [{clean_email}] Daily target achieved "
-                    f"({already_collected_today + total_collected}/{daily_limit}). Stopping further area executions."
+                    f"({max(live_today, daily_collected_before_run + total_collected)}/{daily_limit}). Stopping further area executions."
                 )
                 break
+
+            # Mark area Running in live queue
+            area_started_utc = datetime.now(timezone.utc)
+            monitor_idx = queue_offset + q_idx
+            area_queue_items[monitor_idx]["status"] = "Running"
+            area_queue_items[monitor_idx]["started_at"] = area_started_utc.isoformat()
+            await db["auto_leadfinder_runs"].update_one(
+                {"_id": run_id},
+                {"$set": {
+                    "area_queue_items": area_queue_items,
+                    "current_area": area_item["name"],
+                    "last_heartbeat": area_started_utc,
+                }},
+            )
 
             area_name = area_item["name"]
             area_pin = area_item.get("pincode", "")
@@ -1705,9 +2042,9 @@ async def _run_single_user_pipeline_locked(
             next_area_item = area_queue[q_idx + 1] if (q_idx + 1) < total_queue_len else None
             next_area_name = next_area_item["name"] if next_area_item else None
 
-            area_started_utc = datetime.now(timezone.utc)
             area_saved = 0
             area_dups = 0
+            area_job_ids: List[str] = []
             area_failure_reason: Optional[str] = None
             area_had_error = False
 
@@ -1715,11 +2052,31 @@ async def _run_single_user_pipeline_locked(
                 if await _check_cancelled():
                     was_stopped = True
                     break
-                needed = target_for_this_run - total_collected
+                live_today_batch = await _count_today_leads(
+                    db=db,
+                    clean_email=clean_email,
+                    user_id=user_id,
+                    today_midnight_utc=today_midnight_utc,
+                )
+                needed = min(
+                    max(target_for_this_run - total_collected, 0),
+                    max(daily_limit - live_today_batch, 0),
+                )
                 if needed <= 0:
                     break
 
-                batch_limit = min(needed, area_batch_limit)
+                requested_batch = min(needed, area_batch_limit)
+                batch_limit = await _reserve_daily_lead_budget(
+                    db=db,
+                    clean_email=clean_email,
+                    user_id=user_id,
+                    run_date=now_local.strftime("%Y-%m-%d"),
+                    daily_target=daily_limit,
+                    requested=requested_batch,
+                    current_generated=max(live_today_batch, daily_collected_before_run + total_collected),
+                )
+                if batch_limit <= 0:
+                    break
                 kw_clean = str(keyword or "").strip()
                 kw_category = (kw_clean.title() if kw_clean.islower() else kw_clean) if kw_clean else None
 
@@ -1732,6 +2089,7 @@ async def _run_single_user_pipeline_locked(
                         was_stopped = True
                         break
                     try:
+                        search_name = f"Auto LeadFinder · {area_name} ({kw_clean or keyword})"
                         job_id = await progress_service.create_job(
                             keyword=kw_clean or keyword,
                             area=area_name,
@@ -1744,7 +2102,11 @@ async def _run_single_user_pipeline_locked(
                             exhaustive=True,
                             grid_size=effective_grid_size,
                             target_cap="ALL",
+                            campaign_id=str(run_id),
+                            campaign_name=campaign_name,
+                            search_name=search_name,
                         )
+                        area_job_ids.append(job_id)
 
                         await db["auto_leadfinder_runs"].update_one(
                             {"_id": run_id},
@@ -1782,6 +2144,8 @@ async def _run_single_user_pipeline_locked(
                             "is_auto_lead": True,
                             "source": "auto_leadfinder",
                             "requested_provider": "Auto LeadFinder",
+                            "campaign_id": str(run_id),
+                            "campaign_name": campaign_name,
                             "assigned_to": user_id,
                             "assigned_user_email": clean_email,
                             "user_id": user_id,
@@ -1840,16 +2204,29 @@ async def _run_single_user_pipeline_locked(
 
             area_completed_utc = datetime.now(timezone.utc)
             remaining_after_area = max(target_for_this_run - total_collected, 0)
-            total_today_now = already_collected_today + total_collected
+            total_today_now = daily_collected_before_run + total_collected
 
             if area_had_error and area_saved == 0:
                 area_status = "FAILED"
+                queue_display_status = "Failed"
             elif area_saved == 0:
                 area_status = "ZERO_LEADS"
+                queue_display_status = "No Results"
             elif remaining_after_area > 0:
                 area_status = "PARTIAL"
+                queue_display_status = "Partially Completed"
             else:
                 area_status = "COMPLETED"
+                queue_display_status = "Completed"
+
+            area_queue_items[monitor_idx].update({
+                "status": queue_display_status,
+                "leads_collected": area_saved,
+                "duplicates": area_dups,
+                "search_job_ids": area_job_ids,
+                "completed_at": area_completed_utc.isoformat(),
+                "failure_reason": area_failure_reason,
+            })
 
             planned_next_area = next_area_name if remaining_after_area > 0 else None
 
@@ -1898,23 +2275,61 @@ async def _run_single_user_pipeline_locked(
             await db["auto_leadfinder_runs"].update_one(
                 {"_id": run_id},
                 {"$set": {
+                    "area_queue_items": area_queue_items,
                     "localities_processed": localities_processed,
                     "current_area": planned_next_area or area_name,
                     "next_area": planned_next_area,
                     "total_collected": total_collected,
+                    "total_results_found": total_collected + total_duplicates,
                     "remaining_leads": remaining_after_area,
                     "daily_collected_today": total_today_now,
                     "duplicates_filtered": total_duplicates,
                     "last_heartbeat": datetime.now(timezone.utc),
                 }},
             )
+            await _upsert_daily_lead_stats(
+                db=db,
+                clean_email=clean_email,
+                user_id=user_id,
+                run_date=now_local.strftime("%Y-%m-%d"),
+                daily_target=daily_limit,
+                unique_leads_generated=total_today_now,
+                areas_processed=len(localities_processed),
+                duplicates_excluded=total_duplicates,
+            )
 
-            if was_stopped or await _check_cancelled():
-                was_stopped = True
+            if was_stopped or was_paused or await _check_cancelled():
+                if not was_paused:
+                    was_stopped = True
                 break
 
             if remaining_after_area > 0 and next_area_item and area_execution_delay_seconds > 0:
                 await asyncio.sleep(area_execution_delay_seconds)
+
+        if was_paused:
+            await db["auto_leadfinder_runs"].update_one(
+                {"_id": run_id},
+                {"$set": {
+                    "status": "PAUSED",
+                    "area_queue_items": area_queue_items,
+                    "localities_processed": localities_processed,
+                    "total_collected": total_collected,
+                    "remaining_leads": max(target_for_this_run - total_collected, 0),
+                    "duplicates_filtered": total_duplicates,
+                    "last_heartbeat": datetime.now(timezone.utc),
+                }},
+            )
+            await db["auto_leadfinder_settings"].update_one(
+                {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
+                {"$set": {"is_running": False, "active_run_id": None}}
+            )
+            return {
+                "status": "paused",
+                "run_id": str(run_id),
+                "user_email": clean_email,
+                "total_collected": total_collected,
+                "localities_processed": localities_processed,
+            }
 
         if was_stopped or await _check_cancelled():
             _stopped_runs.discard(str(run_id))
@@ -1931,21 +2346,98 @@ async def _run_single_user_pipeline_locked(
             }
 
         completion_state = _get_run_completion_state(total_collected, target_for_this_run)
+        total_today_final = daily_collected_before_run + total_collected
         end_utc = datetime.now(timezone.utc)
         await db["auto_leadfinder_runs"].update_one(
             {"_id": run_id},
             {"$set": {
                 **completion_state,
+                "areas_exhausted": bool(completion_state.get("target_not_reached")),
                 "completed_at": end_utc,
                 "total_collected": total_collected,
+                "daily_collected_today": total_today_final,
                 "duplicates_filtered": total_duplicates,
                 "localities_processed": localities_processed,
+                "area_queue_items": area_queue_items,
             }}
+        )
+        # Synchronize linked search_jobs in Search History:
+        # Once the 500-lead target is reached, finalize all non-failed jobs as COMPLETED
+        # so Search History never leaves earlier area jobs stuck as PARTIALLY_COMPLETED.
+        job_sync_fields: Dict[str, Any] = {
+            "campaign_status": completion_state["status"],
+            "campaign_target_reached": bool(completion_state["target_reached"]),
+            "updated_at": end_utc,
+        }
+        if completion_state["target_reached"]:
+            job_sync_fields["status"] = "COMPLETED"
+            job_sync_fields["source_exhausted"] = False
+        try:
+            sj_coll = db["search_jobs"]
+            if hasattr(sj_coll, "update_many"):
+                await sj_coll.update_many(
+                    {
+                        "campaign_id": str(run_id),
+                        "status": {"$nin": ["FAILED", "CANCELLED", "STOPPED"]},
+                    },
+                    {"$set": job_sync_fields},
+                )
+        except Exception as sj_err:
+            logger.debug(f"[AUTO_LEADFINDER] Failed syncing search_jobs for {clean_email}: {sj_err}")
+        await _upsert_daily_lead_stats(
+            db=db,
+            clean_email=clean_email,
+            user_id=user_id,
+            run_date=now_local.strftime("%Y-%m-%d"),
+            daily_target=daily_limit,
+            unique_leads_generated=total_today_final,
+            areas_processed=len(localities_processed),
+            duplicates_excluded=total_duplicates,
         )
         await db["auto_leadfinder_settings"].update_one(
             {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
             {"$set": {"is_running": False, "active_run_id": None}}
         )
+
+        # Background auto-enrichment for leads with a website but missing email
+        if total_collected > 0 and user_id:
+            async def _auto_enrich_missing_emails():
+                try:
+                    leads_coll = db["leads"]
+                    if not hasattr(leads_coll, "find"):
+                        return
+                    missing_cursor = leads_coll.find({
+                        "campaign_id": str(run_id),
+                        "website": {"$nin": [None, ""]},
+                        "$and": [
+                            {"$or": [{"email": {"$in": [None, ""]}}, {"email": {"$exists": False}}]},
+                            {"$or": [{"contact_discovery.primary_email": {"$in": [None, ""]}}, {"contact_discovery.primary_email": {"$exists": False}}]},
+                        ],
+                    }, {"_id": 1}).limit(30)
+                    if not hasattr(missing_cursor, "to_list"):
+                        return
+                    candidates = await missing_cursor.to_list(length=30)
+                    if not candidates:
+                        return
+                    from app.services.contact_discovery_service import ContactDiscoveryService
+                    discovery_svc = ContactDiscoveryService()
+                    sem = asyncio.Semaphore(3)
+
+                    async def _enrich_one(lid: str):
+                        async with sem:
+                            try:
+                                await discovery_svc.execute_discovery(job_id=f"auto-enrich-{run_id}", lead_id=lid)
+                            except Exception:
+                                pass
+
+                    await asyncio.gather(*[_enrich_one(str(c["_id"])) for c in candidates])
+                    logger.info(
+                        f"[AUTO_LEADFINDER] [{clean_email}] Auto-enriched {len(candidates)} leads with missing emails for campaign {run_id}."
+                    )
+                except Exception as enrich_err:
+                    logger.debug(f"[AUTO_LEADFINDER] [{clean_email}] Auto-enrichment skipped: {enrich_err}")
+
+            asyncio.create_task(_auto_enrich_missing_emails())
 
         # Option 1: If user enabled automatic dispatch to EasyAdServer upon run completion
         # Chain: Auto LeadFinder Completed -> Bulk AI Analysis (pending leads) -> EasyAdServer Dispatch
@@ -2137,3 +2629,278 @@ async def run_auto_leadfinder_pipeline(
                 results[email] = {"status": "error", "message": str(e)}
 
         return {"status": "completed", "results": results}
+
+
+def _map_campaign_display_status(run_doc: Dict[str, Any]) -> str:
+    raw = str(run_doc.get("status") or "").strip().upper()
+    if raw == "RUNNING":
+        return "Running"
+    if raw == "PAUSED":
+        return "Paused"
+    if raw == "SCHEDULED":
+        return "Scheduled"
+    if raw in ("CANCELLED", "STOPPED"):
+        return "Cancelled"
+    if raw == "FAILED":
+        return "Failed"
+    if raw == "PARTIALLY_COMPLETED" or run_doc.get("target_not_reached") is True or run_doc.get("completion_reason") == "TARGET_NOT_REACHED":
+        return "Target Not Reached"
+    if raw == "COMPLETED":
+        target = int(run_doc.get("daily_limit_target") or run_doc.get("target_for_this_run") or 500)
+        collected = int(run_doc.get("daily_collected_today") or run_doc.get("total_collected") or 0)
+        if target > 0 and collected < target and run_doc.get("target_reached") is False:
+            return "Target Not Reached"
+        return "Completed"
+    return raw.title() if raw else "Scheduled"
+
+
+def _normalize_campaign_record(
+    run_doc: Dict[str, Any],
+    settings_doc: Optional[Dict[str, Any]] = None,
+    linked_jobs: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    cid = str(run_doc.get("_id") or run_doc.get("campaign_id") or "")
+    daily_target = int(run_doc.get("daily_limit_target") or (settings_doc or {}).get("daily_limit") or 500)
+    unique_leads = int(run_doc.get("total_collected") or 0)
+    dups = int(run_doc.get("duplicates_filtered") or 0)
+
+    queue_items = list(run_doc.get("area_queue_items") or run_doc.get("localities_processed") or [])
+    areas_scheduled = int(run_doc.get("areas_scheduled") or len(queue_items))
+    areas_completed = sum(
+        1 for a in queue_items
+        if str(a.get("status") or "").lower() in ("completed", "partially completed", "partial")
+    )
+    areas_failed = sum(1 for a in queue_items if str(a.get("status") or "").lower() == "failed")
+    areas_pending = sum(
+        1 for a in queue_items
+        if str(a.get("status") or "").lower() in ("pending", "scheduled", "running")
+    )
+    areas_no_results = sum(
+        1 for a in queue_items
+        if str(a.get("status") or "").lower() in ("no results", "zero_leads", "skipped")
+    )
+
+    progress_pct = min(100.0, round((unique_leads / daily_target) * 100, 1)) if daily_target > 0 else 0.0
+
+    sched_time = run_doc.get("scheduled_time") or (settings_doc or {}).get("schedule_time") or "00:00"
+    tz_name = run_doc.get("timezone") or (settings_doc or {}).get("timezone") or "Asia/Kolkata"
+    next_exec = get_next_scheduled_run_ist(schedule_time=sched_time, tz_name=tz_name)
+
+    started_at = run_doc.get("started_at")
+    completed_at = run_doc.get("completed_at")
+    last_exec = completed_at or run_doc.get("last_heartbeat") or started_at
+
+    return {
+        "campaign_id": cid,
+        "campaign_name": run_doc.get("campaign_name") or f"Auto LeadFinder · {run_doc.get('target_city') or 'All Areas'} ({run_doc.get('run_date') or ''})",
+        "source": "Auto LeadFinder",
+        "user_email": run_doc.get("user_email"),
+        "target_city": run_doc.get("target_city"),
+        "daily_target": daily_target,
+        "total_leads_generated": unique_leads + dups,
+        "unique_leads_count": unique_leads,
+        "duplicate_leads_count": dups,
+        "areas_scheduled": areas_scheduled,
+        "areas_completed": areas_completed,
+        "areas_pending": areas_pending,
+        "areas_failed": areas_failed,
+        "areas_no_results": areas_no_results,
+        "campaign_start_at": started_at.isoformat() if isinstance(started_at, datetime) else started_at,
+        "last_execution_at": last_exec.isoformat() if isinstance(last_exec, datetime) else last_exec,
+        "completed_at": completed_at.isoformat() if isinstance(completed_at, datetime) else completed_at,
+        "next_scheduled_execution": next_exec.isoformat(),
+        "status": _map_campaign_display_status(run_doc),
+        "raw_status": run_doc.get("status"),
+        "progress_pct": progress_pct,
+        "current_area": run_doc.get("current_area"),
+        "next_area": run_doc.get("next_area"),
+        "area_queue_items": queue_items,
+        "linked_jobs_count": len(linked_jobs) if linked_jobs is not None else len(queue_items),
+        "error_message": run_doc.get("error_message"),
+    }
+
+
+async def get_auto_leadfinder_campaigns(
+    user_email: Optional[str] = None,
+    is_admin: bool = False,
+    skip: int = 0,
+    limit: int = 20,
+    db=None,
+) -> Dict[str, Any]:
+    if db is None:
+        db = get_raw_database()
+    if db is None:
+        return {"data": [], "total": 0}
+
+    query: Dict[str, Any] = {}
+    if not is_admin and user_email:
+        clean_email = user_email.strip().lower()
+        query["user_email"] = {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}
+
+    total = await db["auto_leadfinder_runs"].count_documents(query)
+    runs = (
+        await db["auto_leadfinder_runs"]
+        .find(query)
+        .sort("started_at", -1)
+        .skip(skip)
+        .limit(limit)
+        .to_list(length=limit)
+    )
+
+    settings_cache: Dict[str, Any] = {}
+    campaigns = []
+    for r in runs:
+        em = str(r.get("user_email") or "").strip().lower()
+        if em not in settings_cache:
+            settings_cache[em] = await db["auto_leadfinder_settings"].find_one(
+                {"user_email": {"$regex": f"^{re.escape(em)}$", "$options": "i"}}
+            )
+        cid = str(r.get("_id"))
+        linked_jobs = await db["search_jobs"].find({"campaign_id": cid}, {"_id": 1}).to_list(length=500)
+        campaigns.append(_normalize_campaign_record(r, settings_cache.get(em), linked_jobs))
+
+    return {"data": campaigns, "total": total}
+
+
+async def get_auto_leadfinder_campaign_detail(
+    campaign_id: str,
+    user_email: Optional[str] = None,
+    is_admin: bool = False,
+    db=None,
+) -> Optional[Dict[str, Any]]:
+    if db is None:
+        db = get_raw_database()
+    if db is None:
+        return None
+    if not ObjectId.is_valid(campaign_id):
+        return None
+
+    run_doc = await db["auto_leadfinder_runs"].find_one({"_id": ObjectId(campaign_id)})
+    if not run_doc:
+        return None
+    if not is_admin and user_email:
+        if str(run_doc.get("user_email") or "").strip().lower() != user_email.strip().lower():
+            return None
+
+    em = str(run_doc.get("user_email") or "").strip().lower()
+    settings_doc = await db["auto_leadfinder_settings"].find_one(
+        {"user_email": {"$regex": f"^{re.escape(em)}$", "$options": "i"}}
+    )
+    linked_jobs = await db["search_jobs"].find({"campaign_id": str(run_doc["_id"])}).sort("created_at", 1).to_list(length=500)
+    for j in linked_jobs:
+        j["_id"] = str(j["_id"])
+        j["job_id"] = j["_id"]
+
+    detail = _normalize_campaign_record(run_doc, settings_doc, linked_jobs)
+    detail["search_jobs"] = linked_jobs
+    return detail
+
+
+async def pause_campaign_run(campaign_id: str, user_email: Optional[str] = None, is_admin: bool = False, db=None) -> Dict[str, Any]:
+    if db is None:
+        db = get_raw_database()
+    if not ObjectId.is_valid(campaign_id):
+        raise ValueError("Invalid campaign ID")
+    run_oid = ObjectId(campaign_id)
+    run_doc = await db["auto_leadfinder_runs"].find_one({"_id": run_oid})
+    if not run_doc:
+        raise ValueError("Campaign not found")
+    if not is_admin and user_email and str(run_doc.get("user_email") or "").lower() != user_email.strip().lower():
+        raise PermissionError("Not authorized to pause this campaign")
+
+    await db["auto_leadfinder_runs"].update_one(
+        {"_id": run_oid},
+        {"$set": {"status": "PAUSED", "last_heartbeat": datetime.now(timezone.utc)}},
+    )
+    if run_doc.get("active_job_id"):
+        try:
+            from app.services.search_engine.api import search_api
+            await search_api.stop_job(str(run_doc["active_job_id"]))
+        except Exception:
+            pass
+    return {"status": "paused", "campaign_id": campaign_id}
+
+
+async def resume_campaign_run(campaign_id: str, user_email: Optional[str] = None, is_admin: bool = False, db=None) -> Dict[str, Any]:
+    if db is None:
+        db = get_raw_database()
+    if not ObjectId.is_valid(campaign_id):
+        raise ValueError("Invalid campaign ID")
+    run_oid = ObjectId(campaign_id)
+    run_doc = await db["auto_leadfinder_runs"].find_one({"_id": run_oid})
+    if not run_doc:
+        raise ValueError("Campaign not found")
+    if not is_admin and user_email and str(run_doc.get("user_email") or "").lower() != user_email.strip().lower():
+        raise PermissionError("Not authorized to resume this campaign")
+
+    target_email = str(run_doc.get("user_email") or user_email or TARGET_USER_EMAIL).strip().lower()
+    _stopped_runs.discard(str(run_oid))
+    await db["auto_leadfinder_runs"].update_one(
+        {"_id": run_oid},
+        {"$set": {"status": "RUNNING", "last_heartbeat": datetime.now(timezone.utc)}},
+    )
+    asyncio.create_task(
+        run_auto_leadfinder_pipeline(
+            trigger_type="RESUMED",
+            target_user_email=target_email,
+            run_id=run_oid,
+        )
+    )
+    return {"status": "resumed", "campaign_id": campaign_id}
+
+
+async def cancel_campaign_run(campaign_id: str, user_email: Optional[str] = None, is_admin: bool = False, db=None) -> Dict[str, Any]:
+    if db is None:
+        db = get_raw_database()
+    if not ObjectId.is_valid(campaign_id):
+        raise ValueError("Invalid campaign ID")
+    run_oid = ObjectId(campaign_id)
+    run_doc = await db["auto_leadfinder_runs"].find_one({"_id": run_oid})
+    if not run_doc:
+        raise ValueError("Campaign not found")
+    if not is_admin and user_email and str(run_doc.get("user_email") or "").lower() != user_email.strip().lower():
+        raise PermissionError("Not authorized to cancel this campaign")
+
+    _stopped_runs.add(str(run_oid))
+    await db["auto_leadfinder_runs"].update_one(
+        {"_id": run_oid},
+        {"$set": {"status": "CANCELLED", "completed_at": datetime.now(timezone.utc)}},
+    )
+    if run_doc.get("active_job_id"):
+        try:
+            from app.services.search_engine.api import search_api
+            await search_api.stop_job(str(run_doc["active_job_id"]))
+        except Exception:
+            pass
+    em = str(run_doc.get("user_email") or "").strip().lower()
+    if em:
+        await db["auto_leadfinder_settings"].update_one(
+            {"user_email": {"$regex": f"^{re.escape(em)}$", "$options": "i"}},
+            {"$set": {"is_running": False, "active_run_id": None}},
+        )
+    return {"status": "cancelled", "campaign_id": campaign_id}
+
+
+async def resume_interrupted_auto_leadfinder_runs(db=None) -> int:
+    """Resume any Auto LeadFinder runs that were RUNNING when the server restarted."""
+    if db is None:
+        db = get_raw_database()
+    if db is None:
+        return 0
+
+    interrupted = await db["auto_leadfinder_runs"].find({"status": "RUNNING"}).to_list(length=50)
+    resumed = 0
+    for run_doc in interrupted:
+        em = str(run_doc.get("user_email") or "").strip().lower()
+        if not em:
+            continue
+        resumed += 1
+        logger.info(f"[AUTO_LEADFINDER] Resuming interrupted campaign {run_doc['_id']} for {em} after server restart.")
+        asyncio.create_task(
+            run_auto_leadfinder_pipeline(
+                trigger_type="RESUMED_AFTER_RESTART",
+                target_user_email=em,
+                run_id=run_doc["_id"],
+            )
+        )
+    return resumed

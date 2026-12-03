@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -27,6 +27,7 @@ import { useSidebarStore } from '@/src/lib/sidebarStore';
 import { isWorkspaceAdminRole } from '@/src/components/admin/userMeta';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
+import SidebarBackground from '@/src/components/SidebarBackground';
 
 // Authentic WhatsApp SVG Icon (Bootstrap Icons bi-whatsapp)
 function WhatsAppIcon({ className = "w-4 h-4" }: { className?: string }) {
@@ -286,7 +287,16 @@ export default function Sidebar() {
     ]
   };
 
-  const allGroups = isAdmin ? [...navGroups, adminGroup] : navGroups;
+  const allGroups = useMemo(
+    () => (isAdmin ? [...navGroups, adminGroup] : navGroups),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isAdmin, hasAutoLeadFinderAccess, hasEmailAccess, hasWhatsAppAccess]
+  );
+
+  const allHrefs = useMemo(
+    () => allGroups.flatMap((g) => g.items.map((i) => i.href)),
+    [allGroups]
+  );
 
   // Compute user display details
   const displayEmail = userProfile?.email || user?.email || 'info@optiinfo.com';
@@ -313,7 +323,7 @@ export default function Sidebar() {
       {/* Main Sidebar Aside */}
       <aside
         className={cn(
-          "bg-white border-r border-slate-200/70 flex flex-col h-screen shrink-0 z-50 select-none shadow-[2px_0_16px_rgba(15,23,42,0.03)] transition-[width,transform] duration-300 ease-in-out",
+          "relative bg-white border-r border-slate-200/70 flex flex-col h-screen shrink-0 z-50 select-none shadow-[2px_0_20px_rgba(37,99,235,0.06)] transition-[width,transform] duration-300 ease-in-out",
           // Desktop sizing: 76px when collapsed, 264px (xl: 272px) when expanded
           isCollapsed ? "w-[76px]" : "w-[264px] xl:w-[272px]",
           // Mobile off-canvas drawer
@@ -321,9 +331,12 @@ export default function Sidebar() {
           isMobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
         )}
       >
+        {/* Animated Aurora & Light Wave Background */}
+        <SidebarBackground />
+
         {/* Top Header: Logo + Collapse Button + App Title */}
         <div className={cn(
-          "pt-4 pb-3.5 shrink-0 bg-gradient-to-b from-blue-50/50 to-white border-b border-slate-100 transition-all duration-300",
+          "relative z-10 pt-4 pb-3.5 shrink-0 bg-gradient-to-b from-white/75 via-white/50 to-white/25 border-b border-slate-200/50 transition-all duration-300",
           isCollapsed ? "px-2" : "px-5"
         )}>
           {!isCollapsed ? (
@@ -399,7 +412,7 @@ export default function Sidebar() {
 
         {/* Navigation Section */}
         <nav className={cn(
-          "flex-1 overflow-y-auto overflow-x-hidden hide-scrollbar py-2 transition-all duration-300",
+          "relative z-10 flex-1 overflow-y-auto overflow-x-hidden hide-scrollbar py-2 transition-all duration-300",
           isCollapsed ? "px-2 space-y-1" : "px-3.5 space-y-3.5"
         )}>
           {allGroups.map((group, groupIndex) => {
@@ -419,7 +432,7 @@ export default function Sidebar() {
                       <span className="text-[10px] font-bold text-slate-400 tracking-wider uppercase shrink-0 transition-colors group-hover:text-slate-600">
                         {group.title}
                       </span>
-                      <div className="h-px bg-slate-100 flex-1 transition-colors group-hover:bg-slate-200" />
+                      <div className="h-px bg-slate-200/60 flex-1 transition-colors group-hover:bg-slate-300/70" />
                     </div>
                     <ChevronDown
                       className={cn(
@@ -431,7 +444,7 @@ export default function Sidebar() {
                 ) : (
                   /* In Collapsed mode: subtle, centered divider only between groups (not above the first) */
                   groupIndex > 0 ? (
-                    <div className="w-8 h-px bg-slate-100 my-1.5 mx-auto" />
+                    <div className="w-8 h-px bg-slate-200/60 my-1.5 mx-auto" />
                   ) : null
                 )}
 
@@ -439,8 +452,6 @@ export default function Sidebar() {
                 {(!isSectionCollapsed || isCollapsed) && (
                   <div className={cn(isCollapsed ? "space-y-1" : "space-y-0.5")}>
                     {group.items.map((item) => {
-                      // Collect all hrefs across all groups for specificity check
-                      const allHrefs = allGroups.flatMap(g => g.items.map(i => i.href));
                       // Exact match for current path
                       const isExact = pathname === item.href;
                       // Prefix match: only if no other nav item has a more specific (longer) href that also matches
@@ -466,9 +477,9 @@ export default function Sidebar() {
                               : "justify-between px-3 py-2 my-0.5 rounded-xl font-medium",
                             isActive
                               ? isCollapsed
-                                ? "bg-blue-50/80 text-blue-600 border-blue-200/80 ring-2 ring-blue-500/10 shadow-2xs"
-                                : "bg-blue-50/50 border-blue-200/80 ring-2 ring-blue-500/10 text-slate-900 font-semibold shadow-2xs"
-                              : "border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50/80 hover:border-slate-200/60"
+                                ? "bg-white/90 text-blue-600 border-blue-200/90 ring-2 ring-blue-500/15 shadow-xs"
+                                : "bg-white/85 border-blue-200/90 ring-2 ring-blue-500/15 text-slate-900 font-semibold shadow-xs"
+                              : "border-transparent text-slate-600 hover:text-slate-900 hover:bg-white/70 hover:border-slate-200/70 hover:shadow-2xs"
                           )}
                         >
                           <div className={cn(
@@ -549,7 +560,7 @@ export default function Sidebar() {
 
         {/* Footer / User Profile & Sign Out */}
         <div className={cn(
-          "border-t border-slate-100 pt-2.5 pb-3.5 mt-auto shrink-0 bg-white transition-all duration-300",
+          "relative z-10 border-t border-blue-200/40 pt-2.5 pb-3.5 mt-auto shrink-0 bg-white/15 transition-all duration-300",
           isCollapsed ? "px-2" : "px-3.5"
         )}>
           {/* User Profile Card */}
@@ -558,14 +569,35 @@ export default function Sidebar() {
             onClick={handleLinkClick}
             title={isCollapsed ? `${displayEmail} (${displayRole})` : undefined}
             className={cn(
-              "group rounded-xl bg-slate-50/70 hover:bg-slate-100/70 border border-slate-200/70 transition-all duration-200 flex items-center cursor-pointer relative",
+              "group rounded-xl bg-white/75 hover:bg-white/90 border border-blue-200/60 hover:border-blue-300/80 shadow-[0_2px_12px_rgba(37,99,235,0.06)] transition-all duration-200 flex items-center cursor-pointer relative",
               isCollapsed
                 ? "w-11 h-11 mx-auto justify-center p-1"
                 : "justify-between p-2.5 gap-2.5"
             )}
           >
+            {/* Animated Aurora & Shimmer inside Profile Card */}
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl"
+            >
+              <span
+                className="footer-card-aurora absolute -top-6 -left-6 w-32 h-28 rounded-full"
+                style={{
+                  background:
+                    'radial-gradient(circle, rgba(59,130,246,0.22) 0%, rgba(99,102,241,0.12) 45%, transparent 72%)',
+                }}
+              />
+              <span
+                className="footer-shimmer-sweep absolute inset-y-0 left-0 w-1/2"
+                style={{
+                  background:
+                    'linear-gradient(90deg, transparent, rgba(255,255,255,0.65), transparent)',
+                }}
+              />
+            </span>
+
             <div className={cn(
-              "flex items-center min-w-0",
+              "relative z-10 flex items-center min-w-0",
               isCollapsed ? "justify-center" : "gap-2.5"
             )}>
               {/* Avatar circle with online status badge */}
@@ -585,7 +617,7 @@ export default function Sidebar() {
                   <span className="text-[13px] font-semibold text-slate-800 truncate group-hover:text-slate-900 transition-colors">
                     {displayEmail}
                   </span>
-                  <span className="text-[11px] text-slate-400 capitalize font-medium mt-0.5">
+                  <span className="text-[11px] text-slate-500 capitalize font-medium mt-0.5">
                     {displayRole}
                   </span>
                 </div>
@@ -593,7 +625,7 @@ export default function Sidebar() {
             </div>
 
             {!isCollapsed && (
-              <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-slate-600 group-hover:translate-x-0.5 transition-all shrink-0" />
+              <ChevronRight className="relative z-10 w-4 h-4 text-slate-400 group-hover:text-blue-600 group-hover:translate-x-0.5 transition-all shrink-0" />
             )}
 
             {/* Hover Tooltip (Collapsed Mode) */}
@@ -610,12 +642,34 @@ export default function Sidebar() {
             onClick={logout}
             title={isCollapsed ? "Sign out" : undefined}
             className={cn(
-              "rounded-full bg-rose-50/80 hover:bg-rose-100/80 border border-rose-200/70 text-rose-600 font-semibold text-[13px] flex items-center justify-center gap-2 transition-all duration-200 active:scale-[0.98] cursor-pointer relative group",
+              "rounded-full bg-rose-50/75 hover:bg-rose-100/85 border border-rose-200/80 hover:border-rose-300/90 shadow-[0_2px_10px_rgba(244,63,94,0.08)] text-rose-600 font-semibold text-[13px] flex items-center justify-center gap-2 transition-all duration-200 active:scale-[0.98] cursor-pointer relative group",
               isCollapsed ? "w-11 h-11 mx-auto mt-2" : "w-full mt-2.5 py-2 px-4"
             )}
           >
-            <LogOut className="w-4 h-4 text-rose-600 shrink-0" />
-            {!isCollapsed && <span>Sign out</span>}
+            {/* Animated Rose-Aurora & Shimmer inside Sign Out Button */}
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 overflow-hidden rounded-full"
+            >
+              <span
+                className="footer-card-aurora absolute -top-6 -left-4 w-32 h-24 rounded-full"
+                style={{
+                  background:
+                    'radial-gradient(circle, rgba(244,63,94,0.20) 0%, rgba(251,113,133,0.12) 45%, transparent 72%)',
+                }}
+              />
+              <span
+                className="footer-shimmer-sweep absolute inset-y-0 left-0 w-1/2"
+                style={{
+                  background:
+                    'linear-gradient(90deg, transparent, rgba(255,255,255,0.6), transparent)',
+                  animationDelay: '-3.5s',
+                }}
+              />
+            </span>
+
+            <LogOut className="relative z-10 w-4 h-4 text-rose-600 shrink-0" />
+            {!isCollapsed && <span className="relative z-10">Sign out</span>}
 
             {/* Hover Tooltip (Collapsed Mode) */}
             {isCollapsed && (

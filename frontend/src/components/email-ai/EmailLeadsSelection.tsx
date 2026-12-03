@@ -793,7 +793,7 @@ export default function EmailLeadsSelection({ targetUserId }: { targetUserId?: s
     category: '',
     has_website: undefined as boolean | undefined,
     has_phone: undefined as boolean | undefined,
-    has_email: undefined as boolean | undefined,
+    has_email: true as boolean | undefined,
     min_rating: undefined as number | undefined,
     status: 'ALL',
     search_campaign: 'ALL' as 'ALL' | 'auto' | 'normal',
@@ -837,6 +837,7 @@ export default function EmailLeadsSelection({ targetUserId }: { targetUserId?: s
           setFilters(prev => ({
             ...prev,
             ...parsed.filters,
+            has_email: true,
             selected_areas: loadedAreas,
             selected_job_ids: loadedJobs
           }));
@@ -903,7 +904,7 @@ export default function EmailLeadsSelection({ targetUserId }: { targetUserId?: s
             category: filters.category || undefined,
             has_website: filters.has_website,
             has_phone: filters.has_phone,
-            has_email: filters.has_email,
+            has_email: true,
             min_rating: filters.min_rating,
             status: filters.status !== 'ALL' ? filters.status : undefined,
           }
@@ -945,7 +946,8 @@ export default function EmailLeadsSelection({ targetUserId }: { targetUserId?: s
           category: filters.category || undefined,
           has_website: filters.has_website,
           has_phone: filters.has_phone,
-          has_email: filters.has_email,
+          has_email: true,
+          exclude_suppressed: true,
           min_rating: filters.min_rating,
           status: filters.status !== 'ALL' ? filters.status : undefined,
           is_auto_lead: isAutoLeadParam,
@@ -993,7 +995,6 @@ export default function EmailLeadsSelection({ targetUserId }: { targetUserId?: s
     filters.category !== '' ||
     filters.has_website !== undefined ||
     filters.has_phone !== undefined ||
-    filters.has_email !== undefined ||
     filters.min_rating !== undefined ||
     filters.status !== 'ALL' ||
     filters.search_campaign !== 'ALL' ||
@@ -1008,7 +1009,7 @@ export default function EmailLeadsSelection({ targetUserId }: { targetUserId?: s
       category: '',
       has_website: undefined,
       has_phone: undefined,
-      has_email: undefined,
+      has_email: true,
       min_rating: undefined,
       status: 'ALL',
       search_campaign: 'ALL',
@@ -1036,7 +1037,8 @@ export default function EmailLeadsSelection({ targetUserId }: { targetUserId?: s
           category: filters.category || undefined,
           has_website: filters.has_website,
           has_phone: filters.has_phone,
-          has_email: filters.has_email,
+          has_email: true,
+          exclude_suppressed: true,
           min_rating: filters.min_rating,
           status: filters.status !== 'ALL' ? filters.status : undefined,
           is_auto_lead: isAutoLeadParam,
@@ -1311,17 +1313,12 @@ export default function EmailLeadsSelection({ targetUserId }: { targetUserId?: s
             <div>
               <label className="text-xs font-semibold text-slate-500 mb-1.5 block">Contact Info Available</label>
               <select
-                value={filters.has_email === undefined ? "" : filters.has_email.toString()}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setFilters({ ...filters, has_email: val === "" ? undefined : val === "true" });
-                  setPage(1);
-                }}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-blue-500"
+                value="true"
+                disabled
+                className="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg text-sm text-slate-600 cursor-not-allowed"
+                title="Email AI automatically filters to leads with an email address"
               >
-                <option value="">Any Email Status</option>
-                <option value="true">Has Email</option>
-                <option value="false">No Email</option>
+                <option value="true">Has Email (Fixed)</option>
               </select>
             </div>
             <div>

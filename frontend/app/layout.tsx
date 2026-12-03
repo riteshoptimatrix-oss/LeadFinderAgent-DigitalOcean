@@ -3,6 +3,7 @@ import "./globals.css";
 import Providers from "@/src/components/Providers";
 import { Toaster } from "sonner";
 import PageLoader from "@/src/components/PageLoader";
+import PageBackground from "@/src/components/PageBackground";
 
 export const metadata: Metadata = {
   title: "LeadFinderAgent",
@@ -24,10 +25,13 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className="antialiased">
+      <body className="antialiased relative">
+        <PageBackground />
         <PageLoader />
         <Providers>
-          {children}
+          <div className="relative z-10">
+            {children}
+          </div>
           <Toaster position="top-right" richColors />
         </Providers>
       </body>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, memo } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useQuery } from '@tanstack/react-query';
@@ -39,10 +39,10 @@ const TICKER_ITEMS = [
   { icon: Shield, text: 'COMPLIANCE & SECURITY: Zero spam triggers · Cryptographic SPF/DKIM authentication verified', color: 'text-purple-600' }
 ];
 
-export default function DashboardPage() {
+// Isolated ticker component so 4.5s updates don't re-render the entire dashboard
+const LiveStreamTicker = memo(function LiveStreamTicker() {
   const [tickerIndex, setTickerIndex] = useState(0);
 
-  // Rotate live ticker every 4.5 seconds
   useEffect(() => {
     const timer = setInterval(() => {
       setTickerIndex((prev) => (prev + 1) % TICKER_ITEMS.length);
@@ -50,7 +50,32 @@ export default function DashboardPage() {
     return () => clearInterval(timer);
   }, []);
 
-  // Fetch real backend dashboard stats (Real-time polling every 5s + WebSocket sync)
+  const item = TICKER_ITEMS[tickerIndex];
+  const Icon = item.icon;
+
+  return (
+    <div className="px-6 py-3 bg-slate-50/60 border-t border-slate-100 flex items-center justify-between gap-4">
+      <div className="flex items-center gap-2 text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0">
+        <Radio className="w-3.5 h-3.5 text-emerald-500" />
+        Live Stream:
+      </div>
+
+      <div className="flex-1 overflow-hidden relative h-5">
+        <div className="flex items-center gap-2 text-xs font-medium text-slate-600">
+          <Icon className={cn('w-3.5 h-3.5 shrink-0', item.color)} />
+          <span className="truncate">{item.text}</span>
+        </div>
+      </div>
+
+      <div className="text-[11px] font-mono text-slate-400 shrink-0 hidden md:block">
+        Live Sync
+      </div>
+    </div>
+  );
+});
+
+export default function DashboardPage() {
+  // Fetch real backend dashboard stats (WebSocket sync + 15s fallback poll)
   const { data: stats } = useQuery({
     queryKey: ['dashboardStats'],
     queryFn: async () => {
@@ -61,10 +86,11 @@ export default function DashboardPage() {
         return null;
       }
     },
-    refetchInterval: 5000
+    refetchInterval: 15000,
+    refetchIntervalInBackground: false,
   });
 
-  // Fetch recent discovered leads (Real-time polling every 10s)
+  // Fetch recent discovered leads (WebSocket sync + 20s fallback poll)
   const { data: recentLeadsData, isLoading: loadingLeads } = useQuery({
     queryKey: ['dashboardRecentLeads'],
     queryFn: async () => {
@@ -75,7 +101,8 @@ export default function DashboardPage() {
         return [];
       }
     },
-    refetchInterval: 10000
+    refetchInterval: 20000,
+    refetchIntervalInBackground: false,
   });
 
   const recentLeads = Array.isArray(recentLeadsData) ? recentLeadsData : [];
@@ -110,66 +137,10 @@ export default function DashboardPage() {
               Real-time geospatial business discovery, autonomous Opti Matrix BANT scoring, and synchronized voice, email, and WhatsApp outreach dispatch.
             </p>
           </div>
-
-          {/* Quick Launch Command Actions */}
-          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
-            <Link
-              href="/dashboard/search"
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs shadow-sm shadow-blue-600/20 active:scale-[0.98] transition-all"
-            >
-              <Search className="w-3.5 h-3.5" />
-              New Lead Search
-            </Link>
-            <Link
-              href="/dashboard/calling-ai"
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs border border-slate-200/80 transition-all"
-            >
-              <PhoneCall className="w-3.5 h-3.5 text-blue-600" />
-              Calling AI Studio
-            </Link>
-            <Link
-              href="/dashboard/email-ai"
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs border border-slate-200/80 transition-all"
-            >
-              <Mail className="w-3.5 h-3.5 text-indigo-600" />
-              Email AI Dispatch
-            </Link>
-            <Link
-              href="/dashboard/whatsapp-ai"
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs border border-slate-200/80 transition-all"
-            >
-              <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
-              WhatsApp AI
-            </Link>
-          </div>
         </div>
 
         {/* Continuous Dynamic Signal Ticker */}
-        <div className="px-6 py-3 bg-slate-50/60 border-t border-slate-100 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2 text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0">
-            <Radio className="w-3.5 h-3.5 text-emerald-500 animate-pulse" />
-            Live Stream:
-          </div>
-
-          <div className="flex-1 overflow-hidden relative h-5">
-            <div className="flex items-center gap-2 transition-all duration-500 text-xs font-medium text-slate-600">
-              {TICKER_ITEMS.map((item, idx) => {
-                if (idx !== tickerIndex) return null;
-                const Icon = item.icon;
-                return (
-                  <div key={idx} className="flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2 duration-300">
-                    <Icon className={cn('w-3.5 h-3.5 shrink-0', item.color)} />
-                    <span className="truncate">{item.text}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="text-[11px] font-mono text-slate-400 shrink-0 hidden md:block">
-            Sync 4.5s
-          </div>
-        </div>
+        <LiveStreamTicker />
       </div>
 
       {/* ======================================================== */}

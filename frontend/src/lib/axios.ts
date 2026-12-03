@@ -30,6 +30,11 @@ api.interceptors.request.use(
       }
     }
     if (typeof window !== 'undefined') {
+      // Prevent stale 304 caching on dynamic GET API requests
+      if ((config.method || 'get').toLowerCase() === 'get' && config.headers) {
+        config.headers['Cache-Control'] = 'no-cache';
+        config.headers['Pragma'] = 'no-cache';
+      }
       // Don't overwrite if caller explicitly specified an Authorization header (e.g. fresh token on login)
       if (!config.headers.Authorization) {
         const token = localStorage.getItem('access_token') || sessionStorage.getItem('access_token');
@@ -110,6 +115,13 @@ api.interceptors.response.use(
       }
     }
     
+    if (error.response?.status === 403 && error.response?.data?.detail?.code === 'ACCOUNT_LOCKED') {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('account-locked', { detail: error.response.data.detail }));
+      }
+      return Promise.reject(error);
+    }
+
     return Promise.reject(error);
   }
 );

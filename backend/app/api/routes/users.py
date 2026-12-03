@@ -4,7 +4,7 @@ import json
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from bson import ObjectId
 from app.db.database import get_db
-from app.api.dependencies import get_current_user
+from app.api.dependencies import get_current_user, get_current_user_allow_locked
 from app.core.datetime_utils import normalize_workspace_timezone, sanitize_mongo_doc
 from app.core.rbac import WORKSPACE_ADMIN_ROLES, get_role_str, is_platform_admin, resolve_user_tenant_id
 from app.models.user import UserInDB, UserUpdate, ChangePassword, UserResponse, UserRole
@@ -14,7 +14,7 @@ from app.core.security import get_password_hash, verify_password
 router = APIRouter()
 
 @router.get("/me", response_model=UserResponse)
-async def read_user_me(current_user: UserInDB = Depends(get_current_user)):
+async def read_user_me(current_user: UserInDB = Depends(get_current_user_allow_locked)):
     user_dict = current_user.model_dump(by_alias=True)
     if "email_settings" in user_dict and user_dict["email_settings"]:
         es = user_dict["email_settings"]

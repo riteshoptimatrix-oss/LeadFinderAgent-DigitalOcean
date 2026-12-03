@@ -11,7 +11,7 @@ class Progress:
     Manages job tracking and status updates.
     """
     
-    async def create_job(self, keyword: str, area: str, city: str, state: str, country: str, limit: int, provider: str = "Google Maps", user_id: str = None, exhaustive: bool = False, grid_size: int = 3, target_cap: str = "ALL") -> str:
+    async def create_job(self, keyword: str, area: str, city: str, state: str, country: str, limit: int, provider: str = "Google Maps", user_id: str = None, exhaustive: bool = False, grid_size: int = 3, target_cap: str = "ALL", campaign_id: str = None, campaign_name: str = None, search_name: str = None) -> str:
         """
         Creates a new SearchJob in the database and returns its ID.
         """
@@ -26,6 +26,7 @@ class Progress:
             f"{provider} directory index routed through Google Maps high-fidelity business database."
             if fallback_used else None
         )
+        is_auto = str(provider or "").strip().lower() == "auto leadfinder"
         job_doc = {
             "keyword": keyword,
             "area": area,
@@ -35,6 +36,11 @@ class Progress:
             "provider": provider,
             "requested_provider": provider,
             "active_provider": "Google Maps",
+            "source": "auto_leadfinder" if is_auto else str(provider or "google_maps").strip().lower().replace(" ", "_"),
+            "is_auto_lead": is_auto,
+            "campaign_id": campaign_id,
+            "campaign_name": campaign_name,
+            "search_name": search_name,
             "fallback_used": fallback_used,
             "fallback_reason": fallback_reason,
             "fallback_provider": "Google Maps" if fallback_used else None,

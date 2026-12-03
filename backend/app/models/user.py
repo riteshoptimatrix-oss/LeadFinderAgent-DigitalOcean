@@ -116,6 +116,29 @@ class UserBase(BaseModel):
     # Demo Account Flag
     is_demo: bool = False
 
+    # 7-Day Free Trial & Account Locking
+    trial_status: str = "active"  # trial_active | trial_expired | active | locked
+    trial_start_at: Optional[datetime] = None
+    trial_end_at: Optional[datetime] = None
+    is_trial_used: bool = False
+    unlocked_at: Optional[datetime] = None
+    unlocked_by: Optional[str] = None
+    locked_at: Optional[datetime] = None
+    locked_by: Optional[str] = None
+    lock_reason: Optional[str] = None
+    trial_remaining_seconds: int = 0
+    is_account_locked: bool = False
+    support_whatsapp_number: Optional[str] = None
+
+    @field_validator("trial_start_at", "trial_end_at", "unlocked_at", "locked_at", mode="before")
+    @classmethod
+    def safe_parse_trial_dates(cls, v: Any) -> Optional[datetime]:
+        return parse_safe_utc_datetime(v)
+
+    @field_serializer("trial_start_at", "trial_end_at", "unlocked_at", "locked_at")
+    def serialize_trial_dates(self, v: Optional[datetime]) -> Optional[str]:
+        return format_utc_iso(v)
+
 class UserCreate(UserBase):
     password: str = Field(..., min_length=8, max_length=128)
     
@@ -277,4 +300,14 @@ class WorkspaceSettingsUpdateRequest(BaseModel):
     timezone: str
     workspace_name: Optional[str] = None
     tenant_id: Optional[str] = None
+
+
+class AdminTrialActionRequest(BaseModel):
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+
+class AdminTrialSettingsUpdateRequest(BaseModel):
+    trial_enabled: Optional[bool] = None
+    trial_duration_days: Optional[int] = Field(default=None, ge=1, le=365)
+    company_whatsapp_number: Optional[str] = Field(default=None, max_length=40)
 

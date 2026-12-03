@@ -486,7 +486,7 @@ export default function NavbarDeepSearch() {
   const actionsOffset = pagesOffset + visiblePages.length;
 
   return (
-    <div className="flex-1 max-w-[540px] min-w-0 mx-1 sm:mx-2 relative" ref={searchContainerRef}>
+    <div className="flex-1 max-w-[540px] min-w-0 mx-1 sm:mx-2 relative z-10" ref={searchContainerRef}>
       <form onSubmit={handleSearchSubmit} className="relative w-full">
         <div className="relative flex items-center">
           {isSearching ? (

@@ -68,6 +68,8 @@ async def login_access_token(
         tenant_id = None
         is_plat = True
         user_email = admin_dict["email"]
+        user_trial_status = "active"
+        user_is_locked = False
     else:
         # 2. Search Users collection
         user_dict = await db["users"].find_one({"email": form_data.username})
@@ -87,12 +89,18 @@ async def login_access_token(
         if not permitted:
             raise HTTPException(status_code=403, detail=denial_reason)
 
+        from app.services.trial_service import compute_trial_metadata, enforce_user_trial_status
+        user_dict = await enforce_user_trial_status(db, user_dict)
+        trial_meta = compute_trial_metadata(user_dict)
+
         user_id = user.id
         role = get_role_str(user)
         auth_collection = "users"
         is_plat = check_is_platform_admin(user_dict)
         tenant_id = None if is_plat else resolve_user_tenant_id(user_dict)
         user_email = user.email
+        user_trial_status = trial_meta["trial_status"]
+        user_is_locked = trial_meta["is_account_locked"]
 
     now_utc = datetime.now(timezone.utc)
     access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -166,6 +174,8 @@ async def login_access_token(
         "role": role,
         "tenant_id": tenant_id,
         "is_platform_admin": is_plat,
+        "trial_status": user_trial_status,
+        "is_account_locked": user_is_locked,
     }
 
 
@@ -183,10 +193,18 @@ async def register_user(
         raise HTTPException(status_code=400, detail="Email already registered")
         
     from app.services.email_provider_registry import build_user_provider_snapshot_async
+    from app.services.trial_service import (
+        TRIAL_STATUS_ACTIVE,
+        build_new_user_trial_fields,
+        compute_trial_metadata,
+        log_account_status_change,
+    )
     hashed_password = security.get_password_hash(user_in.password)
     new_user_oid = ObjectId()
     tenant_id = str(new_user_oid)
     now_utc = datetime.now(timezone.utc)
+    trial_fields = await build_new_user_trial_fields(db, now_utc)
+    is_trial_active = trial_fields.get("trial_status") == TRIAL_STATUS_ACTIVE
     user_db = {
         "_id": new_user_oid,
         "email": user_in.email,
@@ -205,6 +223,11 @@ async def register_user(
         "workspace_id": tenant_id,
         "role": "USER",
         "account_status": "Enabled",
+        "auto_leadfinder_access": True if is_trial_active else False,
+        "easyadserver_access": True if is_trial_active else False,
+        "email_automation_access": True if is_trial_active else False,
+        "whatsapp_automation_access": True if is_trial_active else False,
+        **trial_fields,
         "created_at": now_utc,
         "updated_at": now_utc,
         "last_login": None,
@@ -213,6 +236,18 @@ async def register_user(
 
     result = await db["users"].insert_one(user_db)
     created_user = await db["users"].find_one({"_id": result.inserted_id})
+
+    if is_trial_active:
+        await log_account_status_change(
+            db,
+            user_id=str(result.inserted_id),
+            user_email=user_in.email,
+            previous_status=None,
+            new_status=TRIAL_STATUS_ACTIVE,
+            action="TRIAL_ACTIVATED",
+            reason="Automatic 7-day free trial activated on registration",
+            timestamp=now_utc,
+        )
 
     await log_audit_action(
         action="USER_REGISTER",
@@ -227,6 +262,8 @@ async def register_user(
         db=db,
     )
 
+    if created_user:
+        created_user.update(compute_trial_metadata(created_user, now_utc=now_utc))
     return UserResponse(**created_user)
 
 class RefreshTokenRequest(BaseModel):
@@ -316,7 +353,7 @@ async def session_heartbeat(
 @router.post("/logout")
 async def logout(
     request: Request,
-    current_user: UserInDB = Depends(dependencies.get_current_user),
+    current_user: UserInDB = Depends(dependencies.get_current_user_allow_locked),
     db: AsyncIOMotorDatabase = Depends(get_db)
 ):
     await db["sessions"].update_many(
@@ -337,7 +374,7 @@ async def logout(
 
 @router.post("/logout-all")
 async def logout_all(
-    current_user: UserInDB = Depends(dependencies.get_current_user),
+    current_user: UserInDB = Depends(dependencies.get_current_user_allow_locked),
     db: AsyncIOMotorDatabase = Depends(get_db)
 ):
     await db["sessions"].update_many(
@@ -359,9 +396,35 @@ async def get_sessions(
 
 @router.get("/me", response_model=UserResponse)
 async def get_me(
-    current_user: UserInDB = Depends(dependencies.get_current_user)
+    current_user: UserInDB = Depends(dependencies.get_current_user_allow_locked)
 ):
     return current_user
+
+
+@router.get("/trial-status")
+async def get_trial_status(
+    current_user: UserInDB = Depends(dependencies.get_current_user_allow_locked),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Return server-authoritative trial status and company WhatsApp contact."""
+    from app.services.trial_service import compute_trial_metadata, get_trial_config
+    cfg = await get_trial_config(db)
+    meta = compute_trial_metadata(
+        current_user,
+        support_whatsapp_number=cfg.get("company_whatsapp_number", ""),
+    )
+    return {
+        "email": current_user.email,
+        "full_name": current_user.full_name,
+        "trial_status": meta["trial_status"],
+        "trial_start_at": meta["trial_start_at"],
+        "trial_end_at": meta["trial_end_at"],
+        "is_trial_used": meta["is_trial_used"],
+        "trial_remaining_seconds": meta["trial_remaining_seconds"],
+        "is_account_locked": meta["is_account_locked"],
+        "lock_reason": meta["lock_reason"],
+        "support_whatsapp_number": meta["support_whatsapp_number"],
+    }
 
 
 class ForgotPasswordRequest(BaseModel):

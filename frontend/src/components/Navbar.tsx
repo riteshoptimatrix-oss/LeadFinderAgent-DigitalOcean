@@ -23,6 +23,7 @@ import { useQuery } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 import { cn } from '@/src/lib/utils';
 import NavbarDeepSearch from './NavbarDeepSearch';
+import NavbarBackground from './NavbarBackground';
 
 // Authentic WhatsApp SVG Icon (Bootstrap Icons bi-whatsapp)
 function WhatsAppIcon({ className = "w-4 h-4" }: { className?: string }) {
@@ -102,18 +103,20 @@ export default function Navbar() {
   );
 
   return (
-    <header className="h-[70px] border-b border-slate-200/70 bg-white/95 backdrop-blur-md shadow-[0_1px_12px_rgba(15,23,42,0.03)] sticky top-0 z-40 transition-colors px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sm:gap-4 select-none">
+    <header className="h-[88px] border-b border-slate-200/70 bg-white/95 shadow-[0_1px_16px_rgba(37,99,235,0.05)] sticky top-0 z-40 transition-colors px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sm:gap-4 select-none">
+      {/* Animated Aurora & Light Wave Background */}
+      <NavbarBackground />
 
       {/* ======================================================== */}
       {/* 1. LEFT SECTION: Hamburger Toggle */}
       {/* ======================================================== */}
-      <div className="flex items-center shrink-0">
+      <div className="relative z-10 flex items-center shrink-0">
         <button
           type="button"
           onClick={handleMenuToggle}
           aria-label="Toggle Navigation Menu"
           title="Toggle Navigation Menu"
-          className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-white hover:bg-slate-50 border border-slate-200/80 flex items-center justify-center text-slate-600 hover:text-slate-900 transition-all duration-200 shadow-xs cursor-pointer active:scale-[0.98] shrink-0"
+          className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-white/85 hover:bg-white border border-slate-200/80 flex items-center justify-center text-slate-600 hover:text-slate-900 transition-all duration-200 shadow-xs cursor-pointer active:scale-[0.98] shrink-0"
         >
           <Menu className="w-4 h-4 sm:w-[18px] sm:h-[18px]" strokeWidth={2.2} />
         </button>
@@ -127,7 +130,7 @@ export default function Navbar() {
       {/* ======================================================== */}
       {/* 3. RIGHT SECTION: Add Lead + 3 AI Buttons + Bell + Grid + User */}
       {/* ======================================================== */}
-      <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+      <div className="relative z-10 flex items-center gap-2 sm:gap-2.5 shrink-0">
 
         {/* "+ Add Lead" Button with Dropdown Options */}
         <div className="relative" ref={addLeadRef}>
@@ -135,7 +138,7 @@ export default function Navbar() {
             <button
               type="button"
               onClick={() => setAddLeadOpen((prev) => !prev)}
-              className="bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-semibold text-[13px] rounded-full px-3.5 sm:px-4 py-2 flex items-center gap-1.5 shadow-sm shadow-blue-600/20 transition-all duration-200 cursor-pointer active:scale-[0.98]"
+              className="bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-semibold text-[13px] rounded-lg px-3.5 sm:px-4 py-2 flex items-center gap-1.5 shadow-sm shadow-blue-600/20 transition-all duration-200 cursor-pointer active:scale-[0.98]"
             >
               <Plus className="w-4 h-4 stroke-[2.5]" />
               <span className="hidden sm:inline">Add Lead</span>
@@ -231,7 +234,7 @@ export default function Navbar() {
             type="button"
             onClick={() => setAppsOpen((prev) => !prev)}
             title="App Launcher"
-            className="w-9 h-9 rounded-full bg-white hover:bg-slate-50 border border-slate-200/70 flex items-center justify-center text-slate-600 hover:text-slate-900 shadow-2xs transition-colors cursor-pointer"
+            className="w-9 h-9 rounded-full bg-white/85 hover:bg-white border border-slate-200/70 flex items-center justify-center text-slate-600 hover:text-slate-900 shadow-2xs transition-colors cursor-pointer"
           >
             <LayoutGrid className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
           </button>
@@ -313,7 +316,7 @@ export default function Navbar() {
           <button
             type="button"
             onClick={() => setDropdownOpen((prev) => !prev)}
-            className="flex items-center gap-2 pl-1.5 pr-2 sm:pr-3 py-1 rounded-full border border-transparent hover:border-slate-200/80 hover:bg-slate-50/90 transition-all cursor-pointer"
+            className="flex items-center gap-2 pl-1.5 pr-2 sm:pr-3 py-1 rounded-full border border-transparent hover:border-slate-200/80 hover:bg-white/80 transition-all cursor-pointer"
           >
             {/* Avatar Circle with Online Status Indicator */}
             <div className="w-8 h-8 rounded-full bg-slate-900 text-white flex items-center justify-center font-bold text-xs shrink-0 overflow-hidden shadow-xs relative">

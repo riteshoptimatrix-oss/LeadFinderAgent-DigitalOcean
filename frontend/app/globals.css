@@ -63,3 +63,362 @@ body {
 .animate-float-slow {
   animation: float-slow 7s ease-in-out infinite;
 }
+
+/* ==========================================================================
+   Premium Sidebar Ambient Aurora, Light Waves & Floating Particles
+   GPU-composited (transform & opacity only) with reduced-motion support
+   ========================================================================== */
+
+@keyframes sidebar-aurora-1 {
+  0%, 100% {
+    transform: translate3d(-6%, -4%, 0);
+  }
+  50% {
+    transform: translate3d(6%, 5%, 0);
+  }
+}
+
+@keyframes sidebar-aurora-2 {
+  0%, 100% {
+    transform: translate3d(16%, 12%, 0) scale(1.04);
+  }
+  50% {
+    transform: translate3d(-14%, -10%, 0) scale(0.96);
+  }
+}
+
+@keyframes sidebar-aurora-3 {
+  0%, 100% {
+    transform: translate3d(-8%, 16%, 0) scale(0.98);
+  }
+  50% {
+    transform: translate3d(14%, -12%, 0) scale(1.1);
+  }
+}
+
+@keyframes sidebar-wave-flow {
+  0%, 100% {
+    transform: translate3d(-18%, -6%, 0) rotate(-16deg);
+  }
+  50% {
+    transform: translate3d(16%, 10%, 0) rotate(-12deg);
+  }
+}
+
+@keyframes sidebar-wave-flow-reverse {
+  0%, 100% {
+    transform: translate3d(16%, 10%, 0) rotate(14deg);
+  }
+  50% {
+    transform: translate3d(-16%, -10%, 0) rotate(10deg);
+  }
+}
+
+@keyframes sidebar-particle-rise {
+  0% {
+    transform: translate3d(0, 18px, 0) scale(0.8);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.75;
+  }
+  75% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(8px, -85px, 0) scale(1);
+    opacity: 0;
+  }
+}
+
+@keyframes sidebar-shimmer-edge {
+  0%, 100% {
+    transform: translate3d(0, -12%, 0);
+  }
+  50% {
+    transform: translate3d(0, 12%, 0);
+  }
+}
+
+.sidebar-aurora-1 {
+  animation: sidebar-aurora-1 19s ease-in-out infinite;
+}
+
+.sidebar-aurora-2 {
+  animation: sidebar-aurora-2 27s ease-in-out infinite;
+}
+
+.sidebar-aurora-3 {
+  animation: sidebar-aurora-3 23s ease-in-out infinite;
+}
+
+.sidebar-wave-1 {
+  animation: sidebar-wave-flow 17s ease-in-out infinite;
+}
+
+.sidebar-wave-2 {
+  animation: sidebar-wave-flow-reverse 21s ease-in-out infinite;
+}
+
+.sidebar-particle {
+  animation: sidebar-particle-rise var(--particle-duration, 14s) ease-in-out var(--particle-delay, 0s) infinite;
+}
+
+.sidebar-shimmer-edge {
+  animation: sidebar-shimmer-edge 13s ease-in-out infinite;
+}
+
+/* ==========================================================================
+   Premium Navbar Ambient Aurora, Light Waves & Floating Particles
+   Horizontal adaptation matching the sidebar aesthetic
+   ========================================================================== */
+
+@keyframes navbar-aurora-1 {
+  0%, 100% {
+    transform: translate3d(-6%, -8%, 0);
+  }
+  50% {
+    transform: translate3d(6%, 8%, 0);
+  }
+}
+
+@keyframes navbar-aurora-2 {
+  0%, 100% {
+    transform: translate3d(10%, 8%, 0) scale(1.02);
+  }
+  50% {
+    transform: translate3d(-14%, -10%, 0) scale(1.1);
+  }
+}
+
+@keyframes navbar-aurora-3 {
+  0%, 100% {
+    transform: translate3d(-10%, 8%, 0) scale(0.98);
+  }
+  50% {
+    transform: translate3d(12%, -8%, 0) scale(1.08);
+  }
+}
+
+@keyframes navbar-wave-flow {
+  0%, 100% {
+    transform: translate3d(-14%, 0, 0);
+  }
+  50% {
+    transform: translate3d(14%, 0, 0);
+  }
+}
+
+@keyframes navbar-wave-flow-reverse {
+  0%, 100% {
+    transform: translate3d(14%, 0, 0);
+  }
+  50% {
+    transform: translate3d(-14%, 0, 0);
+  }
+}
+
+@keyframes navbar-particle-drift {
+  0% {
+    transform: translate3d(-10px, 8px, 0) scale(0.8);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.75;
+  }
+  75% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(32px, -14px, 0) scale(1);
+    opacity: 0;
+  }
+}
+
+@keyframes navbar-shimmer-edge {
+  0%, 100% {
+    transform: translate3d(-12%, 0, 0);
+  }
+  50% {
+    transform: translate3d(12%, 0, 0);
+  }
+}
+
+.navbar-aurora-1 {
+  animation: navbar-aurora-1 18s ease-in-out infinite;
+}
+
+.navbar-aurora-2 {
+  animation: navbar-aurora-2 25s ease-in-out infinite;
+}
+
+.navbar-aurora-3 {
+  animation: navbar-aurora-3 21s ease-in-out infinite;
+}
+
+.navbar-wave-1 {
+  animation: navbar-wave-flow 16s ease-in-out infinite;
+}
+
+.navbar-wave-2 {
+  animation: navbar-wave-flow-reverse 22s ease-in-out infinite;
+}
+
+.navbar-particle {
+  animation: navbar-particle-drift var(--particle-duration, 13s) ease-in-out var(--particle-delay, 0s) infinite;
+}
+
+.navbar-shimmer-edge {
+  animation: navbar-shimmer-edge 14s ease-in-out infinite;
+}
+
+/* Sidebar Footer Card & Sign Out Button Ambient Motion */
+@keyframes footer-card-aurora {
+  0%, 100% {
+    transform: translate3d(-12%, -8%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(14%, 10%, 0) scale(1.1);
+  }
+}
+
+@keyframes footer-shimmer-sweep {
+  0% {
+    transform: translate3d(-120%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+  40% {
+    opacity: 0.5;
+  }
+  100% {
+    transform: translate3d(220%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+.footer-card-aurora {
+  animation: footer-card-aurora 11s ease-in-out infinite;
+}
+
+.footer-shimmer-sweep {
+  animation: footer-shimmer-sweep 8s ease-in-out infinite;
+}
+
+/* ==========================================================================
+   Global Page Ambient Aurora, Light Waves & Floating Particles
+   Full-viewport GPU-composited layer matching Sidebar & Navbar
+   ========================================================================== */
+
+@keyframes page-aurora-1 {
+  0%, 100% {
+    transform: translate3d(-4%, -3%, 0);
+  }
+  50% {
+    transform: translate3d(4%, 3%, 0);
+  }
+}
+
+@keyframes page-aurora-2 {
+  0%, 100% {
+    transform: translate3d(6%, 8%, 0) scale(1.02);
+  }
+  50% {
+    transform: translate3d(-8%, -6%, 0) scale(0.96);
+  }
+}
+
+@keyframes page-aurora-3 {
+  0%, 100% {
+    transform: translate3d(-5%, 8%, 0) scale(0.98);
+  }
+  50% {
+    transform: translate3d(8%, -6%, 0) scale(1.08);
+  }
+}
+
+@keyframes page-wave-flow {
+  0%, 100% {
+    transform: translate3d(-10%, -3%, 0) rotate(-9deg);
+  }
+  50% {
+    transform: translate3d(10%, 4%, 0) rotate(-6deg);
+  }
+}
+
+@keyframes page-wave-flow-reverse {
+  0%, 100% {
+    transform: translate3d(10%, 4%, 0) rotate(8deg);
+  }
+  50% {
+    transform: translate3d(-10%, -4%, 0) rotate(5deg);
+  }
+}
+
+@keyframes page-particle-rise {
+  0% {
+    transform: translate3d(0, 20px, 0) scale(0.8);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.7;
+  }
+  75% {
+    opacity: 0.6;
+  }
+  100% {
+    transform: translate3d(10px, -100px, 0) scale(1);
+    opacity: 0;
+  }
+}
+
+.page-aurora-1 {
+  animation: page-aurora-1 22s ease-in-out infinite;
+}
+
+.page-aurora-2 {
+  animation: page-aurora-2 29s ease-in-out infinite;
+}
+
+.page-aurora-3 {
+  animation: page-aurora-3 25s ease-in-out infinite;
+}
+
+.page-wave-1 {
+  animation: page-wave-flow 19s ease-in-out infinite;
+}
+
+.page-wave-2 {
+  animation: page-wave-flow-reverse 24s ease-in-out infinite;
+}
+
+.page-particle {
+  animation: page-particle-rise var(--particle-duration, 16s) ease-in-out var(--particle-delay, 0s) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-aurora-1,
+  .sidebar-aurora-2,
+  .sidebar-aurora-3,
+  .sidebar-wave-1,
+  .sidebar-wave-2,
+  .sidebar-particle,
+  .sidebar-shimmer-edge,
+  .navbar-aurora-1,
+  .navbar-aurora-2,
+  .navbar-aurora-3,
+  .navbar-wave-1,
+  .navbar-wave-2,
+  .navbar-particle,
+  .navbar-shimmer-edge,
+  .footer-card-aurora,
+  .footer-shimmer-sweep,
+  .page-aurora-1,
+  .page-aurora-2,
+  .page-aurora-3,
+  .page-wave-1,
+  .page-wave-2,
+  .page-particle {
+    animation: none !important;
+    will-change: auto;
+  }
+}

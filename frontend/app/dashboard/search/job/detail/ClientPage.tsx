@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useMemo } from 'react';
 import { useSearchParams, useRouter, useParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
+import { parseSafeDate } from '@/src/lib/dateUtils';
 import { toast } from 'sonner';
 import {
   Loader2,
@@ -997,9 +998,8 @@ export default function JobProgressPage() {
                   Started{' '}
                   {(() => {
                     const rawTs = job?.started_at || job?.created_at;
-                    if (!rawTs) return '—';
-                    const d = new Date(rawTs);
-                    return Number.isNaN(d.getTime())
+                    const d = parseSafeDate(rawTs);
+                    return !d
                       ? '—'
                       : new Intl.DateTimeFormat('en-US', {
                           month: 'short',
@@ -1011,22 +1011,26 @@ export default function JobProgressPage() {
                         }).format(d);
                   })()}
                 </span>
-                {job?.completed_at && !Number.isNaN(new Date(job.completed_at).getTime()) && (
-                  <>
-                    <span>•</span>
-                    <span>
-                      Completed{' '}
-                      {new Intl.DateTimeFormat('en-US', {
-                        month: 'short',
-                        day: '2-digit',
-                        year: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        hour12: true
-                      }).format(new Date(job.completed_at))}
-                    </span>
-                  </>
-                )}
+                {(() => {
+                  const completedD = parseSafeDate(job?.completed_at);
+                  if (!completedD) return null;
+                  return (
+                    <>
+                      <span>•</span>
+                      <span>
+                        Completed{' '}
+                        {new Intl.DateTimeFormat('en-US', {
+                          month: 'short',
+                          day: '2-digit',
+                          year: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          hour12: true
+                        }).format(completedD)}
+                      </span>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </div>

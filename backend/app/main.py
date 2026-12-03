@@ -70,7 +70,7 @@ from app.api.routes import search_sessions
 from app.api import advanced_analysis, websockets
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from app.services.worker_manager import emit_heartbeat, shutdown_event
-from app.db.init_db import init_admin_user, init_demo_user, init_indexes, init_email_ai_defaults, backfill_user_email_providers
+from app.db.init_db import init_admin_user, init_demo_user, init_indexes, init_email_ai_defaults, backfill_user_email_providers, migrate_existing_users_trial_status
 from app.services.campaigns.queue_worker import CampaignQueueWorker
 from app.services.email.email_worker import email_worker_instance
 
@@ -223,6 +223,7 @@ async def lifespan(app: FastAPI):
     await init_demo_user()
     await init_indexes()
     await backfill_user_email_providers()
+    await migrate_existing_users_trial_status()
     await init_email_ai_defaults()
 
     try:
@@ -249,6 +250,11 @@ async def lifespan(app: FastAPI):
     if db is not None:
         # Run startup recovery before starting workers
         await _startup_recovery(db)
+        try:
+            from app.services.trial_service import expire_overdue_trials
+            await expire_overdue_trials(db)
+        except Exception as trial_err:
+            logger.error(f"Startup trial expiration check error: {trial_err}")
 
         campaign_worker = CampaignQueueWorker(db, batch_size=10, concurrency=5)
         supervisor.register("campaign_queue", campaign_worker, factory=lambda d=db: CampaignQueueWorker(d, batch_size=10, concurrency=5))
@@ -393,6 +399,26 @@ async def lifespan(app: FastAPI):
         max_instances=1
     )
 
+    async def _expire_overdue_trials_job():
+        try:
+            from app.services.trial_service import expire_overdue_trials
+            d = get_db()
+            await expire_overdue_trials(d)
+        except Exception as e:
+            logger.error(f"Scheduled trial expiration job error: {e}")
+            raise
+
+    scheduler.add_job(
+        safe_scheduler_job(_expire_overdue_trials_job, "expire_overdue_trials"),
+        'interval',
+        minutes=5,
+        id="expire_overdue_trials",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=60,
+    )
+
     scheduler.start()
     logger.info("APScheduler started.")
 
@@ -402,6 +428,13 @@ async def lifespan(app: FastAPI):
         await sync_all_schedules_from_db(scheduler)
     except Exception as sync_err:
         logger.error(f"Failed to initiate schedule sync from DB: {sync_err}")
+
+    if db is not None:
+        try:
+            from app.services.auto_leadfinder_service import resume_interrupted_auto_leadfinder_runs
+            await resume_interrupted_auto_leadfinder_runs(db)
+        except Exception as resume_err:
+            logger.error(f"Failed to resume interrupted Auto LeadFinder runs: {resume_err}")
 
     # Register signal handlers for graceful shutdown
     loop = asyncio.get_event_loop()

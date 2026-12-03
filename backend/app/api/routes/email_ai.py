@@ -2010,6 +2010,7 @@ async def get_all_leads_for_email_ai(
     area: Optional[str] = None,
     job_id: Optional[str] = None,
     target_user_id: Optional[str] = Query(None),
+    exclude_suppressed: Optional[bool] = True,
     current_user=Depends(require_email_automation_access),
     db=Depends(get_db)
 ):
@@ -2164,6 +2165,33 @@ async def get_all_leads_for_email_ai(
                 ])
             if multi_job_or:
                 and_conds.append({"$or": multi_job_or})
+
+    if exclude_suppressed is True:
+        and_conds.extend([
+            {"unsubscribed": {"$ne": True}},
+            {"bounced": {"$ne": True}},
+            {"email_bounced": {"$ne": True}},
+            {"do_not_email": {"$ne": True}},
+        ])
+        try:
+            track_q: Dict[str, Any] = {
+                "$or": [{"bounced": True}, {"unsubscribed": True}, {"status": "BOUNCED"}]
+            }
+            if not is_admin:
+                track_q["user_id"] = str(current_user.id)
+            suppressed_docs = await db["email_tracking"].find(
+                track_q, {"recipient_email": 1, "email": 1}
+            ).to_list(length=5000)
+            suppressed_emails = list({
+                str(d.get("recipient_email") or d.get("email") or "").strip().lower()
+                for d in suppressed_docs
+                if (d.get("recipient_email") or d.get("email"))
+            })
+            if suppressed_emails:
+                and_conds.append({"email": {"$nin": suppressed_emails}})
+                and_conds.append({"contact_discovery.primary_email": {"$nin": suppressed_emails}})
+        except Exception:
+            pass
 
     query["$and"] = and_conds
     query["blacklisted"] = {"$ne": True}

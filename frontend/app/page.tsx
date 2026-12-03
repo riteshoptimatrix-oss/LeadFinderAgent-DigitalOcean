@@ -215,7 +215,7 @@ export default function HomePage() {
   ];
 
   return (
-    <div className="min-h-screen bg-white font-sans antialiased">
+    <div className="min-h-screen bg-transparent font-sans antialiased">
       <PublicNavbar />
 
       {/* Hero */}

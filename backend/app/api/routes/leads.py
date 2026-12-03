@@ -429,6 +429,7 @@ def build_lead_filters(
     date_to: Optional[str] = None,
     lifecycle_status: Optional[str] = None,
     is_duplicate: Optional[bool] = None,
+    campaign_id: Optional[str] = None,
 ) -> dict:
     """Build the Mongo query used to filter leads on the /leads page."""
     query: dict = {}
@@ -514,6 +515,9 @@ def build_lead_filters(
                 {"requested_provider": {"$ne": "Auto LeadFinder"}},
             ]
         })
+
+    if campaign_id and campaign_id.strip():
+        filter_clauses.append({"campaign_id": campaign_id.strip()})
 
     if job_id and area and is_auto_lead is None:
         combined_source_or = []
@@ -950,6 +954,7 @@ async def get_leads_summary(
     area: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    campaign_id: Optional[str] = None,
     current_user: UserInDB = Depends(get_current_user),
     db: AsyncIOMotorDatabase = Depends(get_db),
 ):
@@ -981,6 +986,7 @@ async def get_leads_summary(
         area=area,
         date_from=date_from,
         date_to=date_to,
+        campaign_id=campaign_id,
     )
     _apply_ownership_visibility_filter(base_query, current_user)
 
@@ -995,6 +1001,9 @@ async def get_leads_summary(
                 "contacted": [{"$match": build_lifecycle_status_clause("contacted")}, {"$count": "count"}],
                 "excluded": [{"$match": build_lifecycle_status_clause("excluded")}, {"$count": "count"}],
                 "duplicates": [{"$match": {"is_duplicate": True}}, {"$count": "count"}],
+                "eas_sent": [{"$match": {"easyadserver_sent": True, "easyadserver_status": {"$nin": ["FAILED", "ERROR"]}}}, {"$count": "count"}],
+                "eas_failed": [{"$match": {"easyadserver_sent": {"$ne": True}, "easyadserver_status": {"$in": ["FAILED", "ERROR"]}}}, {"$count": "count"}],
+                "eas_pending": [{"$match": {"easyadserver_sent": {"$ne": True}, "easyadserver_status": {"$nin": ["FAILED", "ERROR"]}}}, {"$count": "count"}],
             }
         },
     ]
@@ -1013,6 +1022,9 @@ async def get_leads_summary(
         "contacted": _cnt("contacted"),
         "excluded": _cnt("excluded"),
         "duplicates": _cnt("duplicates"),
+        "eas_sent": _cnt("eas_sent"),
+        "eas_failed": _cnt("eas_failed"),
+        "eas_pending": _cnt("eas_pending"),
     }
 
 
@@ -1046,6 +1058,9 @@ async def get_leads(
     date_to: Optional[str] = None,
     lifecycle_status: Optional[str] = None,
     is_duplicate: Optional[bool] = None,
+    campaign_id: Optional[str] = None,
+    eas_status: Optional[str] = None,
+    exclude_suppressed: Optional[bool] = None,
     sort_by: str = "created_at",
     sort_order: int = -1,
     current_user: UserInDB = Depends(get_current_user),
@@ -1082,8 +1097,55 @@ async def get_leads(
         date_to=date_to,
         lifecycle_status=lifecycle_status,
         is_duplicate=is_duplicate,
+        campaign_id=campaign_id,
     )
+    if eas_status:
+        eas_low = eas_status.strip().lower()
+        eas_clauses: Optional[Dict[str, Any]] = None
+        if eas_low == "sent":
+            eas_clauses = {"easyadserver_sent": True, "easyadserver_status": {"$nin": ["FAILED", "ERROR"]}}
+        elif eas_low == "failed":
+            eas_clauses = {"easyadserver_sent": {"$ne": True}, "easyadserver_status": {"$in": ["FAILED", "ERROR"]}}
+        elif eas_low == "pending":
+            eas_clauses = {"easyadserver_sent": {"$ne": True}, "easyadserver_status": {"$nin": ["FAILED", "ERROR"]}}
+        if eas_clauses:
+            if "$and" in query:
+                query["$and"].append(eas_clauses)
+            else:
+                query.update(eas_clauses)
     _apply_ownership_visibility_filter(query, current_user)
+
+    if exclude_suppressed is True:
+        suppression_and = [
+            {"blacklisted": {"$ne": True}},
+            {"unsubscribed": {"$ne": True}},
+            {"bounced": {"$ne": True}},
+            {"email_bounced": {"$ne": True}},
+            {"do_not_email": {"$ne": True}},
+        ]
+        try:
+            track_query: Dict[str, Any] = {
+                "$or": [{"bounced": True}, {"unsubscribed": True}, {"status": "BOUNCED"}]
+            }
+            if not _is_admin_user(current_user):
+                track_query["user_id"] = str(current_user.id)
+            suppressed_docs = await db["email_tracking"].find(
+                track_query, {"recipient_email": 1, "email": 1}
+            ).to_list(length=5000)
+            suppressed_emails = list({
+                str(d.get("recipient_email") or d.get("email") or "").strip().lower()
+                for d in suppressed_docs
+                if (d.get("recipient_email") or d.get("email"))
+            })
+            if suppressed_emails:
+                suppression_and.append({"email": {"$nin": suppressed_emails}})
+                suppression_and.append({"contact_discovery.primary_email": {"$nin": suppressed_emails}})
+        except Exception:
+            pass
+        if "$and" in query:
+            query["$and"].extend(suppression_and)
+        else:
+            query["$and"] = suppression_and
 
     # Validation of sort fields
     if sort_by not in ["name", "google_rating", "review_count", "created_at", "category", "status", "lead_score", "ai_score"]:
@@ -1558,6 +1620,38 @@ async def detect_duplicate_leads(
 
     query: Dict[str, Any] = {}
     _apply_ownership_visibility_filter(query, current_user)
+
+    if exclude_suppressed is True:
+        suppression_and = [
+            {"blacklisted": {"$ne": True}},
+            {"unsubscribed": {"$ne": True}},
+            {"bounced": {"$ne": True}},
+            {"email_bounced": {"$ne": True}},
+            {"do_not_email": {"$ne": True}},
+        ]
+        try:
+            track_query: Dict[str, Any] = {
+                "$or": [{"bounced": True}, {"unsubscribed": True}, {"status": "BOUNCED"}]
+            }
+            if not _is_admin_user(current_user):
+                track_query["user_id"] = str(current_user.id)
+            suppressed_docs = await db["email_tracking"].find(
+                track_query, {"recipient_email": 1, "email": 1}
+            ).to_list(length=5000)
+            suppressed_emails = list({
+                str(d.get("recipient_email") or d.get("email") or "").strip().lower()
+                for d in suppressed_docs
+                if (d.get("recipient_email") or d.get("email"))
+            })
+            if suppressed_emails:
+                suppression_and.append({"email": {"$nin": suppressed_emails}})
+                suppression_and.append({"contact_discovery.primary_email": {"$nin": suppressed_emails}})
+        except Exception:
+            pass
+        if "$and" in query:
+            query["$and"].extend(suppression_and)
+        else:
+            query["$and"] = suppression_and
     cursor = db["leads"].find(query).sort("created_at", 1)
     leads = await cursor.to_list(length=5000)
 
@@ -1665,8 +1759,55 @@ async def get_lead_ids(
         date_to=date_to,
         lifecycle_status=lifecycle_status,
         is_duplicate=is_duplicate,
+        campaign_id=campaign_id,
     )
+    if eas_status:
+        eas_low = eas_status.strip().lower()
+        eas_clauses: Optional[Dict[str, Any]] = None
+        if eas_low == "sent":
+            eas_clauses = {"easyadserver_sent": True, "easyadserver_status": {"$nin": ["FAILED", "ERROR"]}}
+        elif eas_low == "failed":
+            eas_clauses = {"easyadserver_sent": {"$ne": True}, "easyadserver_status": {"$in": ["FAILED", "ERROR"]}}
+        elif eas_low == "pending":
+            eas_clauses = {"easyadserver_sent": {"$ne": True}, "easyadserver_status": {"$nin": ["FAILED", "ERROR"]}}
+        if eas_clauses:
+            if "$and" in query:
+                query["$and"].append(eas_clauses)
+            else:
+                query.update(eas_clauses)
     _apply_ownership_visibility_filter(query, current_user)
+
+    if exclude_suppressed is True:
+        suppression_and = [
+            {"blacklisted": {"$ne": True}},
+            {"unsubscribed": {"$ne": True}},
+            {"bounced": {"$ne": True}},
+            {"email_bounced": {"$ne": True}},
+            {"do_not_email": {"$ne": True}},
+        ]
+        try:
+            track_query: Dict[str, Any] = {
+                "$or": [{"bounced": True}, {"unsubscribed": True}, {"status": "BOUNCED"}]
+            }
+            if not _is_admin_user(current_user):
+                track_query["user_id"] = str(current_user.id)
+            suppressed_docs = await db["email_tracking"].find(
+                track_query, {"recipient_email": 1, "email": 1}
+            ).to_list(length=5000)
+            suppressed_emails = list({
+                str(d.get("recipient_email") or d.get("email") or "").strip().lower()
+                for d in suppressed_docs
+                if (d.get("recipient_email") or d.get("email"))
+            })
+            if suppressed_emails:
+                suppression_and.append({"email": {"$nin": suppressed_emails}})
+                suppression_and.append({"contact_discovery.primary_email": {"$nin": suppressed_emails}})
+        except Exception:
+            pass
+        if "$and" in query:
+            query["$and"].extend(suppression_and)
+        else:
+            query["$and"] = suppression_and
 
     cursor = db["leads"].find(query, {"_id": 1})
     ids = []

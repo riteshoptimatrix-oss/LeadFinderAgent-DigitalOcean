@@ -1,21 +1,67 @@
 'use client';
-import { useEffect, useState } from 'react';
-import { useRouter, usePathname } from 'next/navigation';
+import { useEffect, useState, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/src/features/auth/store';
 import api from '@/src/lib/axios';
+import AccountLockedScreen, { LockedUserInfo } from '@/src/components/trial/AccountLockedScreen';
 
 export default function AuthGuard({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, hasHydrated } = useAuthStore();
+  const { isAuthenticated, hasHydrated, logout } = useAuthStore();
   const router = useRouter();
-  const pathname = usePathname();
   const [isChecking, setIsChecking] = useState(true);
+  const [lockedUser, setLockedUser] = useState<LockedUserInfo | null>(null);
+
+  const validateSession = useCallback(() => {
+    return api
+      .get('/auth/me')
+      .then((res) => {
+        const data = res.data || {};
+        const realUser = {
+          id: data.id || data._id,
+          email: data.email,
+          role: data.role,
+        };
+        const current = useAuthStore.getState().user;
+        if (
+          !current ||
+          current.id !== realUser.id ||
+          current.email !== realUser.email ||
+          current.role !== realUser.role
+        ) {
+          useAuthStore.setState({ user: realUser });
+        }
+
+        const isLocked =
+          Boolean(data.is_account_locked) ||
+          data.trial_status === 'trial_expired' ||
+          data.trial_status === 'locked';
+
+        if (isLocked) {
+          setLockedUser({
+            email: data.email,
+            full_name: data.full_name,
+            trial_status: data.trial_status,
+            trial_start_at: data.trial_start_at,
+            trial_end_at: data.trial_end_at,
+            lock_reason: data.lock_reason,
+            support_whatsapp_number: data.support_whatsapp_number,
+          });
+        } else {
+          setLockedUser(null);
+        }
+      })
+      .catch(() => {
+        // Axios interceptor handles 401 and refresh; if refresh fails it logs out.
+      });
+  }, []);
 
   useEffect(() => {
     if (!hasHydrated) return;
 
-    const token = typeof window !== 'undefined'
-      ? (localStorage.getItem('access_token') || sessionStorage.getItem('access_token'))
-      : null;
+    const token =
+      typeof window !== 'undefined'
+        ? localStorage.getItem('access_token') || sessionStorage.getItem('access_token')
+        : null;
 
     if (!isAuthenticated || !token) {
       useAuthStore.getState().logout();
@@ -24,23 +70,26 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    // Validate session with backend silently
-    api.get('/auth/me').then(res => {
-      const realUser = { id: res.data.id || res.data._id, email: res.data.email };
-      const current = useAuthStore.getState().user;
-      if (current && (current.id !== realUser.id || current.email !== realUser.email)) {
-        useAuthStore.setState({ user: realUser });
-      }
-    }).catch(() => {
-      // Axios interceptor will handle 401 and refresh, 
-      // if refresh fails it logs out and clears storage.
-    }).finally(() => {
+    validateSession().finally(() => {
       setIsChecking(false);
     });
-  }, [isAuthenticated, hasHydrated, router]);
+  }, [isAuthenticated, hasHydrated, router, validateSession]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleAccountLocked = () => {
+      validateSession();
+    };
+    window.addEventListener('account-locked', handleAccountLocked);
+    return () => window.removeEventListener('account-locked', handleAccountLocked);
+  }, [validateSession]);
 
   if (isChecking) {
-    return null; // Return absolutely nothing while checking auth to prevent UI flashes
+    return null;
+  }
+
+  if (lockedUser) {
+    return <AccountLockedScreen user={lockedUser} onLogout={logout} />;
   }
 
   return <>{children}</>;

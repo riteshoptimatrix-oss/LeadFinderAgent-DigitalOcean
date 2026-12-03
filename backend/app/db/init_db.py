@@ -78,6 +78,8 @@ async def init_demo_user():
         "account_status": "Enabled",
         "is_platform_admin": False,
         "is_demo": True,
+        "trial_status": "active",
+        "is_trial_used": False,
     }
 
     try:
@@ -249,6 +251,9 @@ async def init_indexes():
         await _create_index_safe(db["users"], "tenant_id")
         await _create_index_safe(db["users"], "workspace_id")
         await _create_index_safe(db["users"], "last_active_at")
+        await _create_index_safe(db["users"], "trial_status")
+        await _create_index_safe(db["users"], [("trial_status", 1), ("trial_end_at", 1)])
+        await _create_index_safe(db["account_status_logs"], [("user_id", 1), ("timestamp", -1)])
         
         # Leads
         await _create_index_safe(db["leads"], [("name", "text"), ("email", "text"), ("phone", "text")])
@@ -397,12 +402,19 @@ async def init_indexes():
         # Reports
         await db["reports"].create_index([("lead_id", pymongo.ASCENDING), ("report_type", pymongo.ASCENDING)])
 
-        # Auto LeadFinder indexes
+        # Auto LeadFinder & Deduplication indexes
         await _create_index_safe(db["auto_leadfinder_settings"], "user_email")
         await _create_index_safe(db["auto_leadfinder_settings"], "is_active")
         await _create_index_safe(db["auto_leadfinder_runs"], [("user_email", pymongo.ASCENDING), ("started_at", pymongo.DESCENDING)])
         await _create_index_safe(db["auto_leadfinder_runs"], [("user_email", pymongo.ASCENDING), ("status", pymongo.ASCENDING)])
+        await _create_index_safe(db["daily_lead_stats"], [("user_email", pymongo.ASCENDING), ("date", pymongo.ASCENDING)], unique=True)
+        await _create_index_safe(db["search_jobs"], "campaign_id", sparse=True)
+        await _create_index_safe(db["search_jobs"], "source", sparse=True)
         await _create_index_safe(db["leads"], "source_job_id", sparse=True)
+        await _create_index_safe(db["leads"], "campaign_id", sparse=True)
+        await _create_index_safe(db["leads"], [("user_id", pymongo.ASCENDING), ("phone_digits", pymongo.ASCENDING)], sparse=True)
+        await _create_index_safe(db["leads"], [("user_id", pymongo.ASCENDING), ("normalized_domain", pymongo.ASCENDING)], sparse=True)
+        await _create_index_safe(db["leads"], [("user_id", pymongo.ASCENDING), ("fingerprint", pymongo.ASCENDING)], sparse=True)
         await _create_index_safe(db["leads"], [("assigned_user_email", pymongo.ASCENDING), ("created_at", pymongo.DESCENDING)], sparse=True)
 
         logger.info("Queue, Worker & TTL indexes created")
@@ -450,3 +462,36 @@ async def backfill_user_email_providers():
             logger.info(f"[EmailProviderBackfill] Backfilled email_provider (with MX lookup) for {updated_count} existing accounts.")
     except Exception as e:
         logger.error(f"Failed to backfill user email providers: {str(e)}")
+
+
+async def migrate_existing_users_trial_status():
+    """
+    Safely migrate pre-existing users who lack trial_status so they retain
+    'active' access without receiving an unintended new trial or getting locked.
+    """
+    try:
+        db = get_db()
+    except Exception as e:
+        logger.error(f"Database connection not found during migrate_existing_users_trial_status: {e}")
+        return
+
+    try:
+        res = await db["users"].update_many(
+            {
+                "$or": [
+                    {"trial_status": {"$exists": False}},
+                    {"trial_status": None},
+                    {"trial_status": ""},
+                ]
+            },
+            {
+                "$set": {
+                    "trial_status": "active",
+                    "is_trial_used": False,
+                }
+            },
+        )
+        if res.modified_count > 0:
+            logger.info(f"[TrialMigration] Marked {res.modified_count} existing user(s) as 'active' (legacy migration).")
+    except Exception as e:
+        logger.error(f"Failed to migrate existing users trial status: {str(e)}")

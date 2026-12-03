@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuthStore } from '@/src/features/auth/store';
-import { isWorkspaceAdminRole } from '@/src/components/admin/userMeta';
 import api from '@/src/lib/axios';
 import { AxiosError } from 'axios';
 import { Eye, EyeOff, Mail, Lock, ArrowRight, AlertTriangle } from 'lucide-react';
@@ -83,11 +82,7 @@ export default function LoginPage() {
 
       login(userPayload, access_token, refresh_token, rememberMe);
 
-      if (isWorkspaceAdminRole(userRole, meRes.data?.is_superuser, meRes.data?.is_platform_admin)) {
-        router.push('/dashboard/admin/user-activity');
-      } else {
-        router.push('/dashboard');
-      }
+      router.push('/dashboard');
     } catch (err) {
       if (err instanceof AxiosError && err.response) {
         const data = err.response.data;
@@ -107,7 +102,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-white font-sans">
+    <div className="min-h-screen flex flex-col bg-transparent font-sans">
       <PublicNavbar />
       <div className="flex flex-1">
         <AuthBrandPanel mode="login" />

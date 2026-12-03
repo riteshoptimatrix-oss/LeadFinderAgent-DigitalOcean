@@ -41,6 +41,17 @@ export interface AdminUserRecord {
   };
   created_at?: string | null;
   last_login?: string | null;
+  trial_status?: 'trial_active' | 'trial_expired' | 'active' | 'locked' | string;
+  trial_start_at?: string | null;
+  trial_end_at?: string | null;
+  is_trial_used?: boolean;
+  trial_remaining_seconds?: number;
+  is_account_locked?: boolean;
+  unlocked_at?: string | null;
+  unlocked_by?: string | null;
+  locked_at?: string | null;
+  locked_by?: string | null;
+  lock_reason?: string | null;
 }
 
 export const AVATAR_PALETTES = [
@@ -115,6 +126,47 @@ export const STATUS_META: Record<
     dotClass: 'bg-rose-500',
   },
 };
+
+export const TRIAL_STATUS_META: Record<
+  string,
+  { label: string; badgeClass: string; dotClass: string }
+> = {
+  trial_active: {
+    label: 'Trial Active',
+    badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
+    dotClass: 'bg-blue-500',
+  },
+  trial_expired: {
+    label: 'Trial Expired',
+    badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+    dotClass: 'bg-rose-500',
+  },
+  active: {
+    label: 'Active (Unlocked)',
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    dotClass: 'bg-emerald-500',
+  },
+  locked: {
+    label: 'Locked',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+    dotClass: 'bg-amber-500',
+  },
+};
+
+export function getTrialStatusMeta(trialStatus?: string | null) {
+  const key = String(trialStatus || 'active').trim().toLowerCase();
+  return TRIAL_STATUS_META[key] || TRIAL_STATUS_META.active;
+}
+
+export function formatTrialRemaining(seconds?: number | null): string {
+  if (!seconds || seconds <= 0) return '0m left';
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  if (days >= 1) return `${days}d ${hours}h left`;
+  const mins = Math.floor((seconds % 3600) / 60);
+  if (hours >= 1) return `${hours}h ${mins}m left`;
+  return `${mins}m left`;
+}
 
 export const PRESENCE_META: Record<
   string,

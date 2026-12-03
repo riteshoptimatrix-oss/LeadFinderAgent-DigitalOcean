@@ -1,10 +1,27 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from typing import Dict, Any
+from typing import Dict, Any, List, Optional
+from datetime import datetime
 from app.api.dependencies import get_current_user
+from app.core.datetime_utils import format_utc_iso
+from app.db.database import get_db
 from app.services.search_engine.api import SearchEngineAPI
 
 router = APIRouter()
 search_api = SearchEngineAPI()
+
+
+def _serialize_mongo_doc(doc: Any) -> Any:
+    """Recursively serialize ObjectId and naive/aware datetimes to canonical UTC ISO-8601 Z strings."""
+    from bson.objectid import ObjectId
+    if isinstance(doc, dict):
+        return {k: _serialize_mongo_doc(v) for k, v in doc.items()}
+    if isinstance(doc, list):
+        return [_serialize_mongo_doc(i) for i in doc]
+    if isinstance(doc, ObjectId):
+        return str(doc)
+    if isinstance(doc, datetime):
+        return format_utc_iso(doc)
+    return doc
 
 @router.post("", response_model=Dict[str, Any])
 @router.post("/", response_model=Dict[str, Any], include_in_schema=False)
@@ -28,21 +45,12 @@ async def get_recent_jobs(limit: int = 10, current_user: Any = Depends(get_curre
     Get recent search jobs for history.
     """
     from app.db.database import get_db
-    def serialize_mongo_doc(doc: Any) -> Any:
-        from bson.objectid import ObjectId
-        if isinstance(doc, dict):
-            return {k: serialize_mongo_doc(v) for k, v in doc.items()}
-        elif isinstance(doc, list):
-            return [serialize_mongo_doc(i) for i in doc]
-        elif isinstance(doc, ObjectId):
-            return str(doc)
-        return doc
 
     try:
         db = get_db()
         query = {"user_id": str(current_user.id)} if getattr(current_user, "role", "") != "ADMIN" else {}
         jobs = await db["search_jobs"].find(query).sort("created_at", -1).limit(limit).to_list(limit)
-        serialized_jobs = [serialize_mongo_doc(j) for j in jobs]
+        serialized_jobs = [_serialize_mongo_doc(j) for j in jobs]
         for job in serialized_jobs:
             job["job_id"] = str(job.get("_id"))
         return {"data": serialized_jobs}
@@ -58,35 +66,87 @@ async def get_search_history(
     limit: int = 10,
     keyword: str = None,
     status: str = None,
+    source: str = None,
+    campaign_id: str = None,
+    date_from: str = None,
+    date_to: str = None,
+    tz_offset: Optional[int] = None,
     sort_by: str = "started_at",
     sort_order: int = -1,
-    current_user: Any = Depends(get_current_user)
+    current_user: Any = Depends(get_current_user),
+    db: Any = Depends(get_db),
 ):
     """
     Get paginated and filtered search jobs for the history page.
+    Supports filtering by source ('all', 'manual', 'auto') and campaign_id.
     """
-    from app.db.database import get_db
-    def serialize_mongo_doc(doc: Any) -> Any:
-        from bson.objectid import ObjectId
-        if isinstance(doc, dict):
-            return {k: serialize_mongo_doc(v) for k, v in doc.items()}
-        elif isinstance(doc, list):
-            return [serialize_mongo_doc(i) for i in doc]
-        elif isinstance(doc, ObjectId):
-            return str(doc)
-        return doc
+    AUTO_JOB_OR = [
+        {"provider": "Auto LeadFinder"},
+        {"requested_provider": "Auto LeadFinder"},
+        {"source": "auto_leadfinder"},
+        {"is_auto_lead": True},
+    ]
 
     try:
-        db = get_db()
-        query = {"user_id": str(current_user.id)} if getattr(current_user, "role", "") != "ADMIN" else {}
+        base_user_query: Dict[str, Any] = (
+            {"user_id": str(current_user.id)}
+            if getattr(current_user, "role", "") != "ADMIN"
+            else {}
+        )
+
+        and_clauses: List[Dict[str, Any]] = []
+        if base_user_query:
+            and_clauses.append(base_user_query)
+
         if keyword:
-            query["$or"] = [
-                {"keyword": {"$regex": keyword, "$options": "i"}},
-                {"city": {"$regex": keyword, "$options": "i"}},
-                {"state": {"$regex": keyword, "$options": "i"}},
-            ]
+            and_clauses.append({
+                "$or": [
+                    {"keyword": {"$regex": keyword, "$options": "i"}},
+                    {"search_name": {"$regex": keyword, "$options": "i"}},
+                    {"campaign_name": {"$regex": keyword, "$options": "i"}},
+                    {"city": {"$regex": keyword, "$options": "i"}},
+                    {"state": {"$regex": keyword, "$options": "i"}},
+                    {"area": {"$regex": keyword, "$options": "i"}},
+                ]
+            })
         if status and status != "ALL":
-            query["status"] = status
+            and_clauses.append({"status": status})
+
+        if campaign_id and campaign_id.strip():
+            and_clauses.append({"campaign_id": campaign_id.strip()})
+
+        if date_from or date_to:
+            from datetime import timezone, timedelta
+            clamped_offset = max(-840, min(840, int(tz_offset))) if tz_offset is not None else 0
+            offset_delta = timedelta(minutes=clamped_offset)
+            date_filter: Dict[str, Any] = {}
+            if date_from:
+                try:
+                    dt_from = datetime.strptime(date_from.strip(), "%Y-%m-%d").replace(tzinfo=timezone.utc) + offset_delta
+                    date_filter["$gte"] = dt_from
+                except ValueError:
+                    pass
+            if date_to:
+                try:
+                    dt_to = datetime.strptime(date_to.strip(), "%Y-%m-%d").replace(hour=23, minute=59, second=59, microsecond=999999, tzinfo=timezone.utc) + offset_delta
+                    date_filter["$lte"] = dt_to
+                except ValueError:
+                    pass
+            if date_filter:
+                and_clauses.append({"created_at": date_filter})
+
+        normalized_source = (source or "").strip().lower()
+        if normalized_source in ("auto", "auto_leadfinder"):
+            and_clauses.append({"$or": AUTO_JOB_OR})
+        elif normalized_source == "manual":
+            and_clauses.append({"$nor": AUTO_JOB_OR})
+
+        if len(and_clauses) > 1:
+            query: Dict[str, Any] = {"$and": and_clauses}
+        elif len(and_clauses) == 1:
+            query = and_clauses[0]
+        else:
+            query = {}
 
         sort_field = sort_by if sort_by in ["keyword", "status", "total_leads", "duration_seconds", "started_at"] else "started_at"
         # If started_at doesn't exist for older records, fallback to created_at is handled by sorting
@@ -97,16 +157,66 @@ async def get_search_history(
         jobs = await cursor.to_list(limit)
         
         total_count = await db["search_jobs"].count_documents(query)
+
+        auto_query = (
+            {"$and": [base_user_query, {"$or": AUTO_JOB_OR}]}
+            if base_user_query
+            else {"$or": AUTO_JOB_OR}
+        )
+        all_user_count = await db["search_jobs"].count_documents(base_user_query)
+        auto_count = await db["search_jobs"].count_documents(auto_query)
+        manual_count = max(0, all_user_count - auto_count)
         
-        serialized_jobs = [serialize_mongo_doc(j) for j in jobs]
+        serialized_jobs = [_serialize_mongo_doc(j) for j in jobs]
+
+        # Enrich Auto LeadFinder jobs with live campaign status & target completion state
+        campaign_ids = list({
+            str(j.get("campaign_id")).strip()
+            for j in serialized_jobs
+            if j.get("campaign_id")
+        })
+        campaign_meta_map: Dict[str, Dict[str, Any]] = {}
+        if campaign_ids:
+            from bson.objectid import ObjectId
+            valid_oids = [ObjectId(cid) for cid in campaign_ids if ObjectId.is_valid(cid)]
+            if valid_oids:
+                runs_cursor = db["auto_leadfinder_runs"].find(
+                    {"_id": {"$in": valid_oids}},
+                    {"status": 1, "target_reached": 1, "daily_limit_target": 1, "total_collected": 1},
+                )
+                runs_list = await runs_cursor.to_list(length=len(valid_oids))
+                for r in runs_list:
+                    campaign_meta_map[str(r["_id"])] = {
+                        "campaign_status": str(r.get("status") or "").upper(),
+                        "campaign_target_reached": bool(r.get("target_reached", False)),
+                    }
         
-        # Ensure total_leads is populated from completed_leads if missing
+        # Ensure total_leads and lead_source are populated consistently
         for job in serialized_jobs:
             job["job_id"] = str(job.get("_id"))
             if "total_leads" not in job:
                 job["total_leads"] = job.get("completed_leads", job.get("accepted_leads", 0))
+            is_auto = (
+                str(job.get("provider") or "").strip().lower() == "auto leadfinder"
+                or str(job.get("requested_provider") or "").strip().lower() == "auto leadfinder"
+                or str(job.get("source") or "").strip().lower() == "auto_leadfinder"
+                or job.get("is_auto_lead") is True
+            )
+            job["lead_source"] = "auto_leadfinder" if is_auto else "manual"
+            cid = str(job.get("campaign_id") or "").strip()
+            if cid and cid in campaign_meta_map:
+                job["campaign_status"] = campaign_meta_map[cid]["campaign_status"]
+                job["campaign_target_reached"] = campaign_meta_map[cid]["campaign_target_reached"]
                 
-        return {"data": serialized_jobs, "total": total_count}
+        return {
+            "data": serialized_jobs,
+            "total": total_count,
+            "source_counts": {
+                "all": all_user_count,
+                "manual": manual_count,
+                "auto": auto_count,
+            },
+        }
     except Exception as e:
         raise HTTPException(
             status_code=500,

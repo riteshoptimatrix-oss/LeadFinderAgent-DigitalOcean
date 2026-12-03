@@ -9,6 +9,8 @@ class Token(BaseModel):
     role: str = "USER"
     tenant_id: Optional[str] = None
     is_platform_admin: bool = False
+    trial_status: str = "active"
+    is_account_locked: bool = False
 
 
 class TokenPayload(BaseModel):

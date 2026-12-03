@@ -440,6 +440,41 @@ async def delete_selected_user_schedules(
         )
 
 
+class RestoreSchedulesRequest(BaseModel):
+    restore_skipped_dates: bool = True
+    reset_completed_areas: bool = False
+
+
+@router.post("/schedules/restore")
+async def restore_schedules_endpoint(
+    payload: RestoreSchedulesRequest,
+    user_email: Optional[str] = Query(None),
+    current_user: UserInDB = Depends(require_kutch_tour_guide)
+) -> Any:
+    """
+    Restore skipped upcoming dates and/or reset completed areas without deleting run history.
+    """
+    try:
+        target_email = resolve_target_user_email(current_user, user_email)
+        from app.services.auto_leadfinder_service import restore_user_schedules
+        result = await restore_user_schedules(
+            user_email=target_email,
+            restore_skipped_dates=payload.restore_skipped_dates,
+            reset_completed_areas=payload.reset_completed_areas,
+        )
+        return {
+            "success": True,
+            "message": f"Schedules restored for {target_email}.",
+            "data": result,
+        }
+    except Exception as e:
+        logger.error(f"[AUTO_LEADFINDER_API] Failed to restore schedules: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to restore schedules: {str(e)}"
+        )
+
+
 @router.delete("/schedules/{schedule_id}")
 async def delete_single_user_schedule(
     schedule_id: str,

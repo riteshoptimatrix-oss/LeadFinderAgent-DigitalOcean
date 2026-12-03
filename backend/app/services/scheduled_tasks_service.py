@@ -864,6 +864,14 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
     lead_fail_count = len([s for s in lead_schedules if s.get("status") == "FAILED"])
     lead_cancel_count = len([s for s in lead_schedules if s.get("status") in ("CANCELLED", "DISABLED", "PAUSED")])
 
+    skipped_dates_count = len(auto_settings.get("skipped_schedule_dates") or []) if 'auto_settings' in locals() and auto_settings else 0
+    completed_areas_count = len(completed_keys) if 'completed_keys' in locals() else 0
+    remaining_areas_count = len(remaining_areas) if 'remaining_areas' in locals() else 0
+    all_areas_completed = bool(
+        'is_configured' in locals() and is_configured and 'is_active' in locals() and is_active
+        and len(discovered_areas) > 0 and remaining_areas_count == 0
+    )
+
     return {
         "success": True,
         "server_time_ist": now_ist.strftime("%d %b %Y, %I:%M:%S %p IST"),
@@ -876,6 +884,10 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
             "completed_runs": lead_comp_count,
             "failed_runs": lead_fail_count,
             "cancelled_runs": lead_cancel_count,
+            "skipped_dates_count": skipped_dates_count,
+            "completed_areas_count": completed_areas_count,
+            "remaining_areas_count": remaining_areas_count,
+            "all_areas_completed": all_areas_completed,
         },
         "tasks": tasks_output,
         "recent_history": history_items

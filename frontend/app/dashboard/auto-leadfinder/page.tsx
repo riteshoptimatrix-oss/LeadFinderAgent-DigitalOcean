@@ -224,7 +224,10 @@ export default function AutoLeadFinderPage() {
       }
       setIsActive(settingsResponse.is_active ?? true);
       setDailyLimit(settingsResponse.daily_limit ?? (isKutchUser ? 500 : 100));
-      setKeywordInput(settingsResponse.keyword || (isKutchUser ? 'Travel Agency' : ''));
+      const syncedKws = Array.isArray(settingsResponse.industry_keywords) && settingsResponse.industry_keywords.length > 1
+        ? settingsResponse.industry_keywords.join(', ')
+        : (settingsResponse.keyword || (isKutchUser ? 'Travel Agency' : ''));
+      setKeywordInput(syncedKws);
       setCountry(settingsResponse.country || 'India');
       setCountryCode(settingsResponse.country_code || 'IN');
       setState(settingsResponse.state || (isKutchUser ? 'Gujarat' : ''));
@@ -360,7 +363,11 @@ export default function AutoLeadFinderPage() {
 
   const handleSaveSettings = async () => {
     const trimmedCity = (city || '').trim();
-    const finalKeyword = (keywordInput || (isKutchUser ? 'Travel Agency' : '')).trim();
+    const parsedKeywords = (keywordInput || (isKutchUser ? 'Travel Agency' : ''))
+      .split(',')
+      .map((k) => k.trim())
+      .filter(Boolean);
+    const finalKeyword = parsedKeywords[0] || '';
     if (!isKutchUser && !trimmedCity) {
       toast.error('Please select a target Country, State, and City before saving.');
       return;
@@ -376,7 +383,7 @@ export default function AutoLeadFinderPage() {
         is_active: isActive,
         daily_limit: Math.max(Number(dailyLimit), 100),
         keyword: finalKeyword,
-        industry_keywords: [finalKeyword],
+        industry_keywords: parsedKeywords,
         country: (country || 'India').trim(),
         country_code: countryCode || 'IN',
         state: (state || '').trim(),
@@ -997,7 +1004,7 @@ export default function AutoLeadFinderPage() {
                         disabled={isKeywordFixed}
                         value={isKeywordFixed ? 'Travel Agency' : keywordInput}
                         onChange={(e) => setKeywordInput(e.target.value)}
-                        placeholder="e.g. Bakery &amp; Cake Shops, Doctors..."
+                        placeholder="e.g. Bakery &amp; Cake Shops, Doctors (comma-separated)..."
                         className={`w-full px-3 py-2 rounded-xl border text-xs font-medium transition-all outline-none ${
                           isKeywordFixed
                             ? 'border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed'

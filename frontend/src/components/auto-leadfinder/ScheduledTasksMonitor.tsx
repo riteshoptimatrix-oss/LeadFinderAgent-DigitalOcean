@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
+import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 import { toast } from 'sonner';
@@ -111,6 +112,7 @@ export default function ScheduledTasksMonitor({
     | null
   >(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
+  const [isRestoring, setIsRestoring] = useState<boolean>(false);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
   const deleteDialogRef = useRef<HTMLDialogElement>(null);
 
@@ -145,6 +147,10 @@ export default function ScheduledTasksMonitor({
 
   const schedules: ScheduledTaskItem[] = tasksData?.lead_schedules || [];
   const serverTime = tasksData?.server_time_ist || 'Loading server time...';
+  const summary = tasksData?.summary || {};
+  const skippedDatesCount = Number(summary.skipped_dates_count || 0);
+  const completedAreasCount = Number(summary.completed_areas_count || 0);
+  const allAreasCompleted = Boolean(summary.all_areas_completed);
 
   // Calculate live counters with complete status coverage (including Cancelled / Paused)
   const scheduledCount = schedules.filter((s) => s.status === 'SCHEDULED').length;
@@ -205,6 +211,27 @@ export default function ScheduledTasksMonitor({
       setSelectedIds(new Set());
     } else {
       setSelectedIds(new Set(selectableFiltered.map((item) => item.id)));
+    }
+  };
+
+  const handleRestoreSchedules = async (opts: { restore_skipped_dates?: boolean; reset_completed_areas?: boolean }) => {
+    setIsRestoring(true);
+    try {
+      await api.post('/auto-leadfinder/schedules/restore', opts, {
+        params: { user_email: userEmail },
+      });
+      toast.success(
+        opts.reset_completed_areas
+          ? 'Completed areas reset. All areas are back in the schedule queue.'
+          : 'Skipped upcoming dates restored.'
+      );
+      refetch();
+      onScheduleDeleted?.();
+    } catch (err: unknown) {
+      const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
+      toast.error(errorObj?.response?.data?.detail || errorObj?.message || 'Failed to restore schedules.');
+    } finally {
+      setIsRestoring(false);
     }
   };
 
@@ -373,6 +400,32 @@ export default function ScheduledTasksMonitor({
               <RotateCcw className={`w-3.5 h-3.5 ${isRefetching ? 'animate-spin' : ''}`} />
             </button>
 
+            {skippedDatesCount > 0 && (
+              <button
+                type="button"
+                disabled={isRestoring}
+                onClick={() => handleRestoreSchedules({ restore_skipped_dates: true, reset_completed_areas: false })}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 transition-colors cursor-pointer disabled:opacity-50"
+                title="Restore deleted upcoming schedule dates"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Restore Skipped ({skippedDatesCount})</span>
+              </button>
+            )}
+
+            {completedAreasCount > 0 && (
+              <button
+                type="button"
+                disabled={isRestoring}
+                onClick={() => handleRestoreSchedules({ restore_skipped_dates: false, reset_completed_areas: true })}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold bg-slate-50/80 hover:bg-slate-100 border border-slate-200/80 text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                title="Allow completed areas to be scheduled again"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
+                <span>Reset Completed ({completedAreasCount})</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setDeleteTarget({ mode: 'all' })}
@@ -480,6 +533,32 @@ export default function ScheduledTasksMonitor({
           )}
         </div>
       </div>
+
+      {/* All-Areas-Completed Banner */}
+      {allAreasCompleted && (
+        <div className="bg-blue-50/70 border border-blue-200/80 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-4 h-4" />
+            </div>
+            <div>
+              <h4 className="text-xs sm:text-sm font-bold text-slate-900">All discovered areas have been completed</h4>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Every area in your current queue has finished. Reset completed areas to re-run them, or configure a new target city.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={isRestoring}
+            onClick={() => handleRestoreSchedules({ restore_skipped_dates: true, reset_completed_areas: true })}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-all cursor-pointer shrink-0 disabled:opacity-50"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset Completed Areas</span>
+          </button>
+        </div>
+      )}
 
       {/* Prominent banner if automation is disabled/paused */}
       {schedules.some((s) => s.status === 'DISABLED' || s.id === 'disabled_automation_notice') && (
@@ -678,6 +757,16 @@ export default function ScheduledTasksMonitor({
                       {isRunning ? 'Started At: ' : item.is_upcoming ? 'Planned Run: ' : 'Executed At: '}
                       <strong className="text-slate-700">{item.scheduled_date_time || item.created_at}</strong>
                     </span>
+                    {!item.is_upcoming && receivedLeads > 0 && (
+                      <Link
+                        href={`/dashboard/leads?is_auto_lead=auto${item.city ? `&city=${encodeURIComponent(item.city)}` : ''}`}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 transition-colors"
+                        title="View collected leads in Leads directory"
+                      >
+                        <span>View Leads</span>
+                        <ArrowUpRight className="w-3 h-3" />
+                      </Link>
+                    )}
                     {isRunning && !item.is_upcoming && (
                       <button
                         type="button"

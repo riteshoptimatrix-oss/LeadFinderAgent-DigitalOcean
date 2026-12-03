@@ -843,6 +843,42 @@ async def stop_running_schedule(
     }
 
 
+async def restore_user_schedules(
+    user_email: str,
+    restore_skipped_dates: bool = True,
+    reset_completed_areas: bool = False,
+    db = None,
+) -> Dict[str, Any]:
+    """Restore skipped upcoming schedule dates and/or reset completed areas without deleting run history."""
+    if db is None:
+        db = get_raw_database()
+    if db is None:
+        raise RuntimeError("Database unavailable")
+
+    clean_email = user_email.strip().lower()
+    await get_or_create_settings(user_email=clean_email, db=db)
+    update_fields: Dict[str, Any] = {"updated_at": datetime.now(timezone.utc)}
+    if restore_skipped_dates:
+        update_fields["skipped_schedule_dates"] = []
+    if reset_completed_areas:
+        update_fields["completed_areas"] = []
+        update_fields["current_area_index"] = 0
+
+    await db["auto_leadfinder_settings"].update_one(
+        {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
+        {"$set": update_fields},
+    )
+    logger.info(
+        f"[AUTO_LEADFINDER] Restored schedules for {clean_email} "
+        f"(skipped_dates={restore_skipped_dates}, completed_areas={reset_completed_areas})"
+    )
+    return {
+        "user_email": clean_email,
+        "restored_skipped_dates": restore_skipped_dates,
+        "reset_completed_areas": reset_completed_areas,
+    }
+
+
 async def get_kpi_stats(user_email: Optional[str] = None, db = None) -> Dict[str, Any]:
     """Compute KPI metrics, coverage progress, status, and stats for a specific user."""
     if db is None:

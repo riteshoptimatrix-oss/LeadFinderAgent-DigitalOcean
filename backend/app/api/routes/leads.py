@@ -299,6 +299,114 @@ def _apply_ownership_visibility_filter(query: dict, current_user: UserInDB) -> d
     return query
 
 
+_VALID_LIFECYCLES = ["discovered", "enriched", "qualified", "contacted", "excluded"]
+_NO_EXPLICIT_LIFECYCLE = {"lifecycle_status": {"$nin": _VALID_LIFECYCLES}}
+_PLACEHOLDER_CONTACT_LIST = [None, "", "N/A", "n/a", "None", "null", "-"]
+_HAS_PHONE_CLAUSE = {
+    "$or": [
+        {"phone": {"$nin": _PLACEHOLDER_CONTACT_LIST}},
+        {"primary_phone": {"$nin": _PLACEHOLDER_CONTACT_LIST}},
+        {"phones.0": {"$exists": True}},
+    ]
+}
+_HAS_EMAIL_CLAUSE = {
+    "$or": [
+        {"email": {"$nin": _PLACEHOLDER_CONTACT_LIST}},
+        {"primary_email": {"$nin": _PLACEHOLDER_CONTACT_LIST}},
+        {"emails.0": {"$exists": True}},
+    ]
+}
+_HAS_CONTACT_CLAUSE = {"$or": _HAS_PHONE_CLAUSE["$or"] + _HAS_EMAIL_CLAUSE["$or"]}
+_EXCLUDED_DERIVED = {
+    "$or": [
+        {"status": {"$regex": "^(excluded|archived|spam|invalid)$", "$options": "i"}},
+        {"pipeline_stage": {"$regex": "^(lost|archived)$", "$options": "i"}},
+    ]
+}
+_CONTACTED_DERIVED = {
+    "$or": [
+        {"last_contacted_at": {"$nin": [None, ""]}},
+        {
+            "pipeline_stage": {
+                "$regex": "^(email sent|whatsapp sent|follow-up scheduled|meeting scheduled|proposal sent|negotiation|won)$",
+                "$options": "i",
+            }
+        },
+    ]
+}
+_QUALIFIED_DERIVED = {
+    "$and": [
+        {
+            "$or": [
+                {"ai_score": {"$gte": 60}},
+                {"lead_score": {"$gte": 60}},
+                {"ai_analysis.ai_score": {"$gte": 60}},
+                {"ai_analysis.lead_score": {"$gte": 60}},
+            ]
+        },
+        _HAS_CONTACT_CLAUSE,
+    ]
+}
+_ENRICHED_DERIVED = {
+    "$or": _HAS_EMAIL_CLAUSE["$or"]
+    + [
+        {
+            "ai_analysis.analysis_status": {
+                "$regex": "^(completed|complete|done|success|succeeded)$",
+                "$options": "i",
+            }
+        },
+        {
+            "ai_analysis.status": {
+                "$regex": "^(completed|complete|done|success|succeeded)$",
+                "$options": "i",
+            }
+        },
+    ]
+}
+
+
+def build_lifecycle_status_clause(ls_val: str) -> Dict[str, Any]:
+    """
+    Build a MongoDB filter matching both explicitly persisted lifecycle_status
+    values and dynamically derived stages from normalize_lead_document().
+    """
+    stage = (ls_val or "").strip().lower()
+    explicit_match = {"lifecycle_status": {"$regex": f"^{re.escape(stage)}$", "$options": "i"}}
+
+    if stage == "excluded":
+        derived_match = {"$and": [_NO_EXPLICIT_LIFECYCLE, _EXCLUDED_DERIVED]}
+    elif stage == "contacted":
+        derived_match = {"$and": [_NO_EXPLICIT_LIFECYCLE, {"$nor": [_EXCLUDED_DERIVED]}, _CONTACTED_DERIVED]}
+    elif stage == "qualified":
+        derived_match = {
+            "$and": [
+                _NO_EXPLICIT_LIFECYCLE,
+                {"$nor": [_EXCLUDED_DERIVED, _CONTACTED_DERIVED]},
+                _QUALIFIED_DERIVED,
+            ]
+        }
+    elif stage == "enriched":
+        derived_match = {
+            "$and": [
+                _NO_EXPLICIT_LIFECYCLE,
+                {"$nor": [_EXCLUDED_DERIVED, _CONTACTED_DERIVED, _QUALIFIED_DERIVED]},
+                _ENRICHED_DERIVED,
+            ]
+        }
+    elif stage == "discovered":
+        derived_match = {
+            "$and": [
+                _NO_EXPLICIT_LIFECYCLE,
+                {"$nor": [_EXCLUDED_DERIVED, _CONTACTED_DERIVED, _QUALIFIED_DERIVED, _ENRICHED_DERIVED]},
+            ]
+        }
+    else:
+        return explicit_match
+
+    return {"$or": [explicit_match, derived_match]}
+
+
 def build_lead_filters(
     search_term: Optional[str] = None,
     job_id: Optional[str] = None,
@@ -529,9 +637,6 @@ def build_lead_filters(
             ]
         })
 
-    if filter_clauses:
-        query["$and"] = filter_clauses
-
     if visibility:
         query["visibility"] = visibility
 
@@ -573,25 +678,19 @@ def build_lead_filters(
 
     if lifecycle_status and lifecycle_status != "ALL" and lifecycle_status.strip():
         ls_val = lifecycle_status.strip().lower()
-        if ls_val == "discovered":
-            filter_clauses.append({
-                "$or": [
-                    {"lifecycle_status": "discovered"},
-                    {"lifecycle_status": {"$exists": False}},
-                    {"lifecycle_status": None},
-                    {"lifecycle_status": ""},
-                ]
-            })
-        else:
-            query["lifecycle_status"] = ls_val
+        if ls_val != "all":
+            filter_clauses.append(build_lifecycle_status_clause(ls_val))
 
     if is_duplicate is True:
         query["is_duplicate"] = True
     elif is_duplicate is False:
         query["is_duplicate"] = {"$ne": True}
 
-    if filter_clauses and "$and" not in query:
-        query["$and"] = filter_clauses
+    if filter_clauses:
+        if "$and" in query:
+            query["$and"].extend(filter_clauses)
+        else:
+            query["$and"] = filter_clauses
 
     return query
 
@@ -890,23 +989,11 @@ async def get_leads_summary(
         {
             "$facet": {
                 "total": [{"$count": "count"}],
-                "discovered": [
-                    {
-                        "$match": {
-                            "$or": [
-                                {"lifecycle_status": "discovered"},
-                                {"lifecycle_status": {"$exists": False}},
-                                {"lifecycle_status": None},
-                                {"lifecycle_status": ""},
-                            ]
-                        }
-                    },
-                    {"$count": "count"},
-                ],
-                "enriched": [{"$match": {"lifecycle_status": "enriched"}}, {"$count": "count"}],
-                "qualified": [{"$match": {"lifecycle_status": "qualified"}}, {"$count": "count"}],
-                "contacted": [{"$match": {"lifecycle_status": "contacted"}}, {"$count": "count"}],
-                "excluded": [{"$match": {"lifecycle_status": "excluded"}}, {"$count": "count"}],
+                "discovered": [{"$match": build_lifecycle_status_clause("discovered")}, {"$count": "count"}],
+                "enriched": [{"$match": build_lifecycle_status_clause("enriched")}, {"$count": "count"}],
+                "qualified": [{"$match": build_lifecycle_status_clause("qualified")}, {"$count": "count"}],
+                "contacted": [{"$match": build_lifecycle_status_clause("contacted")}, {"$count": "count"}],
+                "excluded": [{"$match": build_lifecycle_status_clause("excluded")}, {"$count": "count"}],
                 "duplicates": [{"$match": {"is_duplicate": True}}, {"$count": "count"}],
             }
         },
@@ -1125,7 +1212,7 @@ async def export_leads(
         raise HTTPException(status_code=403, detail="Viewers do not have permission to export leads.")
 
     query: dict = {}
-    if current_user.role != "ADMIN":
+    if role_val != "ADMIN":
         query["$and"] = [
             {
                 "$or": [
@@ -1142,26 +1229,25 @@ async def export_leads(
             query["_id"] = {"$in": oid_list}
     if lifecycle_status and lifecycle_status != "ALL":
         ls_val = lifecycle_status.strip().lower()
-        if ls_val == "discovered":
-            query.setdefault("$and", []).append({
-                "$or": [
-                    {"lifecycle_status": "discovered"},
-                    {"lifecycle_status": {"$exists": False}},
-                    {"lifecycle_status": None},
-                ]
-            })
-        else:
-            query["lifecycle_status"] = ls_val
+        if ls_val != "all":
+            query.setdefault("$and", []).append(build_lifecycle_status_clause(ls_val))
 
     cursor = db["leads"].find(query)
     leads = await cursor.to_list(length=10000 if role_val in ("ADMIN", "MANAGER") else 1000)
 
     # Fetch job keywords to populate Category column with module name
-    job_ids = list(set(
-        lead.get("job_id") or lead.get("search_job_id") or lead.get("source_job_id")
-        for lead in leads if (lead.get("job_id") or lead.get("search_job_id") or lead.get("source_job_id"))
-    ))
-    jobs = await db["search_jobs"].find({"_id": {"$in": [ObjectId(jid) for jid in job_ids if ObjectId.is_valid(jid)]}}).to_list(length=None)
+    raw_job_ids = [
+        str(jid)
+        for lead in leads
+        for jid in [lead.get("job_id") or lead.get("search_job_id") or lead.get("source_job_id")]
+        if jid and isinstance(jid, (str, ObjectId))
+    ]
+    valid_job_oids = [ObjectId(jid) for jid in set(raw_job_ids) if ObjectId.is_valid(jid)]
+    jobs = (
+        await db["search_jobs"].find({"_id": {"$in": valid_job_oids}}).to_list(length=None)
+        if valid_job_oids
+        else []
+    )
     job_keywords = {str(job["_id"]): job.get("keyword", "") for job in jobs}
 
     export_column_defs = [
@@ -1215,53 +1301,73 @@ async def export_leads(
         return str(val)[:16]
 
     def _build_row(lead: dict) -> list:
-        normalized, _ = build_lead_response(lead)
-        job_id = str(lead.get("job_id") or lead.get("search_job_id") or lead.get("source_job_id") or "")
-        module_name = (
-            job_keywords.get(job_id)
-            or lead.get("search_keyword")
-            or lead.get("category")
-            or "Uncategorized"
-        )
-        source_val = lead.get("source") or ("Auto LeadFinder" if lead.get("is_auto_lead") else "Google Maps / Search")
-        ai_meta = lead.get("ai_analysis") if isinstance(lead.get("ai_analysis"), dict) else {}
-        social_raw = ai_meta.get("social_links") or lead.get("social_links") or {}
-        social_vals = [str(v).strip() for v in social_raw.values() if isinstance(v, str) and v.strip()] if isinstance(social_raw, dict) else []
-        ai_status_val = str(ai_meta.get("analysis_status") or ai_meta.get("status") or ("Completed" if (normalized.ai_score or normalized.lead_score) else "Not Analyzed"))
-        ai_summary_val = str(ai_meta.get("executive_summary") or ai_meta.get("summary") or "")
-        row_values = {
-            "name": normalized.name or normalized.business_name or "",
-            "category": module_name,
-            "search_keyword": lead.get("search_keyword") or job_keywords.get(job_id) or "",
-            "lifecycle_status": (normalized.lifecycle_status or "discovered").title(),
-            "source": source_val,
-            "collected_at": _fmt_dt(normalized.collected_at or normalized.created_at),
-            "last_verified_at": _fmt_dt(normalized.last_verified_at),
-            "phone": normalized.primary_phone or normalized.phone or "",
-            "all_phones": ", ".join(normalized.all_phones or []),
-            "whatsapp_number": normalized.whatsapp_number or normalized.primary_phone or normalized.phone or "",
-            "email": normalized.primary_email or normalized.email or "",
-            "all_emails": ", ".join(normalized.all_emails or []),
-            "website": normalized.website or "",
-            "social_links": ", ".join(social_vals),
-            "google_rating": normalized.google_rating if normalized.google_rating is not None else "",
-            "review_count": normalized.review_count if normalized.review_count is not None else "",
-            "completeness_score": normalized.completeness_score or 0,
-            "ai_score": normalized.ai_score or normalized.lead_score or 0,
-            "ai_status": ai_status_val,
-            "ai_summary": ai_summary_val,
-            "next_action": normalized.next_action or "",
-            "is_duplicate": f"Duplicate ({normalized.duplicate_reason or 'matched'})" if normalized.is_duplicate else "Unique",
-            "assigned_user_email": normalized.assigned_user_email or "Unassigned",
-            "country": normalized.country or (lead.get("website_information") or {}).get("country") or "",
-            "state": normalized.state or "",
-            "district": lead.get("district") or lead.get("auto_scraped_district") or "",
-            "city": normalized.city or "",
-            "area": lead.get("area") or lead.get("auto_scraped_area") or "",
-            "address": normalized.address or "",
-            "google_maps_url": normalized.google_maps_url or "",
-        }
-        return [row_values[key] for key, _ in active_cols]
+        try:
+            normalized, _ = build_lead_response(lead, logger=logger)
+            job_id = str(lead.get("job_id") or lead.get("search_job_id") or lead.get("source_job_id") or "")
+            module_name = (
+                job_keywords.get(job_id)
+                or lead.get("search_keyword")
+                or lead.get("category")
+                or "Uncategorized"
+            )
+            source_val = lead.get("source") or ("Auto LeadFinder" if lead.get("is_auto_lead") else "Google Maps / Search")
+            ai_meta = lead.get("ai_analysis") if isinstance(lead.get("ai_analysis"), dict) else {}
+            social_raw = ai_meta.get("social_links") or lead.get("social_links") or {}
+            social_vals = [str(v).strip() for v in social_raw.values() if isinstance(v, str) and v.strip()] if isinstance(social_raw, dict) else []
+            ai_status_val = str(ai_meta.get("analysis_status") or ai_meta.get("status") or ("Completed" if (normalized.ai_score or normalized.lead_score) else "Not Analyzed"))
+            ai_summary_val = str(ai_meta.get("executive_summary") or ai_meta.get("summary") or "")
+            website_info = lead.get("website_information") if isinstance(lead.get("website_information"), dict) else {}
+            row_values = {
+                "name": normalized.name or normalized.business_name or "",
+                "category": module_name,
+                "search_keyword": lead.get("search_keyword") or job_keywords.get(job_id) or "",
+                "lifecycle_status": str(normalized.lifecycle_status or "discovered").title(),
+                "source": source_val,
+                "collected_at": _fmt_dt(normalized.collected_at or normalized.created_at),
+                "last_verified_at": _fmt_dt(normalized.last_verified_at),
+                "phone": normalized.primary_phone or normalized.phone or "",
+                "all_phones": ", ".join(str(p) for p in (normalized.all_phones or []) if p),
+                "whatsapp_number": normalized.whatsapp_number or normalized.primary_phone or normalized.phone or "",
+                "email": normalized.primary_email or normalized.email or "",
+                "all_emails": ", ".join(str(e) for e in (normalized.all_emails or []) if e),
+                "website": normalized.website or "",
+                "social_links": ", ".join(social_vals),
+                "google_rating": normalized.google_rating if normalized.google_rating is not None else "",
+                "review_count": normalized.review_count if normalized.review_count is not None else "",
+                "completeness_score": normalized.completeness_score or 0,
+                "ai_score": normalized.ai_score or normalized.lead_score or 0,
+                "ai_status": ai_status_val,
+                "ai_summary": ai_summary_val,
+                "next_action": normalized.next_action or "",
+                "is_duplicate": f"Duplicate ({normalized.duplicate_reason or 'matched'})" if normalized.is_duplicate else "Unique",
+                "assigned_user_email": normalized.assigned_user_email or "Unassigned",
+                "country": normalized.country or website_info.get("country") or "",
+                "state": normalized.state or "",
+                "district": lead.get("district") or lead.get("auto_scraped_district") or "",
+                "city": normalized.city or "",
+                "area": lead.get("area") or lead.get("auto_scraped_area") or "",
+                "address": normalized.address or "",
+                "google_maps_url": normalized.google_maps_url or "",
+            }
+            return [row_values.get(key, "") for key, _ in active_cols]
+        except Exception as row_err:
+            logger.warning(f"[LEADS_EXPORT] Fallback row for lead {lead.get('_id')}: {row_err}")
+            fallback_values = {
+                "name": str(lead.get("name") or lead.get("business_name") or ""),
+                "category": str(lead.get("category") or lead.get("search_keyword") or "Uncategorized"),
+                "search_keyword": str(lead.get("search_keyword") or ""),
+                "lifecycle_status": str(lead.get("lifecycle_status") or "discovered").title(),
+                "source": str(lead.get("source") or ""),
+                "collected_at": _fmt_dt(lead.get("created_at")),
+                "phone": str(lead.get("phone") or lead.get("primary_phone") or ""),
+                "email": str(lead.get("email") or lead.get("primary_email") or ""),
+                "website": str(lead.get("website") or ""),
+                "country": str(lead.get("country") or ""),
+                "state": str(lead.get("state") or ""),
+                "city": str(lead.get("city") or ""),
+                "address": str(lead.get("address") or ""),
+            }
+            return [fallback_values.get(key, "") for key, _ in active_cols]
     
     if format.lower() == "csv":
         import csv
@@ -1276,7 +1382,7 @@ async def export_leads(
         response_headers = {
             "Content-Disposition": "attachment; filename=leads.csv"
         }
-        return Response(content=content, media_type="text/csv", headers=response_headers)
+        return Response(content=content, media_type="text/csv; charset=utf-8", headers=response_headers)
         
     else:  # excel / xlsx / xls
         wb = openpyxl.Workbook()
@@ -1693,11 +1799,18 @@ async def export_and_delete_leads(
     total_count = len(leads)
     
     # Fetch job keywords to populate Category column with module name
-    job_ids = list(set(
-        lead.get("job_id") or lead.get("search_job_id") or lead.get("source_job_id")
-        for lead in leads if (lead.get("job_id") or lead.get("search_job_id") or lead.get("source_job_id"))
-    ))
-    jobs = await db["search_jobs"].find({"_id": {"$in": [ObjectId(jid) for jid in job_ids if ObjectId.is_valid(jid)]}}).to_list(length=None)
+    raw_job_ids = [
+        str(jid)
+        for lead in leads
+        for jid in [lead.get("job_id") or lead.get("search_job_id") or lead.get("source_job_id")]
+        if jid and isinstance(jid, (str, ObjectId))
+    ]
+    valid_job_oids = [ObjectId(jid) for jid in set(raw_job_ids) if ObjectId.is_valid(jid)]
+    jobs = (
+        await db["search_jobs"].find({"_id": {"$in": valid_job_oids}}).to_list(length=None)
+        if valid_job_oids
+        else []
+    )
     job_keywords = {str(job["_id"]): job.get("keyword", "") for job in jobs}
     
     # 2. Create backup folder if missing

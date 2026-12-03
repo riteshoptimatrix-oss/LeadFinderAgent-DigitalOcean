@@ -35,7 +35,7 @@ async def generate_content(payload: GenerateContentRequest):
             return GenerateContentResponse(
                 success=False,
                 response=None,
-                error="Extraction failed: Empty response received from Gemini."
+                error="Extraction failed: Empty response received from OptiAI."
             )
 
         return GenerateContentResponse(
@@ -49,7 +49,7 @@ async def generate_content(payload: GenerateContentRequest):
         return GenerateContentResponse(
             success=False,
             response=None,
-            error="Gemini timed out while generating content. Please try again."
+            error="Opti AI timed out while generating content. Please try again."
         )
     except Exception as e:
         logger.error(f"Error during content generation: {e}", exc_info=True)
@@ -63,7 +63,7 @@ async def generate_content(payload: GenerateContentRequest):
 @router.post("/modify", response_model=ModifyContentResponse)
 async def modify_content(payload: ModifyContentRequest):
     """
-    Modify previously generated content based on user changes using Playwright Chromium + Gemini Web.
+    Modify previously generated content based on user changes using Playwright Chromium + OptiAI Web.
     """
     existing_response = payload.response.strip()
     user_query = payload.user_query.strip()
@@ -88,7 +88,7 @@ async def modify_content(payload: ModifyContentRequest):
             return ModifyContentResponse(
                 success=False,
                 response=None,
-                error="Modification failed: Empty response received from Gemini."
+                error="Modification failed: Empty response received from OptiAI."
             )
 
         return ModifyContentResponse(
@@ -102,7 +102,7 @@ async def modify_content(payload: ModifyContentRequest):
         return ModifyContentResponse(
             success=False,
             response=None,
-            error="Gemini timed out while modifying content. Please try again."
+            error="OptiAI timed out while modifying content. Please try again."
         )
     except Exception as e:
         logger.error(f"Error during content modification: {e}", exc_info=True)
@@ -137,7 +137,7 @@ async def start_browser_session(payload: Optional[SessionStartRequest] = None):
 @router.get("/session/status", response_model=SessionStatusResponse)
 async def get_browser_session_status():
     """
-    Check the current status of the Playwright Chromium browser session and Gemini authentication.
+    Check the current status of the Playwright Chromium browser session and OptiAI authentication.
     """
     try:
         status_info = await gemini_service.get_status()

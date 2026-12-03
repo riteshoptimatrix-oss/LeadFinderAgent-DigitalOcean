@@ -186,6 +186,7 @@ export default function Sidebar() {
         },
         ...(hasWhatsAppAccess ? [{
           name: 'WhatsApp Automation',
+          status: 'Coming Soon',
           href: '/dashboard/whatsapp-ai',
           icon: WhatsAppIcon,
           badgeBox: {

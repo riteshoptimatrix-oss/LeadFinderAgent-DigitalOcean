@@ -340,14 +340,12 @@ export default function AutoLeadFinderPage() {
   };
 
   const handleToggleAutomation = async (newVal: boolean) => {
+    const prevVal = isActive;
     setIsActive(newVal);
     try {
       await api.put(
         '/auto-leadfinder/settings',
-        {
-          is_active: newVal,
-          is_configured: true,
-        },
+        { is_active: newVal },
         { params: { user_email: effectiveEmail } }
       );
       toast.success(newVal ? 'Daily automation ENABLED' : 'Daily automation PAUSED / DISABLED');
@@ -355,6 +353,7 @@ export default function AutoLeadFinderPage() {
       await queryClient.invalidateQueries({ queryKey: ['scheduled-tasks-live-monitor', effectiveEmail] });
       refetchSettings();
     } catch {
+      setIsActive(prevVal);
       toast.error('Failed to update automation status.');
     }
   };

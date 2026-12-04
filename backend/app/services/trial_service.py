@@ -186,7 +186,7 @@ async def enforce_user_trial_status(
     if not user_doc:
         return user_doc
 
-    if is_trial_exempt_user(user_doc):
+    if is_trial_exempt_user(user_doc) or str(user_doc.get("access_mode") or "").strip().lower() == "full_access":
         if not user_doc.get("trial_status"):
             user_doc["trial_status"] = TRIAL_STATUS_UNLOCKED
         return user_doc
@@ -251,7 +251,7 @@ def compute_trial_metadata(
     else:
         get_val = lambda k, d=None: getattr(user_doc, k, d)
 
-    if is_trial_exempt_user(user_doc):
+    if is_trial_exempt_user(user_doc) or str(get_val("access_mode") or "").strip().lower() == "full_access":
         return {
             "trial_status": TRIAL_STATUS_UNLOCKED,
             "trial_start_at": None,

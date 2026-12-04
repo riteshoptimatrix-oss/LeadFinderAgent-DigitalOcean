@@ -274,6 +274,10 @@ def serialize_admin_user_record(
     user["locked_by"] = trial_meta["locked_by"]
     user["lock_reason"] = trial_meta["lock_reason"]
 
+    from app.services.credit_service import compute_credit_metadata
+    credit_meta = compute_credit_metadata(user)
+    user.update(credit_meta)
+
     return user
 
 

@@ -697,6 +697,25 @@ async def optiai_generate_template(
     if not topic:
         raise HTTPException(status_code=400, detail="Goal / Topic cannot be empty.")
 
+    from app.services.credit_service import (
+        FEATURE_EMAIL_AI_TEMPLATE,
+        refund_credits,
+    )
+    from app.services.credit_pricing_service import consume_credits_for_feature
+    import uuid
+
+    uid = str(current_user.id)
+    idem_key = f"email_ai_tpl_gen:{uid}:{uuid.uuid4().hex}"
+    deducted_res = await consume_credits_for_feature(
+        db,
+        user_id=uid,
+        feature_key=FEATURE_EMAIL_AI_TEMPLATE,
+        quantity=1,
+        idempotency_key=idem_key,
+        metadata={"action": "optiai_generate_template", "topic_preview": topic[:80]},
+    )
+    deducted_amt = deducted_res.get("deducted", 0)
+
     identity = await _resolve_user_sender_identity(db, current_user)
     try:
         generated = await gemini_service.generate_email_template(
@@ -706,8 +725,12 @@ async def optiai_generate_template(
             open_visible=payload.open_browser,
         )
     except TimeoutError as te:
+        if deducted_amt > 0:
+            await refund_credits(db, user_id=uid, amount=deducted_amt, feature_name=FEATURE_EMAIL_AI_TEMPLATE, idempotency_key=idem_key, reason="OptiAI timed out")
         raise HTTPException(status_code=504, detail="OptiAI timed out while generating the template. Please ensure you are signed in and try again.") from te
     except Exception as ex:
+        if deducted_amt > 0:
+            await refund_credits(db, user_id=uid, amount=deducted_amt, feature_name=FEATURE_EMAIL_AI_TEMPLATE, idempotency_key=idem_key, reason=f"OptiAI generation failed: {str(ex)}")
         logger.error(f"[OptiAI-Template] Generate failed: {ex}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"OptiAI generation failed: {str(ex)}") from ex
 
@@ -846,6 +869,26 @@ async def optiai_edit_template(
         or (existing.get("body_text") or "").strip()
     )
 
+    from app.services.credit_service import (
+        FEATURE_EMAIL_AI_TEMPLATE,
+        refund_credits,
+    )
+    from app.services.credit_pricing_service import consume_credits_for_feature
+    import uuid
+
+    uid = str(current_user.id)
+    idem_key = f"email_ai_tpl_edit:{uid}:{uuid.uuid4().hex}"
+    deducted_res = await consume_credits_for_feature(
+        db,
+        user_id=uid,
+        feature_key=FEATURE_EMAIL_AI_TEMPLATE,
+        quantity=1,
+        operation_id=str(oid),
+        idempotency_key=idem_key,
+        metadata={"action": "optiai_edit_template", "template_id": str(oid)},
+    )
+    deducted_amt = deducted_res.get("deducted", 0)
+
     try:
         if current_body:
             edited = await gemini_service.modify_email_template(
@@ -864,8 +907,12 @@ async def optiai_edit_template(
                 open_visible=payload.open_browser,
             )
     except TimeoutError as te:
+        if deducted_amt > 0:
+            await refund_credits(db, user_id=uid, amount=deducted_amt, feature_name=FEATURE_EMAIL_AI_TEMPLATE, operation_id=str(oid), idempotency_key=idem_key, reason="OptiAI timed out")
         raise HTTPException(status_code=504, detail="OptiAI timed out while modifying the template. Please try again.") from te
     except Exception as ex:
+        if deducted_amt > 0:
+            await refund_credits(db, user_id=uid, amount=deducted_amt, feature_name=FEATURE_EMAIL_AI_TEMPLATE, operation_id=str(oid), idempotency_key=idem_key, reason=f"OptiAI edit failed: {str(ex)}")
         logger.error(f"[OptiAI-Template] Edit failed: {ex}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"OptiAI edit failed: {str(ex)}") from ex
 
@@ -1039,7 +1086,25 @@ async def send_template_test_email(
     public_base = get_tracking_base_url()
     tracked_html = apply_email_tracking(body_html, tracking_id, open_tracking=True, click_tracking=False, base_url=public_base)
 
-    # 4. Dispatch via worker in executor
+    # 4. Deduct dynamic email send credit & dispatch via worker in executor
+    from app.services.credit_service import (
+        FEATURE_EMAIL_SEND,
+        refund_credits,
+    )
+    from app.services.credit_pricing_service import consume_credits_for_feature
+
+    test_idem_key = f"email_test:{uid_str}:{tracking_id}"
+    deducted_res = await consume_credits_for_feature(
+        db,
+        user_id=uid_str,
+        feature_key=FEATURE_EMAIL_SEND,
+        quantity=1,
+        operation_id=tracking_id,
+        idempotency_key=test_idem_key,
+        metadata={"action": "template_test_send", "to_email": to_email},
+    )
+    deducted_amt = deducted_res.get("deducted", 0)
+
     worker = EmailAIQueueWorker(db)
     loop = asyncio.get_running_loop()
     try:
@@ -1054,6 +1119,16 @@ async def send_template_test_email(
             message_id,
         )
     except Exception as exc:
+        if deducted_amt > 0:
+            await refund_credits(
+                db,
+                user_id=uid_str,
+                amount=deducted_amt,
+                feature_name=FEATURE_EMAIL_SEND,
+                operation_id=tracking_id,
+                idempotency_key=test_idem_key,
+                reason=f"SMTP dispatch failed: {str(exc)}",
+            )
         err_msg = str(exc)
         logger.error(f"[EmailAI-TemplateTest] Dispatch failed to {to_email}: {err_msg}")
         raise HTTPException(status_code=400, detail=f"SMTP dispatch failed: {err_msg}")
@@ -1195,18 +1270,50 @@ async def create_campaign(
     if not campaign.info or not campaign.info.name or not campaign.info.name.strip():
         raise HTTPException(status_code=400, detail="Step 3 Validation Failed: Campaign name is required.")
 
+    from app.services.credit_service import (
+        FEATURE_EMAIL_SEND,
+        refund_credits,
+    )
+    from app.services.credit_pricing_service import consume_credits_for_feature
+    import uuid
+
+    uid_str = str(current_user.id)
+    email_count = len(campaign.target_leads)
+    camp_idem_key = f"email_ai_camp:{uid_str}:{uuid.uuid4().hex}"
+    deducted_res = await consume_credits_for_feature(
+        db,
+        user_id=uid_str,
+        feature_key=FEATURE_EMAIL_SEND,
+        quantity=email_count,
+        idempotency_key=camp_idem_key,
+        metadata={"campaign_name": campaign.info.name, "total_emails": email_count},
+    )
+    deducted_amt = deducted_res.get("deducted", 0)
+    unit_cost_used = deducted_res.get("unit_credit_cost", 1)
+
     new_campaign = campaign.model_dump()
-    new_campaign["user_id"] = str(current_user.id)
+    new_campaign["user_id"] = uid_str
     new_campaign["name"] = campaign.info.name
     new_campaign["created_at"] = datetime.now(timezone.utc)
     new_campaign["updated_at"] = datetime.now(timezone.utc)
     new_campaign["status"] = "QUEUED"
     new_campaign["leads_processed"] = []
     new_campaign["logs"] = []
+    new_campaign["credits_reserved"] = deducted_amt
+    new_campaign["credit_unit_cost"] = unit_cost_used
 
     try:
         result = await db["email_ai_campaigns"].insert_one(new_campaign)
     except Exception as e:
+        if deducted_amt > 0:
+            await refund_credits(
+                db,
+                user_id=uid_str,
+                amount=deducted_amt,
+                feature_name=FEATURE_EMAIL_SEND,
+                idempotency_key=camp_idem_key,
+                reason=f"Campaign persistence failed: {str(e)}",
+            )
         logger.error(f"[EmailAI] create_campaign failed to persist campaign: {e}")
         raise HTTPException(status_code=500, detail="Failed to persist campaign. Please try again.")
 
@@ -1282,6 +1389,27 @@ async def control_campaign(
             }
         )
         cancelled_jobs = cancel_result.modified_count
+        if cancelled_jobs > 0:
+            from app.services.credit_service import (
+                CREDIT_COST_EMAIL_SEND_PER_EMAIL,
+                FEATURE_EMAIL_SEND,
+                refund_credits,
+            )
+            camp_doc = await db["email_ai_campaigns"].find_one({"_id": oid}) or {}
+            orig_unit_cost = int(camp_doc.get("credit_unit_cost") or 0)
+            if orig_unit_cost <= 0:
+                reserved = int(camp_doc.get("credits_reserved") or 0)
+                orig_total = len(camp_doc.get("target_leads") or [])
+                orig_unit_cost = (reserved // orig_total) if (reserved > 0 and orig_total > 0) else CREDIT_COST_EMAIL_SEND_PER_EMAIL
+            await refund_credits(
+                db,
+                user_id=str(current_user.id),
+                amount=cancelled_jobs * orig_unit_cost,
+                feature_name=FEATURE_EMAIL_SEND,
+                operation_id=campaign_id,
+                idempotency_key=f"cancel_camp:{campaign_id}",
+                reason=f"Cancelled {cancelled_jobs} pending email(s) in campaign",
+            )
         logger.info(f"[EmailAI] control_campaign cancel: finalized {cancelled_jobs} pending job(s) for campaign {campaign_id}")
 
     from app.services.email_ai.deliverability import record_email_audit_log

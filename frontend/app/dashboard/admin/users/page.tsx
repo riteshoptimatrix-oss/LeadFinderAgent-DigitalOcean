@@ -21,6 +21,7 @@ import RoleChangeModal from '@/src/components/admin/RoleChangeModal';
 import EasyAdServerConfigModal from '@/src/components/admin/EasyAdServerConfigModal';
 import TrialActionModal from '@/src/components/admin/TrialActionModal';
 import TrialSettingsModal from '@/src/components/admin/TrialSettingsModal';
+import CreditManagementModal from '@/src/components/admin/CreditManagementModal';
 import UsersFilterBar from '@/src/components/admin/UsersFilterBar';
 import {
   AVATAR_PALETTES,
@@ -68,6 +69,8 @@ import {
   Unlock,
   Lock,
   Clock,
+  Coins,
+  Infinity as InfinityIcon,
   Sliders,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -133,6 +136,7 @@ export default function AdminUsersPage() {
   } | null>(null);
   const [isSubmittingTrialAction, setIsSubmittingTrialAction] = useState(false);
   const [isTrialSettingsOpen, setIsTrialSettingsOpen] = useState(false);
+  const [creditTargetUser, setCreditTargetUser] = useState<AdminUserRecord | null>(null);
   const [selectedUserIdForView, setSelectedUserIdForView] = useState<string | null>(null);
   const [selectedUserForDelete, setSelectedUserForDelete] = useState<AdminUserRecord | null>(null);
   const [easyAdServerUser, setEasyAdServerUser] = useState<AdminUserRecord | null>(null);
@@ -619,6 +623,18 @@ export default function AdminUsersPage() {
             {!isProtected && (
               <>
                 <hr className="my-1 border-slate-100" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenRowMenuId(null);
+                    setCreditTargetUser(u);
+                  }}
+                  className="w-full text-left px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-lg flex items-center gap-2 cursor-pointer"
+                >
+                  <Coins className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+                  <span>Manage Credits &amp; Access</span>
+                </button>
                 {u.trial_status === 'trial_expired' || u.trial_status === 'locked' ? (
                   <button
                     type="button"
@@ -1185,6 +1201,25 @@ export default function AdminUsersPage() {
                                         {formatTrialRemaining(u.trial_remaining_seconds)}
                                       </span>
                                     )}
+                                    {u.is_unlimited_credits || u.access_mode === 'full_access' ? (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 w-fit">
+                                        <InfinityIcon className="w-2.5 h-2.5" />
+                                        Unlimited Credits
+                                      </span>
+                                    ) : (
+                                      <span
+                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border w-fit tabular-nums ${
+                                          (u.available_credits ?? 0) <= 0
+                                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                            : (u.available_credits ?? 0) <= 50
+                                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                              : 'bg-slate-50 text-slate-700 border-slate-200'
+                                        }`}
+                                      >
+                                        <Coins className="w-2.5 h-2.5" />
+                                        {u.available_credits ?? 500} / {u.total_allocated_credits ?? 500} cr
+                                      </span>
+                                    )}
                                   </>
                                 );
                               })()}
@@ -1363,6 +1398,15 @@ export default function AdminUsersPage() {
                                   </button>
                                 )
                               )}
+                              <button
+                                type="button"
+                                onClick={() => setCreditTargetUser(u)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-xs font-semibold text-blue-700 transition-colors cursor-pointer whitespace-nowrap"
+                                title="Manage user credits and Full Access"
+                              >
+                                <Coins className="w-3 h-3" aria-hidden="true" />
+                                <span>Credits</span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => setSelectedUserIdForView(userId)}
@@ -1813,6 +1857,15 @@ export default function AdminUsersPage() {
       <TrialSettingsModal
         isOpen={isTrialSettingsOpen}
         onClose={() => setIsTrialSettingsOpen(false)}
+      />
+
+      <CreditManagementModal
+        user={creditTargetUser}
+        onClose={() => setCreditTargetUser(null)}
+        onUpdated={() => {
+          refetchUsers();
+          queryClient.invalidateQueries({ queryKey: ['userProfile'] });
+        }}
       />
 
       {/* Modals & Drawers */}

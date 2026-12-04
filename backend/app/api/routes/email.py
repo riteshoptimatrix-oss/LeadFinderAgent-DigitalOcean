@@ -480,6 +480,23 @@ async def campaign_action(
         settings = await db["settings"].find_one({"user_id": current_user.id})
         if not settings or not settings.get("smtp_host"):
             raise HTTPException(400, "SMTP is not configured. Please configure SMTP in Settings.")
+
+        pending_count = await db["email_message_logs"].count_documents({
+            "campaign_id": campaign_id,
+            "status": EmailMessageStatus.PENDING.value,
+        })
+        email_count = max(1, int(pending_count or campaign.get("total_count") or 1))
+        from app.services.credit_service import FEATURE_EMAIL_SEND
+        from app.services.credit_pricing_service import consume_credits_for_feature
+        await consume_credits_for_feature(
+            db,
+            user_id=str(current_user.id),
+            feature_key=FEATURE_EMAIL_SEND,
+            quantity=email_count,
+            operation_id=campaign_id,
+            idempotency_key=f"start_email_camp:{campaign_id}",
+            metadata={"campaign_name": campaign.get("name"), "total_emails": email_count},
+        )
             
         new_status = EmailCampaignStatus.QUEUED.value
         details = "Campaign queued for sending."

@@ -16,6 +16,9 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getErrorMessage } from '@/src/lib/utils';
+import { useCredits } from '@/src/hooks/useCredits';
+import { useCreditPricing } from '@/src/hooks/useCreditPricing';
+import CreditCostPreview from '@/src/components/credits/CreditCostPreview';
 
 const CATEGORIES = [
   'Cold Outreach',
@@ -68,6 +71,11 @@ export default function OptiAITemplateModal({
   const [category, setCategory] = useState('Cold Outreach');
   const [editInstruction, setEditInstruction] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const { hasEnoughCredits, refreshCredits } = useCredits();
+  const { getUnitCost, isFeatureActive } = useCreditPricing();
+  const tplUnitCost = getUnitCost('email_ai_template');
+  const tplFeatureActive = isFeatureActive('email_ai_template');
+  const hasTemplateCredits = tplFeatureActive && hasEnoughCredits(tplUnitCost);
 
   const { data: userProfile } = useQuery({
     queryKey: ['userProfile'],
@@ -148,6 +156,7 @@ export default function OptiAITemplateModal({
       toast.error(getErrorMessage(err, 'OptiAI request failed. Please try again.'));
     } finally {
       setIsSubmitting(false);
+      refreshCredits();
     }
   };
 
@@ -362,6 +371,12 @@ export default function OptiAITemplateModal({
             )}
           </div>
 
+          <CreditCostPreview
+            cost={tplUnitCost}
+            isFeatureInactive={!tplFeatureActive}
+            unitLabel={`Email AI Template Generation (${tplUnitCost} ${tplUnitCost === 1 ? 'Credit' : 'Credits'} / generation)`}
+          />
+
           {/* Footer Buttons */}
           <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
             <button
@@ -374,8 +389,8 @@ export default function OptiAITemplateModal({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm transition-all cursor-pointer active:scale-[0.98] disabled:opacity-50"
+              disabled={isSubmitting || !hasTemplateCredits}
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm transition-all cursor-pointer active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isSubmitting ? (
                 <>

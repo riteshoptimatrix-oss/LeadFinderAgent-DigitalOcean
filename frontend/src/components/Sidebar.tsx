@@ -19,7 +19,8 @@ import {
   ChevronDown,
   Compass,
   Info,
-  GitBranch
+  GitBranch,
+  SlidersHorizontal
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 import { useAuthStore } from '@/src/features/auth/store';
@@ -112,7 +113,7 @@ export default function Sidebar() {
 
   const navGroups: NavGroupConfig[] = [
     {
-      title: 'OVERVIEW',
+      title: 'Overview',
       items: [
         {
           name: 'Home',
@@ -127,7 +128,7 @@ export default function Sidebar() {
       ]
     },
     {
-      title: 'LEAD MANAGEMENT',
+      title: 'Leads Management',
       items: [
         {
           name: 'Search Leads',
@@ -162,7 +163,7 @@ export default function Sidebar() {
       ]
     },
     {
-      title: 'AUTOMATION',
+      title: 'AI & Automation',
       items: [
         ...(hasAutoLeadFinderAccess ? [{
           name: 'Auto LeadFinder',
@@ -220,7 +221,7 @@ export default function Sidebar() {
       ]
     },
     {
-      title: 'ACCOUNT',
+      title: 'Account Management',
       items: [
         {
           name: 'Settings',
@@ -235,10 +236,10 @@ export default function Sidebar() {
       ]
     },
     {
-      title: 'ABOUT & FLOW OF AGENT',
+      title: 'About & Flow Of LeadFinderAgent',
       items: [
         {
-          name: 'About LeadFinder',
+          name: 'About LeadFinder Platform',
           href: '/dashboard/about',
           icon: Info,
           badgeBox: {
@@ -262,7 +263,7 @@ export default function Sidebar() {
   ];
 
   const adminGroup: NavGroupConfig = {
-    title: 'ADMIN',
+    title: 'Admin',
     items: [
       {
         name: 'User Management',
@@ -282,6 +283,16 @@ export default function Sidebar() {
           bg: 'bg-rose-50',
           text: 'text-rose-600',
           border: 'border-rose-100/60'
+        }
+      },
+      {
+        name: 'Credit Control Center',
+        href: '/dashboard/admin/credit-control',
+        icon: SlidersHorizontal,
+        badgeBox: {
+          bg: 'bg-amber-50',
+          text: 'text-amber-600',
+          border: 'border-amber-100/60'
         }
       },
     ]

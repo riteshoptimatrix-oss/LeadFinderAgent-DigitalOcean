@@ -45,6 +45,9 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
             trial_end_at: data.trial_end_at,
             lock_reason: data.lock_reason,
             support_whatsapp_number: data.support_whatsapp_number,
+            available_credits: data.available_credits,
+            total_allocated_credits: data.total_allocated_credits,
+            total_credits_consumed: data.total_credits_consumed,
           });
         } else {
           setLockedUser(null);

@@ -52,6 +52,11 @@ export interface AdminUserRecord {
   locked_at?: string | null;
   locked_by?: string | null;
   lock_reason?: string | null;
+  available_credits?: number;
+  total_allocated_credits?: number;
+  total_credits_consumed?: number;
+  access_mode?: 'credits' | 'full_access' | string;
+  is_unlimited_credits?: boolean;
 }
 
 export const AVATAR_PALETTES = [

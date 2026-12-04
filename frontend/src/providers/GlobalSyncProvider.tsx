@@ -158,6 +158,16 @@ export function GlobalSyncProvider({ children }: { children: React.ReactNode }) 
             'smtp_connecting', 'email_sending', 'email_campaign_status', 'email_campaign_completed'
           ];
 
+          if (eventType === 'credits_updated' || eventType === 'account_locked') {
+            if (isEventTargetedToCurrentUser(payload)) {
+              queryClient.invalidateQueries({ queryKey: ['userProfile'] });
+              queryClient.invalidateQueries({ queryKey: ['creditBalance'] });
+              if (eventType === 'account_locked' && typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('account-locked', { detail: payload.data }));
+              }
+            }
+          }
+
           if (emailEvents.includes(eventType)) {
             scheduleInvalidation([
               'email-ai-header-analytics',

@@ -199,11 +199,20 @@ async def register_user(
         compute_trial_metadata,
         log_account_status_change,
     )
+    from app.services.credit_service import (
+        DEFAULT_INITIAL_CREDITS,
+        FEATURE_TRIAL_ALLOCATION,
+        TX_TYPE_ADDED,
+        build_new_user_credit_fields,
+        compute_credit_metadata,
+        record_credit_transaction,
+    )
     hashed_password = security.get_password_hash(user_in.password)
     new_user_oid = ObjectId()
     tenant_id = str(new_user_oid)
     now_utc = datetime.now(timezone.utc)
     trial_fields = await build_new_user_trial_fields(db, now_utc)
+    credit_fields = build_new_user_credit_fields(is_exempt=False)
     is_trial_active = trial_fields.get("trial_status") == TRIAL_STATUS_ACTIVE
     user_db = {
         "_id": new_user_oid,
@@ -228,6 +237,7 @@ async def register_user(
         "email_automation_access": True if is_trial_active else False,
         "whatsapp_automation_access": True if is_trial_active else False,
         **trial_fields,
+        **credit_fields,
         "created_at": now_utc,
         "updated_at": now_utc,
         "last_login": None,
@@ -249,6 +259,19 @@ async def register_user(
             timestamp=now_utc,
         )
 
+    await record_credit_transaction(
+        db,
+        user_id=str(result.inserted_id),
+        user_email=user_in.email,
+        feature_name=FEATURE_TRIAL_ALLOCATION,
+        transaction_type=TX_TYPE_ADDED,
+        credits_used=DEFAULT_INITIAL_CREDITS,
+        previous_balance=0,
+        new_balance=DEFAULT_INITIAL_CREDITS,
+        metadata={"reason": "7-day free trial initial credit allocation"},
+        timestamp=now_utc,
+    )
+
     await log_audit_action(
         action="USER_REGISTER",
         user_id=str(result.inserted_id),
@@ -264,6 +287,7 @@ async def register_user(
 
     if created_user:
         created_user.update(compute_trial_metadata(created_user, now_utc=now_utc))
+        created_user.update(compute_credit_metadata(created_user))
     return UserResponse(**created_user)
 
 class RefreshTokenRequest(BaseModel):
@@ -360,6 +384,19 @@ async def logout(
         {"user_id": current_user.id, "is_active": True},
         {"$set": {"is_active": False}},
     )
+    await record_credit_transaction(
+        db,
+        user_id=str(result.inserted_id),
+        user_email=user_in.email,
+        feature_name=FEATURE_TRIAL_ALLOCATION,
+        transaction_type=TX_TYPE_ADDED,
+        credits_used=DEFAULT_INITIAL_CREDITS,
+        previous_balance=0,
+        new_balance=DEFAULT_INITIAL_CREDITS,
+        metadata={"reason": "7-day free trial initial credit allocation"},
+        timestamp=now_utc,
+    )
+
     await log_audit_action(
         action="USER_LOGOUT",
         user_id=str(current_user.id),
@@ -488,6 +525,19 @@ async def forgot_password(
     import asyncio
     asyncio.create_task(send_password_reset_email(user_dict["email"], user_dict.get("full_name", "User"), raw_token))
 
+    await record_credit_transaction(
+        db,
+        user_id=str(result.inserted_id),
+        user_email=user_in.email,
+        feature_name=FEATURE_TRIAL_ALLOCATION,
+        transaction_type=TX_TYPE_ADDED,
+        credits_used=DEFAULT_INITIAL_CREDITS,
+        previous_balance=0,
+        new_balance=DEFAULT_INITIAL_CREDITS,
+        metadata={"reason": "7-day free trial initial credit allocation"},
+        timestamp=now_utc,
+    )
+
     await log_audit_action(
         action="PASSWORD_RESET_REQUESTED",
         user_id=user_id,
@@ -572,6 +622,19 @@ async def reset_password(
         {"$set": {"is_active": False}}
     )
     
+    await record_credit_transaction(
+        db,
+        user_id=str(result.inserted_id),
+        user_email=user_in.email,
+        feature_name=FEATURE_TRIAL_ALLOCATION,
+        transaction_type=TX_TYPE_ADDED,
+        credits_used=DEFAULT_INITIAL_CREDITS,
+        previous_balance=0,
+        new_balance=DEFAULT_INITIAL_CREDITS,
+        metadata={"reason": "7-day free trial initial credit allocation"},
+        timestamp=now_utc,
+    )
+
     await log_audit_action(
         action="PASSWORD_UPDATED",
         user_id=str(user_dict["_id"]),

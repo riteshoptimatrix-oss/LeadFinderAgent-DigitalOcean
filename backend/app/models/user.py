@@ -130,6 +130,13 @@ class UserBase(BaseModel):
     is_account_locked: bool = False
     support_whatsapp_number: Optional[str] = None
 
+    # User Credit Management
+    total_allocated_credits: int = 500
+    available_credits: int = 500
+    total_credits_consumed: int = 0
+    access_mode: str = "credits"  # "credits" | "full_access"
+    is_unlimited_credits: bool = False
+
     @field_validator("trial_start_at", "trial_end_at", "unlocked_at", "locked_at", mode="before")
     @classmethod
     def safe_parse_trial_dates(cls, v: Any) -> Optional[datetime]:
@@ -310,4 +317,22 @@ class AdminTrialSettingsUpdateRequest(BaseModel):
     trial_enabled: Optional[bool] = None
     trial_duration_days: Optional[int] = Field(default=None, ge=1, le=365)
     company_whatsapp_number: Optional[str] = Field(default=None, max_length=40)
+
+
+class AdminAddCreditsRequest(BaseModel):
+    amount: int = Field(..., gt=0, le=10000000)
+    reason: Optional[str] = Field(default=None, max_length=500)
+    restore_access: bool = True
+
+
+class AdminSetCreditsRequest(BaseModel):
+    available_credits: int = Field(..., ge=0, le=10000000)
+    reason: Optional[str] = Field(default=None, max_length=500)
+    restore_access: bool = True
+
+
+class AdminAccessModeRequest(BaseModel):
+    access_mode: str = Field(..., pattern="^(credits|full_access)$")
+    fallback_credits: Optional[int] = Field(default=None, ge=0, le=10000000)
+    reason: Optional[str] = Field(default=None, max_length=500)
 

@@ -821,6 +821,20 @@ async def trigger_manual_run(
         is_custom_city = location_mode == "custom_city" and target_city and "kutch" not in target_city.lower()
 
         user_id_val = str(getattr(current_user, "id", None) or getattr(current_user, "_id", ""))
+        target_user_doc = await db["users"].find_one({"email": {"$regex": f"^{re.escape(target_email)}$", "$options": "i"}})
+        billing_user_id = str(target_user_doc["_id"]) if target_user_doc else user_id_val
+        if billing_user_id:
+            from app.services.credit_service import FEATURE_AUTO_LEADFINDER
+            from app.services.credit_pricing_service import consume_credits_for_feature
+            await consume_credits_for_feature(
+                db,
+                user_id=billing_user_id,
+                feature_key=FEATURE_AUTO_LEADFINDER,
+                quantity=1,
+                operation_id=str(run_id),
+                idempotency_key=f"auto_lf:{str(run_id)}",
+                metadata={"trigger_type": "MANUAL", "user_email": target_email},
+            )
 
         run_doc = {
             "_id": run_id,

@@ -43,6 +43,9 @@ from app.models.user import (
     AdminStatusUpdateRequest,
     AdminTrialActionRequest,
     AdminTrialSettingsUpdateRequest,
+    AdminAddCreditsRequest,
+    AdminSetCreditsRequest,
+    AdminAccessModeRequest,
     AdminUpdateUserRequest,
     UserInDB,
     UserRole,
@@ -519,6 +522,14 @@ async def create_user(
     )
 
     is_trial_exempt_role = requested_role in ("ADMIN", "SUPER_ADMIN")
+    from app.services.credit_service import (
+        DEFAULT_INITIAL_CREDITS,
+        FEATURE_TRIAL_ALLOCATION,
+        TX_TYPE_ADDED,
+        build_new_user_credit_fields,
+        record_credit_transaction,
+    )
+    credit_fields = build_new_user_credit_fields(is_exempt=is_trial_exempt_role)
     trial_fields = (
         {
             "trial_status": TRIAL_STATUS_UNLOCKED,
@@ -557,6 +568,7 @@ async def create_user(
         "whatsapp_automation_access": bool(payload.whatsapp_automation_access) if payload.whatsapp_automation_access is not None else is_new_trial_active,
         "email_provider": await build_user_provider_snapshot_async(email_clean),
         **trial_fields,
+        **credit_fields,
         "created_at": now_utc,
         "updated_at": now_utc,
         "last_login": None,
@@ -567,6 +579,20 @@ async def create_user(
     }
 
     await raw_db["users"].insert_one(user_doc)
+
+    if not is_trial_exempt_role:
+        await record_credit_transaction(
+            raw_db,
+            user_id=new_user_id,
+            user_email=email_clean,
+            feature_name=FEATURE_TRIAL_ALLOCATION,
+            transaction_type=TX_TYPE_ADDED,
+            credits_used=DEFAULT_INITIAL_CREDITS,
+            previous_balance=0,
+            new_balance=DEFAULT_INITIAL_CREDITS,
+            metadata={"admin_id": str(current_admin.id), "admin_email": current_admin.email, "reason": "Initial 500 trial credits"},
+            timestamp=now_utc,
+        )
 
     if is_new_trial_active:
         await log_account_status_change(
@@ -1553,3 +1579,193 @@ async def get_user_account_logs(
         .to_list(limit)
     )
     return sanitize_mongo_doc({"items": logs, "total": len(logs)})
+
+
+# ── Admin Credit Management Endpoints ───────────────────────────────────────
+
+
+@router.get("/{user_id}/credits")
+async def get_user_credits_admin(
+    user_id: str,
+    limit: int = Query(50, ge=1, le=200),
+    skip: int = Query(0, ge=0),
+    current_admin: UserInDB = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> Any:
+    """Get a user's credit summary, feature-wise consumption, and transaction history."""
+    from app.services.credit_service import (
+        compute_credit_metadata,
+        ensure_user_credit_fields,
+        get_user_credit_history_and_breakdown,
+    )
+
+    raw_db = _resolve_raw_db(db)
+    user = await raw_db["users"].find_one(build_user_id_query(user_id))
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    await assert_can_manage_target_user(current_admin, user)
+
+    user = await ensure_user_credit_fields(raw_db, user)
+    meta = compute_credit_metadata(user)
+    history = await get_user_credit_history_and_breakdown(
+        raw_db,
+        user_id=str(user["_id"]),
+        limit=limit,
+        skip=skip,
+    )
+    return sanitize_mongo_doc({
+        "user": serialize_admin_user_record(user),
+        **meta,
+        **history,
+    })
+
+
+@router.post("/{user_id}/credits/add")
+async def add_user_credits_admin(
+    user_id: str,
+    payload: AdminAddCreditsRequest,
+    request: Request,
+    current_admin: UserInDB = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> Any:
+    """Admin adds credits to a user's account and optionally restores locked access."""
+    from app.services.credit_service import admin_add_credits
+
+    raw_db = _resolve_raw_db(db)
+    user = await raw_db["users"].find_one(build_user_id_query(user_id))
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    await assert_can_manage_target_user(current_admin, user)
+
+    updated = await admin_add_credits(
+        raw_db,
+        target_user_id=user["_id"],
+        amount=payload.amount,
+        admin_id=str(current_admin.id),
+        admin_email=current_admin.email,
+        reason=payload.reason,
+        restore_access=payload.restore_access,
+    )
+
+    await log_audit_action(
+        action="ADMIN_ADD_CREDITS",
+        user_id=str(user["_id"]),
+        user_email=user.get("email"),
+        tenant_id=resolve_user_tenant_id(user),
+        actor_id=str(current_admin.id),
+        actor_email=current_admin.email,
+        target_user_id=str(user["_id"]),
+        target_email=user.get("email"),
+        resource="users",
+        resource_id=str(user["_id"]),
+        ip_address=request.client.host if request.client else None,
+        details={"amount": payload.amount, "reason": payload.reason, "restore_access": payload.restore_access},
+        db=raw_db,
+    )
+
+    return sanitize_mongo_doc({
+        "success": True,
+        "message": f"Added {payload.amount} credits to {user.get('email')}.",
+        "user": serialize_admin_user_record(updated),
+    })
+
+
+@router.put("/{user_id}/credits/set")
+async def set_user_credits_admin(
+    user_id: str,
+    payload: AdminSetCreditsRequest,
+    request: Request,
+    current_admin: UserInDB = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> Any:
+    """Admin sets a user's exact available credit balance."""
+    from app.services.credit_service import admin_set_credits
+
+    raw_db = _resolve_raw_db(db)
+    user = await raw_db["users"].find_one(build_user_id_query(user_id))
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    await assert_can_manage_target_user(current_admin, user)
+
+    updated = await admin_set_credits(
+        raw_db,
+        target_user_id=user["_id"],
+        new_balance=payload.available_credits,
+        admin_id=str(current_admin.id),
+        admin_email=current_admin.email,
+        reason=payload.reason,
+        restore_access=payload.restore_access,
+    )
+
+    await log_audit_action(
+        action="ADMIN_SET_CREDITS",
+        user_id=str(user["_id"]),
+        user_email=user.get("email"),
+        tenant_id=resolve_user_tenant_id(user),
+        actor_id=str(current_admin.id),
+        actor_email=current_admin.email,
+        target_user_id=str(user["_id"]),
+        target_email=user.get("email"),
+        resource="users",
+        resource_id=str(user["_id"]),
+        ip_address=request.client.host if request.client else None,
+        details={"available_credits": payload.available_credits, "reason": payload.reason},
+        db=raw_db,
+    )
+
+    return sanitize_mongo_doc({
+        "success": True,
+        "message": f"Updated available credits to {payload.available_credits} for {user.get('email')}.",
+        "user": serialize_admin_user_record(updated),
+    })
+
+
+@router.put("/{user_id}/access-mode")
+async def set_user_access_mode_admin(
+    user_id: str,
+    payload: AdminAccessModeRequest,
+    request: Request,
+    current_admin: UserInDB = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> Any:
+    """Admin toggles a user between 'credits' and 'full_access' (unlimited)."""
+    from app.services.credit_service import admin_set_access_mode
+
+    raw_db = _resolve_raw_db(db)
+    user = await raw_db["users"].find_one(build_user_id_query(user_id))
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    await assert_can_manage_target_user(current_admin, user)
+
+    updated = await admin_set_access_mode(
+        raw_db,
+        target_user_id=user["_id"],
+        access_mode=payload.access_mode,
+        admin_id=str(current_admin.id),
+        admin_email=current_admin.email,
+        fallback_credits=payload.fallback_credits,
+        reason=payload.reason,
+    )
+
+    await log_audit_action(
+        action="ADMIN_SET_ACCESS_MODE",
+        user_id=str(user["_id"]),
+        user_email=user.get("email"),
+        tenant_id=resolve_user_tenant_id(user),
+        actor_id=str(current_admin.id),
+        actor_email=current_admin.email,
+        target_user_id=str(user["_id"]),
+        target_email=user.get("email"),
+        resource="users",
+        resource_id=str(user["_id"]),
+        ip_address=request.client.host if request.client else None,
+        details={"access_mode": payload.access_mode, "fallback_credits": payload.fallback_credits, "reason": payload.reason},
+        db=raw_db,
+    )
+
+    label = "Full Access (Unlimited Credits)" if payload.access_mode == "full_access" else "Credit-Based Access"
+    return sanitize_mongo_doc({
+        "success": True,
+        "message": f"Switched {user.get('email')} to {label}.",
+        "user": serialize_admin_user_record(updated),
+    })

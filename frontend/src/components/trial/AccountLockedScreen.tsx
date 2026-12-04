@@ -12,6 +12,9 @@ export interface LockedUserInfo {
   trial_end_at?: string | null;
   lock_reason?: string | null;
   support_whatsapp_number?: string | null;
+  available_credits?: number;
+  total_allocated_credits?: number;
+  total_credits_consumed?: number;
 }
 
 interface AccountLockedScreenProps {
@@ -42,12 +45,25 @@ function WhatsAppIcon({ className = 'w-5 h-5' }: { className?: string }) {
 }
 
 export default function AccountLockedScreen({ user, onLogout }: AccountLockedScreenProps) {
-  const isAdminLocked = user?.trial_status === 'locked';
-  const statusLabel = isAdminLocked ? 'Locked' : 'Trial Expired';
-  const heading = isAdminLocked ? 'Your Account Is Locked' : 'Your Free Trial Has Expired!';
-  const description = isAdminLocked
-    ? 'Your account access has been restricted by an administrator. Please connect with our team to restore access.'
-    : 'Your 7-day free trial has ended. To continue using the platform and access all features, please connect with our team.';
+  const isCreditsExhausted =
+    user?.lock_reason === 'Your free trial credits have been exhausted!' ||
+    (user?.trial_status === 'locked' && typeof user?.available_credits === 'number' && user.available_credits <= 0);
+  const isAdminLocked = user?.trial_status === 'locked' && !isCreditsExhausted;
+  const statusLabel = isCreditsExhausted
+    ? 'Locked — Credits Exhausted'
+    : isAdminLocked
+      ? 'Locked'
+      : 'Trial Expired';
+  const heading = isCreditsExhausted
+    ? 'Your free trial credits have been exhausted!'
+    : isAdminLocked
+      ? 'Your Account Is Locked'
+      : 'Your Free Trial Has Expired!';
+  const description = isCreditsExhausted
+    ? 'Your available credits have been used. Please contact your administrator to request additional credits and restore access to your account.'
+    : isAdminLocked
+      ? 'Your account access has been restricted by an administrator. Please connect with our team to restore access.'
+      : 'Your 7-day free trial has ended. To continue using the platform and access all features, please connect with our team.';
 
   const sanitizedWhatsApp = String(user?.support_whatsapp_number || '').replace(/[^\d]/g, '');
 

@@ -417,6 +417,14 @@ async def init_indexes():
         await _create_index_safe(db["leads"], [("user_id", pymongo.ASCENDING), ("fingerprint", pymongo.ASCENDING)], sparse=True)
         await _create_index_safe(db["leads"], [("assigned_user_email", pymongo.ASCENDING), ("created_at", pymongo.DESCENDING)], sparse=True)
 
+        # Credit Management indexes
+        await _create_index_safe(db["credit_transactions"], [("user_id", pymongo.ASCENDING), ("created_at", pymongo.DESCENDING)])
+        await _create_index_safe(db["credit_transactions"], "idempotency_key", unique=True, sparse=True)
+        await _create_index_safe(db["credit_transactions"], "operation_id", sparse=True)
+        await _create_index_safe(db["credit_pricing_rules"], "feature_key", unique=True)
+        await _create_index_safe(db["credit_pricing_audit_logs"], [("timestamp", pymongo.DESCENDING)])
+        await _create_index_safe(db["credit_pricing_audit_logs"], [("feature_key", pymongo.ASCENDING), ("timestamp", pymongo.DESCENDING)])
+
         logger.info("Queue, Worker & TTL indexes created")
         # ─────────────────────────────────────────────────────────────────────
         
@@ -495,3 +503,55 @@ async def migrate_existing_users_trial_status():
             logger.info(f"[TrialMigration] Marked {res.modified_count} existing user(s) as 'active' (legacy migration).")
     except Exception as e:
         logger.error(f"Failed to migrate existing users trial status: {str(e)}")
+
+
+async def migrate_existing_users_credits():
+    """
+    Safely initialize credit fields for pre-existing users who lack available_credits.
+    Admin/demo users receive full_access; regular users receive 500 credits.
+    """
+    try:
+        db = get_db()
+    except Exception as e:
+        logger.error(f"Database connection not found during migrate_existing_users_credits: {e}")
+        return
+
+    try:
+        # Exempt / admin / demo users -> full_access
+        exempt_res = await db["users"].update_many(
+            {
+                "available_credits": {"$exists": False},
+                "$or": [
+                    {"is_demo": True},
+                    {"is_platform_admin": True},
+                    {"role": {"$in": ["ADMIN", "SUPER_ADMIN", "admin", "super_admin"]}},
+                ],
+            },
+            {
+                "$set": {
+                    "total_allocated_credits": 0,
+                    "available_credits": 0,
+                    "total_credits_consumed": 0,
+                    "access_mode": "full_access",
+                }
+            },
+        )
+        # Regular users -> 500 credits
+        regular_res = await db["users"].update_many(
+            {"available_credits": {"$exists": False}},
+            {
+                "$set": {
+                    "total_allocated_credits": 500,
+                    "available_credits": 500,
+                    "total_credits_consumed": 0,
+                    "access_mode": "credits",
+                }
+            },
+        )
+        total_migrated = (exempt_res.modified_count or 0) + (regular_res.modified_count or 0)
+        if total_migrated > 0:
+            logger.info(f"[CreditMigration] Initialized credit fields for {total_migrated} existing user(s).")
+        from app.services.credit_pricing_service import ensure_default_pricing_rules
+        await ensure_default_pricing_rules(db)
+    except Exception as e:
+        logger.error(f"Failed to migrate existing users credits: {str(e)}")

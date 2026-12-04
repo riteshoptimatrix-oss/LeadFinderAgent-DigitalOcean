@@ -1710,6 +1710,50 @@ async def _run_single_user_pipeline_locked(
             "message": f"Daily target of {daily_limit} leads already completed ({already_collected_today}/{daily_limit}).",
         }
 
+    # Validate and consume credits for Auto LeadFinder execution (dynamic pricing)
+    if user_id:
+        from app.services.credit_service import (
+            CreditAccountLockedError,
+            FEATURE_AUTO_LEADFINDER,
+            InsufficientCreditsError,
+        )
+        from app.services.credit_pricing_service import (
+            FeatureDisabledError,
+            FeaturePricingMissingError,
+            consume_credits_for_feature,
+        )
+        run_idem_key = f"auto_lf:{str(existing_run_id)}" if existing_run_id else f"auto_lf_sched:{user_id}:{datetime.now(timezone.utc).strftime('%Y%m%d%H%M')}"
+        try:
+            await consume_credits_for_feature(
+                db,
+                user_id=user_id,
+                feature_key=FEATURE_AUTO_LEADFINDER,
+                quantity=1,
+                operation_id=str(existing_run_id) if existing_run_id else None,
+                idempotency_key=run_idem_key,
+                metadata={"trigger_type": trigger_type, "user_email": clean_email},
+            )
+        except (InsufficientCreditsError, CreditAccountLockedError, FeatureDisabledError, FeaturePricingMissingError) as cred_err:
+            logger.warning(f"[AUTO_LEADFINDER] [{clean_email}] Execution blocked by credit/account check: {cred_err.detail}")
+            if existing_run_id:
+                await db["auto_leadfinder_runs"].update_one(
+                    {"_id": existing_run_id},
+                    {"$set": {
+                        "status": "FAILED",
+                        "completed_at": datetime.now(timezone.utc),
+                        "error_message": cred_err.detail.get("message") if isinstance(cred_err.detail, dict) else str(cred_err.detail),
+                    }}
+                )
+                await db["auto_leadfinder_settings"].update_one(
+                    {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
+                    {"$set": {"is_running": False, "active_run_id": None}}
+                )
+            return {
+                "status": "skipped",
+                "user_email": clean_email,
+                "message": cred_err.detail.get("message") if isinstance(cred_err.detail, dict) else "Insufficient credits or account locked.",
+            }
+
     target_for_this_run = remaining_daily_target
     daily_collected_before_run = already_collected_today
 

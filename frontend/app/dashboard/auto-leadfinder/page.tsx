@@ -7,6 +7,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 import { useAuthStore } from '@/src/features/auth/store';
 import { toast } from 'sonner';
+import { useCredits } from '@/src/hooks/useCredits';
+import { useCreditPricing } from '@/src/hooks/useCreditPricing';
+import CreditCostPreview from '@/src/components/credits/CreditCostPreview';
 
 import {
   Compass,
@@ -198,6 +201,11 @@ export default function AutoLeadFinderPage() {
   const [currentAreaIndex, setCurrentAreaIndex] = useState<number>(0);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isTriggeringRun, setIsTriggeringRun] = useState<boolean>(false);
+  const { hasEnoughCredits, refreshCredits } = useCredits();
+  const { getUnitCost, isFeatureActive } = useCreditPricing();
+  const autoLfUnitCost = getUnitCost('auto_leadfinder');
+  const autoLfActive = isFeatureActive('auto_leadfinder');
+  const hasAutoLeadCredits = hasEnoughCredits(10);
   const [showCatalog, setShowCatalog] = useState<boolean>(false);
   const [showAreasModal, setShowAreasModal] = useState<boolean>(false);
   const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
@@ -469,6 +477,7 @@ export default function AutoLeadFinderPage() {
       toast.error(msg);
     } finally {
       setIsTriggeringRun(false);
+      refreshCredits();
     }
   };
 
@@ -651,10 +660,10 @@ export default function AutoLeadFinderPage() {
           <button
             type="button"
             onClick={handleTriggerManualRun}
-            disabled={isTriggeringRun || isRunning}
+            disabled={isTriggeringRun || isRunning || !hasAutoLeadCredits}
             className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-white shadow-sm transition-all cursor-pointer active:scale-[0.98] whitespace-nowrap shrink-0 ${isRunning
               ? 'bg-amber-600 hover:bg-amber-700'
-              : 'bg-blue-600 hover:bg-blue-700 disabled:opacity-50'
+              : 'bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed'
               }`}
           >
             {isTriggeringRun || isRunning ? (
@@ -673,6 +682,11 @@ export default function AutoLeadFinderPage() {
       </div>
 
       {/* SETTINGS FETCH ERROR BANNER */}
+      <CreditCostPreview
+        cost={autoLfUnitCost}
+        isFeatureInactive={!autoLfActive}
+        unitLabel={`Scheduled Auto LeadFinder (${autoLfUnitCost} ${autoLfUnitCost === 1 ? 'Credit' : 'Credits'} per execution)`}
+      />
       {settingsError && (
         <div className="bg-rose-50/80 border border-rose-200 rounded-2xl p-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-xs text-rose-800">

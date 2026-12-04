@@ -6,6 +6,9 @@ import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
+import { useCredits } from '@/src/hooks/useCredits';
+import { useCreditPricing } from '@/src/hooks/useCreditPricing';
+import CreditCostPreview from '@/src/components/credits/CreditCostPreview';
 import {
   Loader2,
   Search,
@@ -516,6 +519,13 @@ function SearchPageContent() {
     return PROVIDER_GUIDANCE[watchProvider || 'Google Maps'] || PROVIDER_GUIDANCE['Google Maps'];
   }, [watchProvider]);
 
+  const { hasEnoughCredits, refreshCredits } = useCredits();
+  const { getUnitCost, isFeatureActive } = useCreditPricing();
+  const leadUnitCost = getUnitCost('lead_search');
+  const leadFeatureActive = isFeatureActive('lead_search');
+  const leadCreditCost = effectiveLeadLimit * leadUnitCost;
+  const hasLeadCredits = leadFeatureActive && hasEnoughCredits(leadCreditCost);
+
   const searchMutation = useMutation({
     mutationFn: async (data: SearchFormValues) => {
       const countryData = Country.getCountryByCode(data.country);
@@ -552,6 +562,7 @@ function SearchPageContent() {
       return res.data;
     },
     onSuccess: (data) => {
+      refreshCredits();
       const jobId = data.job_id || data._id || data.id;
       if (jobId) {
         setLastJobId(String(jobId));
@@ -1003,6 +1014,13 @@ function SearchPageContent() {
 
             {/* Launch CTA Footer */}
             <div className="p-5 pt-3 space-y-3">
+              <CreditCostPreview
+                cost={leadCreditCost}
+                isFeatureInactive={!leadFeatureActive}
+                unitLabel={`Credit Cost (${leadUnitCost} ${leadUnitCost === 1 ? 'Credit' : 'Credits'} / Lead)`}
+                quantity={effectiveLeadLimit}
+                quantityLabel="Requested Leads"
+              />
               {lastJobId && (
                 <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200/80 text-xs text-emerald-800 flex items-center justify-between gap-2">
                   <span className="font-semibold">Job started (Running)</span>
@@ -1017,7 +1035,7 @@ function SearchPageContent() {
               )}
               <button
                 type="submit"
-                disabled={!isValid || searchMutation.isPending}
+                disabled={!isValid || searchMutation.isPending || !hasLeadCredits}
                 className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-[13.5px] font-semibold rounded-full text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed shadow-sm shadow-blue-600/20 transition-all duration-200 active:scale-[0.98] cursor-pointer"
               >
                 {searchMutation.isPending ? (

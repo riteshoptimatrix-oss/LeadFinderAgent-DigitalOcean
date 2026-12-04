@@ -28,12 +28,69 @@ def _serialize_mongo_doc(doc: Any) -> Any:
 async def create_search(query: Dict[str, Any], current_user: Any = Depends(get_current_user)):
     """
     Create a new search job using the new Search Engine Architecture.
+    Deducts 1 credit per requested lead.
     """
+    from app.services.credit_service import (
+        FEATURE_LEAD_SEARCH,
+        refund_credits,
+    )
+    from app.services.credit_pricing_service import consume_credits_for_feature
+
+    keyword = str(query.get("keyword") or "").strip()
+    if not keyword:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Keyword is required",
+        )
+
     try:
-        user_id = str(current_user.id) if hasattr(current_user, 'id') else None
+        raw_limit = int(query.get("limit", 50) or 50)
+    except (TypeError, ValueError):
+        raw_limit = 50
+    limit = max(1, raw_limit)
+
+    db = get_db()
+    user_id = str(current_user.id) if hasattr(current_user, "id") else None
+    idem_key = query.get("idempotency_key")
+
+    deducted_res = None
+    if user_id:
+        deducted_res = await consume_credits_for_feature(
+            db,
+            user_id=user_id,
+            feature_key=FEATURE_LEAD_SEARCH,
+            quantity=limit,
+            idempotency_key=idem_key,
+            metadata={"keyword": keyword, "requested_leads": limit},
+        )
+
+    try:
         result = await search_api.execute_search(query, user_id=user_id)
+        if deducted_res and not deducted_res.get("unlimited"):
+            result["credits_consumed"] = deducted_res.get("deducted", 0)
+            result["available_credits"] = deducted_res.get("available_credits")
         return result
+    except HTTPException:
+        if user_id and deducted_res and deducted_res.get("deducted", 0) > 0:
+            await refund_credits(
+                db,
+                user_id=user_id,
+                amount=deducted_res["deducted"],
+                feature_name=FEATURE_LEAD_SEARCH,
+                idempotency_key=idem_key,
+                reason="Search job creation failed",
+            )
+        raise
     except Exception as e:
+        if user_id and deducted_res and deducted_res.get("deducted", 0) > 0:
+            await refund_credits(
+                db,
+                user_id=user_id,
+                amount=deducted_res["deducted"],
+                feature_name=FEATURE_LEAD_SEARCH,
+                idempotency_key=idem_key,
+                reason=f"Search job creation failed: {str(e)}",
+            )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Search failed: {str(e)}"
@@ -316,11 +373,38 @@ async def retry_search_job(job_id: str, current_user: Any = Depends(get_current_
     if getattr(current_user, "role", "") != "ADMIN" and job.get("user_id") != str(current_user.id):
         raise HTTPException(status_code=403, detail="Forbidden: not owner")
 
+    from app.services.credit_service import (
+        FEATURE_LEAD_SEARCH,
+        refund_credits,
+    )
+    from app.services.credit_pricing_service import consume_credits_for_feature
+
+    user_id = str(current_user.id) if hasattr(current_user, 'id') else None
+    remaining_target = max(1, int(job.get("limit", 50) or 50) - int(job.get("saved_count", 0) or 0))
+    deducted_res = None
+    if user_id:
+        deducted_res = await consume_credits_for_feature(
+            db,
+            user_id=user_id,
+            feature_key=FEATURE_LEAD_SEARCH,
+            quantity=remaining_target,
+            operation_id=job_id,
+            metadata={"keyword": job.get("keyword"), "retry": True, "requested_leads": remaining_target},
+        )
+
     try:
-        user_id = str(current_user.id) if hasattr(current_user, 'id') else None
         result = await search_api.retry_job(job_id, user_id=user_id)
         return result
     except Exception as e:
+        if user_id and deducted_res and deducted_res.get("deducted", 0) > 0:
+            await refund_credits(
+                db,
+                user_id=user_id,
+                amount=deducted_res["deducted"],
+                feature_name=FEATURE_LEAD_SEARCH,
+                operation_id=job_id,
+                reason=f"Search retry failed: {str(e)}",
+            )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to retry job: {str(e)}"

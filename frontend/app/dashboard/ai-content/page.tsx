@@ -9,6 +9,9 @@ import ChatPanel from '@/src/components/ai-content/ChatPanel';
 import ContentOutputPanel from '@/src/components/ai-content/ContentOutputPanel';
 import ContentHistoryDrawer from '@/src/components/ai-content/ContentHistoryDrawer';
 import ModifyModal from '@/src/components/ai-content/ModifyModal';
+import { useCredits } from '@/src/hooks/useCredits';
+import { useCreditPricing } from '@/src/hooks/useCreditPricing';
+import CreditCostPreview from '@/src/components/credits/CreditCostPreview';
 import { DEFAULT_TEMPLATES } from '@/src/components/ai-content/constants';
 import type {
   ChatMessage,
@@ -104,6 +107,11 @@ export default function AIContentGeneratorPage() {
   const [activeVariationIdx, setActiveVariationIdx] = useState<number>(0);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [isModifying, setIsModifying] = useState<boolean>(false);
+  const { hasEnoughCredits, refreshCredits } = useCredits();
+  const { getUnitCost, isFeatureActive } = useCreditPricing();
+  const aiUnitCost = getUnitCost('ai_content_generation');
+  const aiFeatureActive = isFeatureActive('ai_content_generation');
+  const hasAiCredits = aiFeatureActive && hasEnoughCredits(aiUnitCost);
   const [error, setError] = useState<string | null>(null);
 
   const [isModifyModalOpen, setIsModifyModalOpen] = useState<boolean>(false);
@@ -153,6 +161,10 @@ export default function AIContentGeneratorPage() {
   }, []);
 
   const handleGenerate = async (query: string) => {
+    if (!hasAiCredits) {
+      toast.error('Insufficient credits. AI Content Generation requires 5 credits.');
+      return;
+    }
     setIsGenerating(true);
     setError(null);
     setLastQuery(query);
@@ -243,6 +255,7 @@ export default function AIContentGeneratorPage() {
       toast.error(errMsg);
     } finally {
       setIsGenerating(false);
+      refreshCredits();
     }
   };
 
@@ -252,6 +265,10 @@ export default function AIContentGeneratorPage() {
       return;
     }
     setError(null);
+    if (!hasAiCredits) {
+      toast.error('Insufficient credits. AI Content Generation requires 5 credits.');
+      return;
+    }
     setIsGenerating(true);
 
     try {
@@ -281,11 +298,16 @@ export default function AIContentGeneratorPage() {
       toast.error(errMsg);
     } finally {
       setIsGenerating(false);
+      refreshCredits();
     }
   };
 
   const handleAddVariation = async () => {
     if (!lastQuery.trim() || variations.length >= 3) return;
+    if (!hasAiCredits) {
+      toast.error('Insufficient credits. AI Content Generation requires 5 credits.');
+      return;
+    }
     setIsGenerating(true);
     setError(null);
 
@@ -317,6 +339,7 @@ export default function AIContentGeneratorPage() {
       toast.error(extractApiError(err, 'Could not generate additional variation.'));
     } finally {
       setIsGenerating(false);
+      refreshCredits();
     }
   };
 
@@ -451,6 +474,11 @@ export default function AIContentGeneratorPage() {
       />
 
       {/* Two-Panel Layout with ChatPanel on Left & Workspace on Right */}
+      <CreditCostPreview
+        cost={aiUnitCost}
+        isFeatureInactive={!aiFeatureActive}
+        unitLabel={`AI Content Generation (${aiUnitCost} ${aiUnitCost === 1 ? 'Credit' : 'Credits'} per chat / generation)`}
+      />
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* LEFT PANEL — Chat / User Input Card */}
         <div className="lg:col-span-5">

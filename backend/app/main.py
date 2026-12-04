@@ -65,12 +65,12 @@ from app.db.database import connect_to_mongo, close_mongo_connection, get_db
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
-from app.api.routes import auth, users, settings as settings_routes, search, leads, templates, campaigns, tracking, dashboard, system, email as email_routes, whatsapp as whatsapp_routes, ai as ai_routes, health, audit, backup, tags, ai_analysis, intelligence as intelligence_routes, reports, enrichment
+from app.api.routes import auth, users, credits as credits_routes, settings as settings_routes, search, leads, templates, campaigns, tracking, dashboard, system, email as email_routes, whatsapp as whatsapp_routes, ai as ai_routes, health, audit, backup, tags, ai_analysis, intelligence as intelligence_routes, reports, enrichment
 from app.api.routes import search_sessions
 from app.api import advanced_analysis, websockets
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from app.services.worker_manager import emit_heartbeat, shutdown_event
-from app.db.init_db import init_admin_user, init_demo_user, init_indexes, init_email_ai_defaults, backfill_user_email_providers, migrate_existing_users_trial_status
+from app.db.init_db import init_admin_user, init_demo_user, init_indexes, init_email_ai_defaults, backfill_user_email_providers, migrate_existing_users_trial_status, migrate_existing_users_credits
 from app.services.campaigns.queue_worker import CampaignQueueWorker
 from app.services.email.email_worker import email_worker_instance
 
@@ -224,6 +224,7 @@ async def lifespan(app: FastAPI):
     await init_indexes()
     await backfill_user_email_providers()
     await migrate_existing_users_trial_status()
+    await migrate_existing_users_credits()
     await init_email_ai_defaults()
 
     try:
@@ -513,6 +514,7 @@ from app.api.routes.email_ai import router as email_ai_router
 
 app.include_router(auth.router, prefix=f"{app_settings.API_V1_STR}/auth", tags=["auth"])
 app.include_router(users.router, prefix=f"{app_settings.API_V1_STR}/users", tags=["users"])
+app.include_router(credits_routes.router, prefix=f"{app_settings.API_V1_STR}/credits", tags=["credits"])
 app.include_router(settings_routes.router, prefix=f"{app_settings.API_V1_STR}/settings", tags=["settings"])
 app.include_router(search_sessions.router, prefix=f"{app_settings.API_V1_STR}/search/sessions", tags=["search-sessions"])
 app.include_router(search.router, prefix=f"{app_settings.API_V1_STR}/search", tags=["search"])
@@ -556,10 +558,12 @@ app.include_router(enrichment.router, prefix=f"{app_settings.API_V1_STR}/enrichm
 from app.api.routes import notifications as notifications_routes
 app.include_router(notifications_routes.router, prefix=f"{app_settings.API_V1_STR}/notifications", tags=["notifications"])
 
-from app.api.routes import admin_activity, admin_users
+from app.api.routes import admin_activity, admin_users, admin_credit_control
 app.include_router(admin_users.router, prefix=f"{app_settings.API_V1_STR}/admin/users", tags=["admin-users"])
 app.include_router(admin_users.router, prefix="/api/admin/users", tags=["admin-users"])
 app.include_router(admin_activity.router, prefix=f"{app_settings.API_V1_STR}/admin", tags=["admin"])
+app.include_router(admin_credit_control.router, prefix=f"{app_settings.API_V1_STR}/admin/credit-control", tags=["admin-credit-control"])
+app.include_router(admin_credit_control.router, prefix="/api/admin/credit-control", tags=["admin-credit-control"])
 from app.api.routes import crm, whatsapp_ai, email_ai, email_ai_analytics, ai_content, auto_leadfinder, easyadserver, media as media_routes
 app.include_router(crm.router, prefix=f"{app_settings.API_V1_STR}/crm", tags=["crm"])
 app.include_router(whatsapp_ai.router, prefix=f"{app_settings.API_V1_STR}/whatsapp-ai", tags=["whatsapp-ai"])

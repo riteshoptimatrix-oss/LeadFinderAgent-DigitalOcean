@@ -15,8 +15,12 @@ import {
   Users,
   History,
   LayoutGrid,
+  Coins,
+  Infinity as InfinityIcon,
+  Lock,
 } from 'lucide-react';
 import { useAuthStore } from '@/src/features/auth/store';
+import { useCredits } from '@/src/hooks/useCredits';
 import { useSidebarStore } from '@/src/lib/sidebarStore';
 import { isWorkspaceAdminRole } from '@/src/components/admin/userMeta';
 import { useQuery } from '@tanstack/react-query';
@@ -40,6 +44,14 @@ function WhatsAppIcon({ className = "w-4 h-4" }: { className?: string }) {
 
 export default function Navbar() {
   const { user, logout } = useAuthStore();
+  const {
+    availableCredits,
+    totalAllocatedCredits,
+    isUnlimited,
+    isLocked,
+    isLowCredits,
+    isLoading: isCreditsLoading,
+  } = useCredits();
 
   const {
     toggleCollapse,
@@ -131,6 +143,51 @@ export default function Navbar() {
       {/* 3. RIGHT SECTION: Add Lead + 3 AI Buttons + Bell + Grid + User */}
       {/* ======================================================== */}
       <div className="relative z-10 flex items-center gap-2 sm:gap-2.5 shrink-0">
+
+        {/* Credit Balance Indicator Pill */}
+        {!isCreditsLoading && (
+          <div
+            title={
+              isUnlimited
+                ? 'Full Access: Unlimited Credits'
+                : isLocked
+                  ? 'Account Locked: Credits Exhausted'
+                  : `Available Credits: ${availableCredits} of ${totalAllocatedCredits}`
+            }
+            className={cn(
+              'flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border text-xs font-semibold transition-all shrink-0',
+              isUnlimited
+                ? 'bg-emerald-50/90 text-emerald-700 border-emerald-200/80'
+                : isLocked
+                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                  : isLowCredits
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : 'bg-slate-50/90 text-slate-700 border-slate-200/80'
+            )}
+          >
+            {isUnlimited ? (
+              <>
+                <InfinityIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span className="hidden sm:inline">Unlimited Credits</span>
+                <span className="sm:hidden">Unlimited</span>
+              </>
+            ) : isLocked ? (
+              <>
+                <Lock className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                <span>Locked (0)</span>
+              </>
+            ) : (
+              <>
+                <Coins className={cn('w-3.5 h-3.5 shrink-0', isLowCredits ? 'text-amber-600' : 'text-blue-600')} />
+                <span className="tabular-nums">
+                  <span className="hidden md:inline">Credits: </span>
+                  {availableCredits}
+                  <span className="hidden sm:inline text-slate-400 font-medium"> / {totalAllocatedCredits}</span>
+                </span>
+              </>
+            )}
+          </div>
+        )}
 
         {/* "+ Add Lead" Button with Dropdown Options */}
         <div className="relative" ref={addLeadRef}>

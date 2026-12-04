@@ -13,6 +13,9 @@ import {
 import { toast } from 'sonner';
 import { cn, getErrorMessage } from '@/src/lib/utils';
 import { useRouter } from 'next/navigation';
+import { useCredits } from '@/src/hooks/useCredits';
+import { useCreditPricing } from '@/src/hooks/useCreditPricing';
+import CreditCostPreview from '@/src/components/credits/CreditCostPreview';
 
 
 
@@ -28,6 +31,10 @@ const WIZARD_STEPS = [
 export default function EmailCampaignWizard({ targetUserId }: { targetUserId?: string }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { hasEnoughCredits, refreshCredits } = useCredits();
+  const { getUnitCost, isFeatureActive } = useCreditPricing();
+  const emailUnitCost = getUnitCost('email_send');
+  const emailFeatureActive = isFeatureActive('email_send');
   const [isMounted, setIsMounted] = useState(false);
   const [currentStep, setCurrentStep] = useState(1);
   
@@ -880,7 +887,15 @@ export default function EmailCampaignWizard({ targetUserId }: { targetUserId?: s
                   </div>
 
                   {/* Warning / Notes */}
-                  <div className="bg-amber-50 border border-amber-200 p-5 rounded-2xl">
+                  <div className="space-y-4">
+                    <CreditCostPreview
+                      cost={selectedLeadIds.length * emailUnitCost}
+                      isFeatureInactive={!emailFeatureActive}
+                      unitLabel={`Credit Cost (${emailUnitCost} ${emailUnitCost === 1 ? 'Credit' : 'Credits'} / Email)`}
+                      quantity={selectedLeadIds.length}
+                      quantityLabel="Total Emails"
+                    />
+                    <div className="bg-amber-50 border border-amber-200 p-5 rounded-2xl">
                     <h3 className="font-bold text-amber-900 flex items-center gap-2 mb-3">
                       <AlertCircle className="w-4 h-4" /> Final Checks
                     </h3>
@@ -889,6 +904,7 @@ export default function EmailCampaignWizard({ targetUserId }: { targetUserId?: s
                       <li className="flex gap-2"><CheckCircle2 className="w-4 h-4 text-amber-500 shrink-0" /> Verify template variables are correct.</li>
                       <li className="flex gap-2"><CheckCircle2 className="w-4 h-4 text-amber-500 shrink-0" /> Check duplicate protection is active to avoid spam.</li>
                     </ul>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -914,9 +930,12 @@ export default function EmailCampaignWizard({ targetUserId }: { targetUserId?: s
               </button>
             ) : (
               <button
-                onClick={handleStartCampaign}
-                disabled={createCampaign.isPending}
-                className="group flex items-center gap-3 px-10 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-black text-lg shadow-xl shadow-blue-500/30 transition-all hover:scale-105 disabled:opacity-50 disabled:hover:scale-100"
+                onClick={async () => {
+                  await handleStartCampaign();
+                  refreshCredits();
+                }}
+                disabled={createCampaign.isPending || !emailFeatureActive || !hasEnoughCredits(selectedLeadIds.length * emailUnitCost)}
+                className="group flex items-center gap-3 px-10 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-black text-lg shadow-xl shadow-blue-500/30 transition-all hover:scale-105 disabled:opacity-50 disabled:hover:scale-100 disabled:cursor-not-allowed"
               >
                 {createCampaign.isPending ? (
                   <><Loader2 className="w-5 h-5 animate-spin" /> Preparing...</>

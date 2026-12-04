@@ -33,6 +33,12 @@ async def _resolve_authenticated_user(
         enforce_user_trial_status,
         get_trial_config,
     )
+    from app.services.credit_service import (
+        CREDITS_EXHAUSTED_HEADING,
+        CREDITS_EXHAUSTED_MESSAGE,
+        compute_credit_metadata,
+        ensure_user_credit_fields,
+    )
 
     try:
         payload = jwt.decode(
@@ -117,26 +123,33 @@ async def _resolve_authenticated_user(
     else:
         user["is_superuser"] = False
 
-    # Server-side trial expiration enforcement
+    # Server-side trial expiration enforcement & credit initialization
     if resolved_collection == "users":
+        user = await ensure_user_credit_fields(db, user)
         user = await enforce_user_trial_status(db, user)
 
+    credit_meta = compute_credit_metadata(user)
     trial_meta = compute_trial_metadata(user)
     if not allow_locked and trial_meta["is_account_locked"]:
+        lock_reason = trial_meta.get("lock_reason")
+        if lock_reason == CREDITS_EXHAUSTED_HEADING:
+            lock_msg = CREDITS_EXHAUSTED_MESSAGE
+        elif trial_meta["trial_status"] == "trial_expired":
+            lock_msg = "Your 7-day free trial has expired. Please contact support to unlock your account."
+        else:
+            lock_msg = "Your account is currently locked. Please contact support to unlock your account."
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={
                 "code": "ACCOUNT_LOCKED",
                 "trial_status": trial_meta["trial_status"],
-                "message": (
-                    "Your 7-day free trial has expired. Please contact support to unlock your account."
-                    if trial_meta["trial_status"] == "trial_expired"
-                    else "Your account is currently locked. Please contact support to unlock your account."
-                ),
+                "lock_reason": lock_reason,
+                "message": lock_msg,
             },
         )
 
     user.update(trial_meta)
+    user.update(credit_meta)
     if allow_locked:
         try:
             cfg = await get_trial_config(db)

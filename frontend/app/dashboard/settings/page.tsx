@@ -18,6 +18,7 @@ import { cn } from '@/src/lib/utils';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 import { useAuthStore } from '@/src/features/auth/store';
+import { isWorkspaceAdminRole } from '@/src/components/admin/userMeta';
 
 const ProfileSettings = React.lazy(() => import('@/components/settings/ProfileSettings'));
 const AccountSettings = React.lazy(() => import('@/components/settings/AccountSettings'));
@@ -64,10 +65,11 @@ export default function SettingsDashboard() {
     refetchOnWindowFocus: false,
   });
 
-  const isAdmin =
-    authUser?.role?.toLowerCase() === 'admin' ||
-    userProfile?.role?.toLowerCase() === 'admin' ||
-    userProfile?.is_superuser === true;
+  const isAdmin = isWorkspaceAdminRole(
+    userProfile?.role || authUser?.role,
+    userProfile?.is_superuser,
+    userProfile?.is_platform_admin
+  );
 
   const hasEmailAccess =
     isAdmin ||

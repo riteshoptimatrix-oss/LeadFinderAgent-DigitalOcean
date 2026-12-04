@@ -152,7 +152,7 @@ export default function JobProgressPage() {
     refetchInterval: (query) => {
       const jobData = liveData || initialJob;
       const isTerm = jobData && ['COMPLETED', 'PARTIALLY_COMPLETED', 'FAILED', 'CANCELLED', 'TIMEOUT', 'STOPPED'].includes(jobData.status);
-      return isTerm ? false : 3000;
+      return (isTerm || wsConnected) ? false : 3000;
     },
     staleTime: 2000,
   });
@@ -331,15 +331,9 @@ export default function JobProgressPage() {
             return;
           }
 
-          // Re-fetch lead lists or invalidations on specific events
+          // Only invalidate queries on lifecycle/terminal events; live leads and stats stream via WS state
           if ([
-            'LEAD_SAVED', 'LEAD_INSERTED', 'LEAD_UPDATED', 'LEAD_MERGED',
-            'SEARCH_COMPLETED', 'SEARCH_STARTED', 'SEARCH_PROGRESS',
-            'STATISTICS_UPDATED', 'SEARCH_HISTORY_UPDATED',
-            'BUSINESS_OPENED', 'DETAILS_LOADING', 'PHONE_FOUND', 'WEBSITE_FOUND',
-            'ADDRESS_FOUND', 'SOCIAL_FOUND', 'LEAD_CREATED', 'VALIDATION_PENDING',
-            'EXTRACTION_COMPLETED', 'EMAIL_FOUND', 'job_stopped', 'new_lead',
-            'business_discovered', 'lead_saved'
+            'SEARCH_COMPLETED', 'SEARCH_FAILED', 'SEARCH_STARTED', 'job_stopped'
           ].includes(payload.event_type || payload.type)) {
             queryClient.invalidateQueries({ queryKey: ['jobSavedLeads', id] });
             queryClient.invalidateQueries({ queryKey: ['searchHistory'] });
@@ -413,7 +407,6 @@ export default function JobProgressPage() {
               queryClient.invalidateQueries({ queryKey: ['leads'] });
               return;
             }
-            queryClient.invalidateQueries({ queryKey: ['leads'] });
             const leadData = payload.lead;
             if (leadData) {
               setLiveLeads(prevLeads => {
@@ -430,7 +423,7 @@ export default function JobProgressPage() {
                   return false;
                 });
                 if (exists) return prevLeads;
-                return [leadData, ...prevLeads].slice(0, 50);
+                return [leadData, ...prevLeads].slice(0, 200);
               });
             }
           }

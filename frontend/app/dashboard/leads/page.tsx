@@ -939,6 +939,7 @@ function LeadsPageContent() {
       filterIsAutoLead,
       lifecycleStatus,
       duplicateFilter,
+      easStatusFilter,
     ]
   );
 

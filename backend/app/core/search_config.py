@@ -5,14 +5,14 @@ class SearchSettings(BaseSettings):
     BROWSER_TIMEOUT_MS: int = 20000
     NAVIGATION_TIMEOUT_MS: int = 20000
     ACTION_TIMEOUT_MS: int = 8000
-    FEED_WAIT_TIMEOUT_MS: int = 8000
-    WORKER_GOTO_TIMEOUT_MS: int = 8000
-    WORKER_SELECTOR_TIMEOUT_MS: int = 2500
+    FEED_WAIT_TIMEOUT_MS: int = 10000
+    WORKER_GOTO_TIMEOUT_MS: int = 12000
+    WORKER_SELECTOR_TIMEOUT_MS: int = 6000
     
     # Browser Options
     HEADLESS_MODE: bool = True
     CONCURRENCY: int = 1
-    EXTRACTION_WORKERS: int = 8
+    EXTRACTION_WORKERS: int = 6
     
     # Scroll Configuration
     SCROLL_SPEED_MS: int = 180

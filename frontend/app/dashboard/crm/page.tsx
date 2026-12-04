@@ -1,14 +1,11 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import axios from 'axios';
 import Link from 'next/link';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
-import { Kanban, Filter, Plus, Search, Building, User, Calendar, 
-  ArrowRight, Activity, Zap, Star
-} from 'lucide-react';
-import { getApiUrl } from '@/src/lib/utils';
+import { Kanban, Filter, Search, Building, Star } from 'lucide-react';
+import api from '@/src/lib/axios';
 import { toast } from 'sonner';
 
 const PIPELINE_STAGES = [
@@ -40,12 +37,15 @@ interface Lead {
 export default function CRMBoard() {
   const queryClient = useQueryClient();
   const [boardData, setBoardData] = useState<Record<string, Lead[]>>({});
+  const [searchTerm, setSearchTerm] = useState('');
+  const [priorityFilter, setPriorityFilter] = useState<string>('ALL');
+  const [showFilters, setShowFilters] = useState(false);
   
   // Fetch all leads (for the board, we might want to fetch without pagination or a high limit)
   const { data, isLoading } = useQuery({
     queryKey: ['crm-pipeline'],
     queryFn: async () => {
-      const res = await axios.get(getApiUrl('/api/v1/crm/leads/pipeline'), {
+      const res = await api.get('/crm/leads/pipeline', {
         params: { limit: 500 }
       });
       return res.data.data;
@@ -73,35 +73,40 @@ export default function CRMBoard() {
   }, [data]);
 
   const updateStageMutation = useMutation({
-    mutationFn: async ({ leadId, newStage }: { leadId: string, newStage: string }) => {
-      const res = await axios.patch(getApiUrl(`/api/v1/crm/leads/${leadId}/stage`), { stage: newStage });
+    mutationFn: async ({ leadId, newStage }: { leadId: string; newStage: string; previousBoard: Record<string, Lead[]> }) => {
+      const res = await api.patch(`/crm/leads/${leadId}/stage`, { stage: newStage });
       return res.data;
     },
     onSuccess: () => {
       toast.success('Pipeline stage updated');
       queryClient.invalidateQueries({ queryKey: ['crm-pipeline'] });
     },
-    onError: () => {
+    onError: (_err, variables) => {
+      if (variables?.previousBoard) {
+        setBoardData(variables.previousBoard);
+      }
       toast.error('Failed to update stage');
     }
   });
 
   const onDragEnd = (result: any) => {
-    const { source, destination, draggableId } = result;
+    const { source, destination } = result;
 
     if (!destination) return;
     if (source.droppableId === destination.droppableId && source.index === destination.index) return;
 
     const sourceStage = source.droppableId;
     const destStage = destination.droppableId;
+    const previousBoard = boardData;
 
     // Optimistic UI update
-    const sourceLeads = Array.from(boardData[sourceStage]);
-    const destLeads = Array.from(boardData[destStage]);
+    const sourceLeads = Array.from(boardData[sourceStage] || []);
+    const destLeads = sourceStage === destStage ? sourceLeads : Array.from(boardData[destStage] || []);
     
     const [movedLead] = sourceLeads.splice(source.index, 1);
-    movedLead.pipeline_stage = destStage;
-    destLeads.splice(destination.index, 0, movedLead);
+    if (!movedLead) return;
+    const updatedLead = { ...movedLead, pipeline_stage: destStage };
+    destLeads.splice(destination.index, 0, updatedLead);
 
     setBoardData({
       ...boardData,
@@ -111,9 +116,28 @@ export default function CRMBoard() {
 
     // Fire API call
     if (sourceStage !== destStage) {
-      updateStageMutation.mutate({ leadId: movedLead.id, newStage: destStage });
+      updateStageMutation.mutate({ leadId: movedLead.id, newStage: destStage, previousBoard });
     }
   };
+
+  const filteredBoardData = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    if (!term && priorityFilter === 'ALL') return boardData;
+    const filtered: Record<string, Lead[]> = {};
+    for (const stage of Object.keys(boardData)) {
+      filtered[stage] = (boardData[stage] || []).filter((lead) => {
+        const matchesSearch =
+          !term ||
+          (lead.name || '').toLowerCase().includes(term) ||
+          (lead.website || '').toLowerCase().includes(term);
+        const matchesPriority =
+          priorityFilter === 'ALL' ||
+          (lead.priority || 'Normal').toLowerCase() === priorityFilter.toLowerCase();
+        return matchesSearch && matchesPriority;
+      });
+    }
+    return filtered;
+  }, [boardData, searchTerm, priorityFilter]);
 
   const getPriorityColor = (priority: string) => {
     switch (priority) {
@@ -134,18 +158,48 @@ export default function CRMBoard() {
           <p className="text-slate-500 mt-1">Manage leads across different stages of the sales cycle.</p>
         </div>
         
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 relative">
           <div className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
             <input 
               type="text" 
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Search board..." 
               className="pl-9 pr-4 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 w-64"
             />
           </div>
-          <button className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium hover:bg-slate-50">
-            <Filter className="w-4 h-4" /> Filters
+          <button
+            type="button"
+            onClick={() => setShowFilters((v) => !v)}
+            className={`flex items-center gap-2 px-4 py-2 border rounded-lg text-sm font-medium transition-colors ${
+              priorityFilter !== 'ALL'
+                ? 'bg-blue-50 border-blue-300 text-blue-700'
+                : 'bg-white border-slate-300 hover:bg-slate-50'
+            }`}
+          >
+            <Filter className="w-4 h-4" /> Filters{priorityFilter !== 'ALL' ? `: ${priorityFilter}` : ''}
           </button>
+          {showFilters && (
+            <div className="absolute right-0 top-12 z-20 w-48 bg-white border border-slate-200 rounded-lg shadow-lg p-2 space-y-1">
+              <div className="px-2 py-1 text-xs font-semibold text-slate-500 uppercase">Priority</div>
+              {['ALL', 'High', 'Normal', 'Low'].map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => {
+                    setPriorityFilter(p);
+                    setShowFilters(false);
+                  }}
+                  className={`w-full text-left px-2.5 py-1.5 rounded text-sm ${
+                    priorityFilter === p ? 'bg-blue-50 text-blue-700 font-medium' : 'text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {p === 'ALL' ? 'All Priorities' : p}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -162,7 +216,7 @@ export default function CRMBoard() {
                   <div className="p-3 border-b border-slate-200 bg-slate-100 flex items-center justify-between">
                     <h3 className="font-semibold text-slate-700 text-sm">{stage}</h3>
                     <span className="bg-white text-slate-600 text-xs py-0.5 px-2 rounded-full font-medium border border-slate-200">
-                      {boardData[stage]?.length || 0}
+                      {filteredBoardData[stage]?.length || 0}
                     </span>
                   </div>
                   
@@ -173,7 +227,7 @@ export default function CRMBoard() {
                         {...provided.droppableProps}
                         className={`flex-1 overflow-y-auto p-3 space-y-3 transition-colors ${snapshot.isDraggingOver ? 'bg-blue-50/50' : ''}`}
                       >
-                        {boardData[stage]?.map((lead, index) => (
+                        {filteredBoardData[stage]?.map((lead, index) => (
                           <Draggable key={lead.id} draggableId={lead.id} index={index}>
                             {(provided, snapshot) => (
                               <div

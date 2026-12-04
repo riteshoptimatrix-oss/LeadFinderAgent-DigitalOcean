@@ -41,8 +41,16 @@ export default function LiveCampaignDashboard() {
   const [isRetrying, setIsRetrying] = useState<boolean>(false);
 
   const ws = useRef<WebSocket | null>(null);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isUnmountedRef = useRef<boolean>(false);
+  const statusRef = useRef<string>(status);
 
   useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
+  useEffect(() => {
+    isUnmountedRef.current = false;
     setIsMounted(true);
     const activeCampaign = localStorage.getItem('wa_active_campaign');
     if (activeCampaign) {
@@ -54,8 +62,14 @@ export default function LiveCampaignDashboard() {
     }
 
     return () => {
+      isUnmountedRef.current = true;
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
       if (ws.current) {
         ws.current.close();
+        ws.current = null;
       }
     };
   }, []);
@@ -193,8 +207,18 @@ export default function LiveCampaignDashboard() {
     };
 
     socket.onclose = () => {
-      setTimeout(() => {
-        if (campaignId) connectWebSocket(campaignId);
+      if (isUnmountedRef.current) return;
+      const curStatus = (statusRef.current || '').toUpperCase();
+      if (curStatus === 'COMPLETED' || curStatus === 'CANCELLED' || curStatus === 'FAILED') {
+        return;
+      }
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+      }
+      reconnectTimerRef.current = setTimeout(() => {
+        if (!isUnmountedRef.current && id) {
+          connectWebSocket(id);
+        }
       }, 5000);
     };
 

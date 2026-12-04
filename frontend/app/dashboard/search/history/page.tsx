@@ -23,7 +23,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   XCircle,
-  Clock,
   MapPin,
   Layers,
   Sparkles,
@@ -216,20 +215,6 @@ function formatTimestamp(value?: string | null): string | null {
     minute: '2-digit',
     hour12: true,
   }).format(date);
-}
-
-function formatDuration(seconds?: number | null): string {
-  if (seconds === undefined || seconds === null || Number.isNaN(Number(seconds))) {
-    return '—';
-  }
-  const totalSec = Math.max(0, Math.floor(Number(seconds)));
-  if (totalSec < 60) return `${totalSec}s`;
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  if (mins < 60) return `${mins}m ${secs}s`;
-  const hrs = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  return `${hrs}h ${remMins}m`;
 }
 
 export default function SearchHistoryPage() {
@@ -437,6 +422,8 @@ export default function SearchHistoryPage() {
       status === 'PARTIAL' ? 'ALL' : status,
       leadSource,
       campaignId,
+      dateFrom,
+      dateTo,
       sortBy,
       sortOrder,
     ];
@@ -1044,12 +1031,6 @@ export default function SearchHistoryPage() {
                       Collected / Target {sortBy === 'total_leads' && (sortOrder === 1 ? '↑' : '↓')}
                     </th>
                     <th
-                      className="w-28 px-4 py-3.5 cursor-pointer hover:text-slate-700"
-                      onClick={() => handleSort('duration_seconds')}
-                    >
-                      Duration {sortBy === 'duration_seconds' && (sortOrder === 1 ? '↑' : '↓')}
-                    </th>
-                    <th
                       className="min-w-[175px] px-4 py-3.5 cursor-pointer hover:text-slate-700"
                       onClick={() => handleSort('started_at')}
                     >
@@ -1176,13 +1157,6 @@ export default function SearchHistoryPage() {
                               />
                             </div>
                           )}
-                        </td>
-
-                        <td className="px-4 py-4 whitespace-nowrap align-middle font-mono text-xs text-slate-600 tabular-nums">
-                          <div className="inline-flex items-center gap-1">
-                            <Clock className="w-3.5 h-3.5 text-slate-400" />
-                            {formatDuration(job?.duration_seconds)}
-                          </div>
                         </td>
 
                         <td className="px-4 py-4 whitespace-nowrap align-middle">
@@ -1341,18 +1315,12 @@ export default function SearchHistoryPage() {
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50/80 rounded-xl p-3 border border-slate-100">
-                      <div>
+                      <div className="col-span-2">
                         <span className="text-slate-400 block">Collected / Target</span>
                         <span className="font-bold text-slate-900 tabular-nums">
                           {collected}
                         </span>
                         <span className="text-slate-400 tabular-nums"> / {target ?? '—'}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400 block">Duration</span>
-                        <span className="font-mono font-medium text-slate-700 tabular-nums">
-                          {formatDuration(job?.duration_seconds)}
-                        </span>
                       </div>
                       <div className="col-span-2 pt-1 border-t border-slate-200/60">
                         <span className="text-slate-400">Started: </span>

@@ -108,11 +108,11 @@ class PlaywrightEngine:
             user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
         )
 
-    # Abort images, media, fonts, map tiles, and trackers at network layer across all tabs
+        # Abort images, media, fonts, map tiles, and trackers at network layer across all tabs
         async def _block_heavy_resources(route):
             req = route.request
             rtype = req.resource_type
-            if rtype in ("image", "media", "font", "manifest"):
+            if rtype in ("image", "media", "font"):
                 await route.abort()
                 return
             url_low = req.url.lower()
@@ -121,9 +121,7 @@ class PlaywrightEngine:
                 "googletagmanager.com", "play.google.com/log", "ggpht.com",
                 "lh3.googleusercontent.com", "lh4.googleusercontent.com", "lh5.googleusercontent.com",
                 "streetviewpixels", "photometa", "/maps/vt", "khms", "geometry",
-                "/maps/preview/log204", "gen_204", "ogs.google.com", "apis.google.com",
-                "accounts.google.com", "clients1.google.com", "clients2.google.com",
-                "fonts.gstatic.com"
+                "/maps/preview/log204", "gen_204"
             )):
                 await route.abort()
             else:
@@ -408,13 +406,176 @@ class PlaywrightEngine:
                 continue
         return False
 
-    async def scroll_results(self, limit: int, status_callback: Optional[Callable[[str], None]] = None, seen_urls: Optional[set] = None) -> AsyncGenerator[Tuple[str, str], None]:
+    _JS_EXTRACT_BUSINESS = '''() => {
+        const excluded = new Set(["results", "search", "directions", "overview"]);
+        let name = null;
+        const primaryH1 = document.querySelector('h1.DUwDvf, h1[class*="fontHeadlineLarge"], div[role="main"] h1');
+        if (primaryH1) {
+            const t = (primaryH1.innerText || primaryH1.textContent || "").trim();
+            if (t && !excluded.has(t.toLowerCase())) name = t;
+        }
+        if (!name) {
+            for (const h1 of document.querySelectorAll('h1')) {
+                const t = (h1.innerText || h1.textContent || "").trim();
+                if (t && !excluded.has(t.toLowerCase())) { name = t; break; }
+            }
+        }
+        if (!name) return null;
+
+        const url = window.location.href;
+        let coordinates = null;
+        const m = url.match(/@(-?\\d+\\.\\d+),(-?\\d+\\.\\d+)/);
+        if (m) coordinates = { latitude: parseFloat(m[1]), longitude: parseFloat(m[2]) };
+
+        let rating = null;
+        for (const sp of document.querySelectorAll('span')) {
+            const txt = (sp.textContent || "").trim();
+            if (/^\\d\\.\\d$/.test(txt)) { rating = parseFloat(txt); break; }
+        }
+
+        let reviews_count = null;
+        for (const el of document.querySelectorAll('button, span')) {
+            const txt = (el.textContent || "").trim();
+            if (/^\\([\\d,]+\\)$/.test(txt)) {
+                reviews_count = parseInt(txt.replace(/[(),]/g, ''), 10);
+                break;
+            }
+        }
+        if (reviews_count === null) {
+            const revEl = document.querySelector('[aria-label*="review" i]');
+            if (revEl) {
+                const mRev = (revEl.getAttribute('aria-label') || '').match(/([\\d,]+)\\s+review/i);
+                if (mRev) reviews_count = parseInt(mRev[1].replace(/,/g, ''), 10);
+            }
+        }
+
+        let category = null;
+        for (const sel of ['button[jsaction*="category"]', 'button.DkEaL']) {
+            const el = document.querySelector(sel);
+            if (el) {
+                const t = (el.textContent || "").trim();
+                if (t && t.length > 2 && t.length < 60) { category = t; break; }
+            }
+        }
+        if (!category) {
+            for (const btn of document.querySelectorAll('button[class*="fontBodyMedium"]')) {
+                const t = (btn.textContent || "").trim();
+                if (t && !/^[\\d.,()]+$/.test(t) && !t.includes('·') && t.length > 3 && t.length < 40) {
+                    category = t; break;
+                }
+            }
+        }
+
+        let address = null, phone = null, website = null;
+        for (const el of document.querySelectorAll('[data-item-id]')) {
+            const itemId = el.getAttribute('data-item-id') || '';
+            const text = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+            if (itemId.startsWith('address:')) {
+                address = text;
+            } else if (itemId.startsWith('phone:')) {
+                phone = text.replace('Phone:', '').trim();
+            } else if (itemId.startsWith('authority:')) {
+                website = el.getAttribute('href') || text.replace('Website:', '').trim();
+            }
+        }
+
+        if (!website) {
+            for (const a of document.querySelectorAll('a[href^="http"]')) {
+                const href = a.getAttribute('href') || '';
+                if (href.includes('google.com') || href.includes('gstatic')) continue;
+                const aria = (a.getAttribute('aria-label') || '').toLowerCase();
+                const txt = (a.textContent || '').toLowerCase();
+                if (aria.includes('website') || txt.includes('website') || aria.includes('visit')) {
+                    website = href; break;
+                }
+            }
+        }
+
+        if (!phone) {
+            const pBtn = document.querySelector('[aria-label^="Phone" i]');
+            if (pBtn) {
+                const lbl = pBtn.getAttribute('aria-label') || '';
+                phone = lbl.replace(/Phone:?/i, '').trim() || (pBtn.innerText || '').trim();
+            }
+        }
+        if (!address) {
+            const aBtn = document.querySelector('[aria-label^="Address:" i]');
+            if (aBtn) {
+                const lbl = aBtn.getAttribute('aria-label') || '';
+                address = lbl.replace(/Address:/i, '').trim() || (aBtn.innerText || '').trim();
+            }
+        }
+        if (phone) phone = phone.replace(/\\ue0b0/g, '').trim();
+        if (address) address = address.replace(/\\ue0c8/g, '').trim();
+
+        const opening_hours = [];
+        const table = document.querySelector('table');
+        if (table) {
+            for (const row of table.querySelectorAll('tr')) {
+                const cols = row.querySelectorAll('td');
+                if (cols.length >= 2) {
+                    const day = (cols[0].textContent || '').trim();
+                    const hrs = (cols[1].textContent || '').trim();
+                    if (day || hrs) opening_hours.push(day + ': ' + hrs);
+                }
+            }
+        }
+
+        const images = [];
+        for (const img of document.querySelectorAll('img[src*="ggpht.com"]')) {
+            const src = img.getAttribute('src');
+            if (src && !images.includes(src)) {
+                images.push(src);
+                if (images.length >= 5) break;
+            }
+        }
+
+        return {
+            name, category, url, rating, reviews_count,
+            phone, website, address, coordinates, opening_hours, images
+        };
+    }'''
+
+    async def scroll_and_extract(
+        self,
+        limit: int,
+        status_callback: Optional[Callable[[str], None]] = None,
+        seen_urls: Optional[set] = None,
+    ) -> AsyncGenerator[Tuple[Dict[str, Any], str], None]:
         """
-        Continuous discovery loop over the Google Maps results feed.
+        High-speed pipelined discovery + in-browser JS extraction.
+        Yields (extracted_data_dict, current_url) without serializing full HTML.
         """
+        async for item, current_url in self._run_pipeline(
+            limit=limit, status_callback=status_callback, seen_urls=seen_urls, extract_data=True
+        ):
+            yield item, current_url
+
+    async def scroll_results(
+        self,
+        limit: int,
+        status_callback: Optional[Callable[[str], None]] = None,
+        seen_urls: Optional[set] = None,
+    ) -> AsyncGenerator[Tuple[str, str], None]:
+        """
+        Continuous discovery loop over the Google Maps results feed (HTML mode).
+        """
+        async for item, current_url in self._run_pipeline(
+            limit=limit, status_callback=status_callback, seen_urls=seen_urls, extract_data=False
+        ):
+            yield item, current_url
+
+    async def _run_pipeline(
+        self,
+        limit: int,
+        status_callback: Optional[Callable[[str], None]] = None,
+        seen_urls: Optional[set] = None,
+        extract_data: bool = True,
+    ) -> AsyncGenerator[Tuple[Any, str], None]:
         if self._needs_proactor and self._proactor_loop:
             caller_loop = asyncio.get_running_loop()
-            q: asyncio.Queue[Tuple[Optional[str], Optional[str], Optional[Exception]]] = asyncio.Queue()
+            q: asyncio.Queue[Tuple[Any, Optional[str], Optional[Exception]]] = asyncio.Queue()
+            proactor_stop_flag = {"stopped": False}
 
             def safe_status_callback(stage: str):
                 if status_callback:
@@ -423,189 +584,232 @@ class PlaywrightEngine:
                     except Exception:
                         pass
 
+            stop_evt_holder: Dict[str, Optional[asyncio.Event]] = {"evt": None}
+
             async def _producer():
+                evt = asyncio.Event()
+                stop_evt_holder["evt"] = evt
+                if proactor_stop_flag["stopped"]:
+                    evt.set()
                 try:
-                    async for detail_html, current_url in self._scroll_results_internal(limit, safe_status_callback, seen_urls=seen_urls):
-                        caller_loop.call_soon_threadsafe(q.put_nowait, (detail_html, current_url, None))
+                    async for payload, current_url in self._scroll_pipeline_internal(
+                        limit, safe_status_callback, seen_urls=seen_urls, extract_data=extract_data, stop_event=evt
+                    ):
+                        if proactor_stop_flag["stopped"]:
+                            break
+                        caller_loop.call_soon_threadsafe(q.put_nowait, (payload, current_url, None))
                     caller_loop.call_soon_threadsafe(q.put_nowait, (None, None, None))
                 except Exception as exc:
                     caller_loop.call_soon_threadsafe(q.put_nowait, (None, None, exc))
 
             asyncio.run_coroutine_threadsafe(_producer(), self._proactor_loop)
 
-            while True:
-                detail_html, current_url, exc = await q.get()
-                if exc is not None:
-                    raise exc
-                if detail_html is None:
-                    break
-                yield detail_html, current_url
+            try:
+                while True:
+                    payload, current_url, exc = await q.get()
+                    if exc is not None:
+                        raise exc
+                    if payload is None:
+                        break
+                    yield payload, current_url
+            finally:
+                proactor_stop_flag["stopped"] = True
+                if stop_evt_holder["evt"] is not None and self._proactor_loop:
+                    try:
+                        self._proactor_loop.call_soon_threadsafe(stop_evt_holder["evt"].set)
+                    except Exception:
+                        pass
         else:
-            async for item in self._scroll_results_internal(limit, status_callback, seen_urls=seen_urls):
-                yield item
+            stop_evt = asyncio.Event()
+            try:
+                async for item in self._scroll_pipeline_internal(
+                    limit, status_callback, seen_urls=seen_urls, extract_data=extract_data, stop_event=stop_evt
+                ):
+                    yield item
+            finally:
+                stop_evt.set()
 
-    async def _scroll_results_internal(self, limit: int, status_callback: Optional[Callable[[str], None]] = None, seen_urls: Optional[set] = None) -> AsyncGenerator[Tuple[str, str], None]:
+    async def _scroll_pipeline_internal(
+        self,
+        limit: int,
+        status_callback: Optional[Callable[[str], None]] = None,
+        seen_urls: Optional[set] = None,
+        extract_data: bool = True,
+        stop_event: Optional[asyncio.Event] = None,
+    ) -> AsyncGenerator[Tuple[Any, str], None]:
         """
-        Continuous discovery loop over the Google Maps results feed.
-
-        Yields (detail_html, current_url) for every newly discovered business.
-        The loop does NOT stop when ``len(discovered) == limit`` — the consumer
-        (SearchService) decides when the target of valid unique saved leads has
-        been reached and stops pulling. This generator only terminates when:
-
-        * Google Maps indicates the end of the list, or
-        * several consecutive discovery cycles return no new unique businesses
-          (multi-signal source exhaustion detection).
-
-        ``limit`` is used purely for progress logging / discovery expectations.
+        True producer-consumer discovery pipeline:
+        - Main feed page continuously scrolls and pushes new place hrefs into `href_queue`.
+        - N concurrent worker tabs pop hrefs immediately without waiting for batch boundaries.
+        - Extracts structured dicts via in-browser JS (`extract_data=True`) or raw HTML (`extract_data=False`).
         """
-        if status_callback: status_callback("INITIALIZING")
-        logger.info(f"[ENGINE] Starting continuous discovery. Target: {limit} valid leads.")
+        if status_callback:
+            status_callback("INITIALIZING")
+        logger.info(f"[ENGINE] Starting pipelined discovery (fast_js={extract_data}). Target: {limit} valid leads.")
 
         feed_locator = self.page.locator('div[role="feed"]')
         processed_links = set()
 
-        # Check if Google Maps landed directly on a single place page
+        # Direct single place page
         if "/maps/place/" in self.page.url:
             current_place_url = self.page.url
             processed_links.add(current_place_url)
             logger.info(f"[ENGINE] Detected direct single place view ({current_place_url}). Extracting directly...")
-            yield await self.page.content(), current_place_url
+            if extract_data:
+                data = await self.page.evaluate(self._JS_EXTRACT_BUSINESS)
+                if data:
+                    yield data, current_place_url
+            else:
+                yield await self.page.content(), current_place_url
             return
 
-        consecutive_empty_cycles = 0
-        consecutive_unmoved_cycles = 0
-        max_empty_cycles = max(1, int(getattr(search_config, "MAX_CONSECUTIVE_EMPTY_CYCLES", 6) or 6))
-        max_unmoved_cycles = max(1, int(getattr(search_config, "MIN_UNMOVED_CYCLES", 3) or 3))
-
-        while True:
+        desired_workers = max(1, int(getattr(search_config, "EXTRACTION_WORKERS", 8) or 8))
+        while len(self._worker_pages) < desired_workers:
             try:
-                all_hrefs = await self.page.evaluate(
-                    '''() => Array.from(document.querySelectorAll('div[role="feed"] a[href*="/maps/place"]'))
-                        .map(a => a.getAttribute('href'))
-                        .filter(Boolean)'''
-                )
-            except PlaywrightError:
-                all_hrefs = []
-
-            new_hrefs = []
-            for href in all_hrefs:
-                if href in processed_links or (seen_urls is not None and href in seen_urls):
-                    continue
-                processed_links.add(href)
-                new_hrefs.append(href)
-
-            new_links_found = len(new_hrefs) > 0
-
-            # Extract details using persistent worker pool (5 concurrent tabs)
-            if new_hrefs:
-                # Ensure worker pages are ready in pool
-                desired_workers = 5
-                while len(self._worker_pages) < desired_workers:
-                    try:
-                        wp = await self.context.new_page()
-                        self._worker_pages.append(wp)
-                    except Exception as e:
-                        logger.warning(f"[ENGINE] Failed to allocate worker tab: {e}")
-                        break
-
-                href_queue = asyncio.Queue()
-                for h in new_hrefs:
-                    href_queue.put_nowait(h)
-
-                result_queue = asyncio.Queue()
-
-                async def _worker_loop(wp: Page):
-                    while not href_queue.empty():
-                        try:
-                            target_href = href_queue.get_nowait()
-                        except asyncio.QueueEmpty:
-                            break
-                        try:
-                            if wp.is_closed():
-                                wp = await self.context.new_page()
-
-                            await wp.goto(target_href, wait_until="domcontentloaded", timeout=10000)
-
-                            # Fast check for detail title or item
-                            try:
-                                await wp.wait_for_selector('h1.DUwDvf, h1, [data-item-id]', timeout=2000)
-                            except PlaywrightError:
-                                pass
-
-                            c_url = wp.url
-                            c_html = await wp.content()
-                            await result_queue.put((c_html, c_url))
-                        except Exception as e:
-                            logger.warning(f"[ENGINE] Failed to extract details for {target_href}: {e}")
-                        finally:
-                            href_queue.task_done()
-                            await asyncio.sleep(0.03)  # Minimal spacing between tab navigations
-
-                # Run worker loops across pooled worker pages
-                active_workers = self._worker_pages[:desired_workers]
-                worker_tasks = [asyncio.create_task(_worker_loop(wp)) for wp in active_workers]
-
-                extracted_count = 0
-                total_to_extract = len(new_hrefs)
-
-                while extracted_count < total_to_extract and not (href_queue.empty() and result_queue.empty() and all(t.done() for t in worker_tasks)):
-                    try:
-                        res = await asyncio.wait_for(result_queue.get(), timeout=2.0)
-                        extracted_count += 1
-                        d_html, d_url = res
-                        logger.info(f"[ENGINE] Fast-extracted business ({len(processed_links)} tracked, target {limit})...")
-                        yield d_html, d_url
-                    except asyncio.TimeoutError:
-                        if href_queue.empty() and all(t.done() for t in worker_tasks):
-                            break
-
-                await asyncio.gather(*worker_tasks, return_exceptions=True)
-
-                while not result_queue.empty():
-                    d_html, d_url = result_queue.get_nowait()
-                    logger.info(f"[ENGINE] Fast-extracted business ({len(processed_links)} tracked, target {limit})...")
-                    yield d_html, d_url
-
-            # End-of-list marker: Google explicitly signals there are no more results
-            try:
-                end_marker = self.page.locator('text="You\'ve reached the end of the list."')
-                if await end_marker.count() > 0 and await end_marker.is_visible():
-                    logger.info("[ENGINE] 'End of list' marker detected. Source exhausted.")
-                    break
-            except PlaywrightError:
-                pass
-
-            if new_links_found:
-                consecutive_empty_cycles = 0
-            else:
-                consecutive_empty_cycles += 1
-
-            if status_callback: status_callback("SCROLLING")
-            logger.info(
-                f"[ENGINE] Scrolling for more results... "
-                f"(consecutive empty cycles: {consecutive_empty_cycles}/{max_empty_cycles})"
-            )
-
-            scroll_moved = await self._scroll_feed(feed_locator)
-            await asyncio.sleep(0.25)  # Fast responsive wait for next feed batch
-
-            if not scroll_moved:
-                consecutive_unmoved_cycles += 1
-            else:
-                consecutive_unmoved_cycles = 0
-
-            exhausted = consecutive_empty_cycles >= max_empty_cycles
-            if not exhausted and consecutive_empty_cycles >= 3 and consecutive_unmoved_cycles >= 2:
-                # Secondary multi-signal check: several empty cycles combined with a
-                # feed whose scroll position no longer changes.
-                exhausted = True
-
-            if exhausted:
-                logger.info(
-                    f"[ENGINE] No new unique results after {consecutive_empty_cycles} consecutive scroll cycles "
-                    f"(scroll moved: {scroll_moved}). Assuming source exhausted."
-                )
+                wp = await self.context.new_page()
+                self._worker_pages.append(wp)
+            except Exception as e:
+                logger.warning(f"[ENGINE] Failed to allocate worker tab: {e}")
                 break
 
-        logger.info(f"[ENGINE] Discovery finished. Discovered {len(processed_links)} unique businesses.")
+        active_workers = self._worker_pages[:desired_workers]
+        href_queue: asyncio.Queue = asyncio.Queue()
+        result_queue: asyncio.Queue = asyncio.Queue()
+        scroller_done = asyncio.Event()
+        if stop_event is None:
+            stop_event = asyncio.Event()
+
+        max_empty_cycles = max(1, int(getattr(search_config, "MAX_CONSECUTIVE_EMPTY_CYCLES", 5) or 5))
+        max_unmoved_cycles = max(1, int(getattr(search_config, "MIN_UNMOVED_CYCLES", 3) or 3))
+        scroll_sleep = max(0.08, float(getattr(search_config, "SCROLL_SPEED_MS", 180) or 180) / 1000.0)
+        worker_goto_timeout = int(getattr(search_config, "WORKER_GOTO_TIMEOUT_MS", 8000) or 8000)
+        worker_sel_timeout = int(getattr(search_config, "WORKER_SELECTOR_TIMEOUT_MS", 2500) or 2500)
+
+        async def _scroller_loop():
+            consecutive_empty_cycles = 0
+            consecutive_unmoved_cycles = 0
+            try:
+                while not stop_event.is_set():
+                    try:
+                        all_hrefs = await self.page.evaluate(
+                            '''() => Array.from(document.querySelectorAll('div[role="feed"] a[href*="/maps/place"]'))
+                                .map(a => a.getAttribute('href'))
+                                .filter(Boolean)'''
+                        )
+                    except PlaywrightError:
+                        all_hrefs = []
+
+                    new_count = 0
+                    for href in all_hrefs:
+                        if href in processed_links or (seen_urls is not None and href in seen_urls):
+                            continue
+                        processed_links.add(href)
+                        await href_queue.put(href)
+                        new_count += 1
+
+                    # Check explicit end-of-list marker
+                    try:
+                        end_visible = await self.page.evaluate(
+                            '''() => {
+                                const els = document.querySelectorAll('div[role="feed"] span, div[role="feed"] p');
+                                for (const el of els) {
+                                    if ((el.textContent || '').includes("You've reached the end of the list.")) return true;
+                                }
+                                return false;
+                            }'''
+                        )
+                        if end_visible:
+                            logger.info("[ENGINE] 'End of list' marker detected. Source exhausted.")
+                            break
+                    except PlaywrightError:
+                        pass
+
+                    if new_count > 0:
+                        consecutive_empty_cycles = 0
+                    else:
+                        consecutive_empty_cycles += 1
+
+                    if stop_event.is_set():
+                        break
+
+                    if status_callback:
+                        status_callback("SCROLLING")
+
+                    scroll_moved = await self._scroll_feed(feed_locator)
+                    await asyncio.sleep(scroll_sleep)
+
+                    if not scroll_moved:
+                        consecutive_unmoved_cycles += 1
+                    else:
+                        consecutive_unmoved_cycles = 0
+
+                    if consecutive_empty_cycles >= max_empty_cycles or (
+                        consecutive_empty_cycles >= 3 and consecutive_unmoved_cycles >= max_unmoved_cycles
+                    ):
+                        logger.info(
+                            f"[ENGINE] Feed exhausted after {consecutive_empty_cycles} empty cycles "
+                            f"(unmoved: {consecutive_unmoved_cycles})."
+                        )
+                        break
+            finally:
+                scroller_done.set()
+
+        async def _worker_loop(wp: Page):
+            while not stop_event.is_set():
+                try:
+                    target_href = await asyncio.wait_for(href_queue.get(), timeout=0.25)
+                except asyncio.TimeoutError:
+                    if scroller_done.is_set() and href_queue.empty():
+                        break
+                    continue
+
+                try:
+                    if stop_event.is_set():
+                        break
+                    if wp.is_closed():
+                        wp = await self.context.new_page()
+
+                    await wp.goto(target_href, wait_until="commit", timeout=worker_goto_timeout)
+                    try:
+                        await wp.wait_for_selector('h1.DUwDvf, h1, [data-item-id]', timeout=worker_sel_timeout)
+                    except PlaywrightError:
+                        pass
+
+                    c_url = wp.url
+                    if extract_data:
+                        extracted = await wp.evaluate(self._JS_EXTRACT_BUSINESS)
+                        if extracted:
+                            await result_queue.put((extracted, c_url))
+                    else:
+                        c_html = await wp.content()
+                        await result_queue.put((c_html, c_url))
+                except Exception as e:
+                    logger.debug(f"[ENGINE] Worker failed for {target_href}: {e}")
+                finally:
+                    href_queue.task_done()
+
+        scroller_task = asyncio.create_task(_scroller_loop())
+        worker_tasks = [asyncio.create_task(_worker_loop(wp)) for wp in active_workers]
+
+        try:
+            while True:
+                if stop_event.is_set():
+                    break
+                try:
+                    payload, d_url = await asyncio.wait_for(result_queue.get(), timeout=0.35)
+                    yield payload, d_url
+                except asyncio.TimeoutError:
+                    if scroller_done.is_set() and href_queue.empty() and all(t.done() for t in worker_tasks) and result_queue.empty():
+                        break
+        finally:
+            stop_event.set()
+            scroller_task.cancel()
+            for wt in worker_tasks:
+                wt.cancel()
+            await asyncio.gather(scroller_task, *worker_tasks, return_exceptions=True)
+
+        while not result_queue.empty():
+            payload, d_url = result_queue.get_nowait()
+            yield payload, d_url
+
+        logger.info(f"[ENGINE] Pipeline finished. Discovered {len(processed_links)} unique businesses.")

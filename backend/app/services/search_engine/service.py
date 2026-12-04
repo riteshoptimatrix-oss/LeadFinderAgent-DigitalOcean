@@ -30,6 +30,7 @@ class SearchService:
         self.progress = Progress()
         self.validator = Validator()
         self._last_db_progress_time = 0.0
+        self._last_ws_stats_time = 0.0
         self._last_saved_count = -1
 
     def _raise_if_stopped(self, job_id: str):
@@ -54,23 +55,25 @@ class SearchService:
             return 0
 
     async def _broadcast_and_update_progress(self, job_id: str, counters: Dict[str, int], limit: int, force: bool = False):
-        """Broadcasts live stats and persists granular progress counters with debounce to protect DB."""
+        """Broadcasts live stats and persists granular progress counters with debounce to protect DB and WS."""
         import time
-        remaining = max(0, limit - counters['saved'])
-        # Always broadcast live stats over WebSocket for immediate UI responsiveness
-        await search_ws_manager.broadcast_stats(job_id, {
-            "processed": counters['found'],
-            "total_found": counters['found'],
-            "total_leads": counters['saved'],
-            "saved": counters['saved'],
-            "duplicates": counters['duplicates'],
-            "failed": counters['rejected'],
-            "requested_target": limit,
-            "actual_collected": counters['saved'],
-            "remaining": remaining,
-        })
-
         now = time.time()
+        remaining = max(0, limit - counters['saved'])
+
+        if force or counters['saved'] != self._last_saved_count or (now - self._last_ws_stats_time) > 0.35:
+            self._last_ws_stats_time = now
+            await search_ws_manager.broadcast_stats(job_id, {
+                "processed": counters['found'],
+                "total_found": counters['found'],
+                "total_leads": counters['saved'],
+                "saved": counters['saved'],
+                "duplicates": counters['duplicates'],
+                "failed": counters['rejected'],
+                "requested_target": limit,
+                "actual_collected": counters['saved'],
+                "remaining": remaining,
+            })
+
         if force or counters['saved'] != self._last_saved_count or (now - self._last_db_progress_time) > 1.5:
             self._last_db_progress_time = now
             self._last_saved_count = counters['saved']
@@ -181,10 +184,15 @@ class SearchService:
                 "saved": initial_saved,
             }
             seen_urls = set()
+            seen_phones = set()
+            seen_domains = set()
             target_reached = initial_saved >= limit
             consecutive_zero_queries = 0
             consecutive_skipped = 0
             saturated_early = False
+
+            from .storage import _collect_phones, _normalize_domain
+            import re as _re
 
             for query_idx, search_query in enumerate(query_plan, 1):
                 if target_reached or saturated_early:
@@ -194,14 +202,15 @@ class SearchService:
 
                 self._raise_if_stopped(job_id)
 
-                # Authoritative MongoDB check before starting next query
-                db_saved = await self._count_saved_leads(job_id)
-                if db_saved > counters['saved']:
-                    counters['saved'] = db_saved
-                if db_saved >= limit:
-                    target_reached = True
-                    logger.info(f"[TARGET REACHED] Authoritative count {db_saved} >= {limit}")
-                    break
+                # Authoritative MongoDB check periodically (every 5 queries or near target)
+                if query_idx == 1 or query_idx % 5 == 0 or counters['saved'] >= max(1, limit - 10):
+                    db_saved = await self._count_saved_leads(job_id)
+                    if db_saved > counters['saved']:
+                        counters['saved'] = db_saved
+                    if db_saved >= limit:
+                        target_reached = True
+                        logger.info(f"[TARGET REACHED] Authoritative count {db_saved} >= {limit}")
+                        break
 
                 nav_message = f"Query {query_idx}/{total_queries}: {search_query} (Collected {counters['saved']}/{limit})"
                 await self.progress.update_status(job_id, "RUNNING", stage="OPENING_GOOGLE_MAPS", message=nav_message)
@@ -219,30 +228,37 @@ class SearchService:
                 def status_callback(stage: str):
                     pass
 
-                async for detail_html, current_url in engine.scroll_results(limit=limit, status_callback=status_callback, seen_urls=seen_urls):
+                async for extracted_item, current_url in engine.scroll_and_extract(limit=limit, status_callback=status_callback, seen_urls=seen_urls):
                     self._raise_if_stopped(job_id)
                     if current_url in seen_urls:
                         continue
                     seen_urls.add(current_url)
                     counters['discovered'] += 1
-                    logger.info(f"[DISCOVERY] Discovered business #{counters['discovered']}: {current_url}")
 
                     try:
-                        # Parse HTML
-                        data = Parser.extract_business_cards(detail_html, current_url)
+                        # Use pre-extracted dict from in-browser JS, or fall back to HTML parser
+                        if isinstance(extracted_item, dict):
+                            data = extracted_item
+                        else:
+                            data = Parser.extract_business_cards(extracted_item, current_url)
                         if not data:
                             logger.warning(f"[SERVICE] Parser returned empty data for {current_url}")
                             continue
 
                         counters['found'] += 1
 
-                        logger.info(
-                            f"PHONES_EXTRACTED: job={job_id} business={data.get('name')} "
-                            f"phones={data.get('phone')}"
-                        )
+                        # Fast in-memory per-job deduplication before hitting MongoDB
+                        item_phones = _collect_phones(data)
+                        item_phone_digits = _re.sub(r'\D', '', item_phones[0]) if item_phones else None
+                        item_domain = _normalize_domain(data.get("website"))
+                        if (item_phone_digits and item_phone_digits in seen_phones) or (item_domain and item_domain in seen_domains):
+                            counters['duplicates'] += 1
+                            consecutive_skipped += 1
+                            await search_ws_manager.broadcast_event(job_id, "duplicate_found", data={"business": data})
+                            continue
 
-                        # Process via Pipeline (Validator) - fast rule & cached check
-                        is_valid, reason = self.validator.validate(keyword, data)
+                        # Process via Pipeline (Validator) in thread so semantic model never blocks event loop
+                        is_valid, reason = await asyncio.to_thread(self.validator.validate, keyword, data)
 
                         if not is_valid:
                             counters['rejected'] += 1
@@ -266,6 +282,10 @@ class SearchService:
                                 counters['accepted'] -= 1
                                 counters['duplicates'] += 1
                                 consecutive_skipped += 1
+                                if item_phone_digits:
+                                    seen_phones.add(item_phone_digits)
+                                if item_domain:
+                                    seen_domains.add(item_domain)
                                 logger.info(f"[SERVICE] Duplicate DB found: {data.get('name')}")
                                 await self.progress.log(job_id, stage="DUPLICATE", message=f"Duplicate lead skipped: {data.get('name')}")
                                 await search_ws_manager.broadcast_event(job_id, "duplicate_found", data={"business": data})
@@ -291,10 +311,13 @@ class SearchService:
                             else:
                                 counters['saved'] += 1
                                 consecutive_skipped = 0
+                                if item_phone_digits:
+                                    seen_phones.add(item_phone_digits)
+                                if item_domain:
+                                    seen_domains.add(item_domain)
 
                                 # Log valid finding immediately to UI only after successful save
                                 await search_ws_manager.broadcast_new_lead(job_id, data, counters['saved'])
-                                await search_ws_manager.broadcast_event(job_id, "business_discovered", data={"business": data})
                                 await search_ws_manager.broadcast_event(job_id, "lead_saved", data={"business": data})
                                 logger.info(f"[SAVE] Saved {counters['saved']}/{limit}")
 

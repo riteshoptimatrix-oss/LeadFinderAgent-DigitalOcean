@@ -1,14 +1,43 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
+import { useRouter } from 'next/navigation';
 import api from '@/src/lib/axios';
+import { useAuthStore } from '@/src/features/auth/store';
+import { isWorkspaceAdminRole } from '@/src/components/admin/userMeta';
 import { PageHeader } from '@/src/components/common/PageHeader';
 import { Server, Database, Activity, RefreshCw, Cpu, MemoryStick, ListTree, HardDrive } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 export default function AdminDashboardPage() {
+  const router = useRouter();
+  const authUser = useAuthStore((state) => state.user);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
+
+  const { data: userProfile, isLoading: profileLoading } = useQuery({
+    queryKey: ['userProfile'],
+    queryFn: async () => {
+      try {
+        const res = await api.get('/users/me');
+        return res.data;
+      } catch {
+        return null;
+      }
+    },
+  });
+
+  const isAdmin = isWorkspaceAdminRole(
+    userProfile?.role || authUser?.role,
+    userProfile?.is_superuser,
+    userProfile?.is_platform_admin
+  );
+
+  useEffect(() => {
+    if (!profileLoading && !isAdmin) {
+      router.replace('/dashboard');
+    }
+  }, [isAdmin, profileLoading, router]);
 
   const { data: systemHealth, refetch: refetchSystem, isLoading: loadingSystem } = useQuery({
     queryKey: ['health_system'],
@@ -16,6 +45,7 @@ export default function AdminDashboardPage() {
       const res = await api.get('/health/system');
       return res.data;
     },
+    enabled: isAdmin,
     refetchInterval: 5000,
   });
 
@@ -25,6 +55,7 @@ export default function AdminDashboardPage() {
       const res = await api.get('/health/database');
       return res.data;
     },
+    enabled: isAdmin,
     refetchInterval: 10000,
   });
 
@@ -34,6 +65,7 @@ export default function AdminDashboardPage() {
       const res = await api.get('/health/queues');
       return res.data;
     },
+    enabled: isAdmin,
     refetchInterval: 5000,
   });
 
@@ -43,7 +75,7 @@ export default function AdminDashboardPage() {
     refetchQueues();
   };
 
-  if (!mounted) return null;
+  if (!mounted || profileLoading || !isAdmin) return null;
 
   return (
     <div className="w-full space-y-6 pb-12">
@@ -58,7 +90,7 @@ export default function AdminDashboardPage() {
         </button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* System Health */}
         <div className="bg-[#FAFAF8] border border-[#E7E5E4] rounded-xl p-6">
           <h2 className="text-sm font-bold text-[#6B7280] uppercase tracking-wider mb-6 flex items-center gap-2">

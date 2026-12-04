@@ -152,10 +152,10 @@ export default function AutoLeadFinderPage() {
     settingsResponse
       ? settingsResponse.easyadserver_access
       : (selectedUserAccessItem?.easyadserver_access ??
-         (effectiveEmail.toLowerCase() === userEmail
-           ? (userProfile?.easyadserver_access ?? (user as any)?.easyadserver_access)
-           : false) ??
-         false)
+        (effectiveEmail.toLowerCase() === userEmail
+          ? (userProfile?.easyadserver_access ?? (user as any)?.easyadserver_access)
+          : false) ??
+        false)
   );
 
   // Run history query for this specific user
@@ -598,17 +598,15 @@ export default function AutoLeadFinderPage() {
           <button
             type="button"
             onClick={() => handleToggleAutomation(!isActive)}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs font-semibold transition-all cursor-pointer ${
-              isActive
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs font-semibold transition-all cursor-pointer ${isActive
                 ? 'bg-emerald-50 border-emerald-200/80 text-emerald-700 hover:bg-emerald-100'
                 : 'bg-amber-50 border-amber-200/80 text-amber-700 hover:bg-amber-100'
-            }`}
+              }`}
             title={isActive ? 'Click to pause daily automation' : 'Click to enable daily automation'}
           >
             <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                isActive ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
-              }`}
+              className={`w-1.5 h-1.5 rounded-full ${isActive ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                }`}
             />
             <span>{isActive ? 'Automation Active' : 'Automation Paused'}</span>
           </button>
@@ -653,11 +651,10 @@ export default function AutoLeadFinderPage() {
             type="button"
             onClick={handleTriggerManualRun}
             disabled={isTriggeringRun || isRunning}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-white shadow-sm transition-all cursor-pointer active:scale-[0.98] ${
-              isRunning
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-white shadow-sm transition-all cursor-pointer active:scale-[0.98] ${isRunning
                 ? 'bg-amber-600 hover:bg-amber-700'
                 : 'bg-blue-600 hover:bg-blue-700 disabled:opacity-50'
-            }`}
+              }`}
           >
             {isTriggeringRun || isRunning ? (
               <>
@@ -814,9 +811,8 @@ export default function AutoLeadFinderPage() {
 
             <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
               <div
-                className={`h-full rounded-full transition-all duration-500 ${
-                  targetDone ? 'bg-emerald-500' : 'bg-blue-600'
-                }`}
+                className={`h-full rounded-full transition-all duration-500 ${targetDone ? 'bg-emerald-500' : 'bg-blue-600'
+                  }`}
                 style={{ width: `${Math.min(100, pct)}%` }}
               />
             </div>
@@ -918,11 +914,10 @@ export default function AutoLeadFinderPage() {
           <button
             type="button"
             onClick={() => setActiveTab('overview')}
-            className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer select-none flex-none ${
-              activeTab === 'overview'
+            className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer select-none flex-none ${activeTab === 'overview'
                 ? 'bg-blue-50 text-blue-700 border border-blue-200/80 ring-2 ring-blue-500/10'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
-            }`}
+              }`}
           >
             <Compass className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'overview' ? 'text-blue-600' : 'text-slate-400'}`} />
             <span>Configuration &amp; Scraping Activity</span>
@@ -931,11 +926,10 @@ export default function AutoLeadFinderPage() {
           <button
             type="button"
             onClick={() => setActiveTab('tasks')}
-            className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer select-none flex-none ${
-              activeTab === 'tasks'
+            className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer select-none flex-none ${activeTab === 'tasks'
                 ? 'bg-blue-50 text-blue-700 border border-blue-200/80 ring-2 ring-blue-500/10'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
-            }`}
+              }`}
           >
             <Timer className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'tasks' ? 'text-blue-600' : 'text-slate-400'}`} />
             <span>Scheduled Tasks &amp; Monitor</span>
@@ -1062,14 +1056,14 @@ export default function AutoLeadFinderPage() {
                   <div className="p-4 bg-slate-50/70 rounded-2xl border border-slate-200/80 space-y-1.5">
                     <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                      Auto Send to EAS
+                      Auto Send to EasyAaServer
                     </span>
                     <p className="text-sm font-bold text-slate-900">
                       {autoSendEASMode === 'after_completion'
                         ? 'After Completion'
                         : autoSendEASMode === 'custom_time'
-                        ? `Custom (${autoSendEASTime} IST)`
-                        : 'Disabled'}
+                          ? `Custom (${autoSendEASTime} IST)`
+                          : 'Disabled'}
                     </p>
                     <p className="text-xs text-slate-500">
                       {autoSendEASMode !== 'disabled' ? 'Automated EAS dispatch enabled' : 'Manual EAS dispatch only'}
@@ -1169,11 +1163,10 @@ export default function AutoLeadFinderPage() {
                         value={isKeywordFixed ? 'Travel Agency' : keywordInput}
                         onChange={(e) => setKeywordInput(e.target.value)}
                         placeholder="e.g. Bakery &amp; Cake Shops, Doctors (comma-separated)..."
-                        className={`w-full px-3 py-2 rounded-xl border text-xs font-medium transition-all outline-none ${
-                          isKeywordFixed
+                        className={`w-full px-3 py-2 rounded-xl border text-xs font-medium transition-all outline-none ${isKeywordFixed
                             ? 'border-slate-200 bg-slate-100 text-slate-500 cursor-not-allowed'
                             : 'border-slate-200 bg-white text-slate-900 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500'
-                        }`}
+                          }`}
                       />
                     </div>
 
@@ -1204,11 +1197,10 @@ export default function AutoLeadFinderPage() {
                               key={p}
                               type="button"
                               onClick={() => setKeywordInput(p)}
-                              className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border transition-all cursor-pointer ${
-                                keywordInput === p
+                              className={`px-2.5 py-1 rounded-full text-[10px] font-semibold border transition-all cursor-pointer ${keywordInput === p
                                   ? 'bg-blue-50 border-blue-300 text-blue-700 font-bold'
                                   : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
-                              }`}
+                                }`}
                             >
                               {p}
                             </button>
@@ -1305,11 +1297,10 @@ export default function AutoLeadFinderPage() {
                         <button
                           type="button"
                           onClick={() => setAutoSendEASMode(autoSendEASMode === 'disabled' ? 'after_completion' : 'disabled')}
-                          className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border transition-colors cursor-pointer ${
-                            autoSendEASMode !== 'disabled'
+                          className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border transition-colors cursor-pointer ${autoSendEASMode !== 'disabled'
                               ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                               : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-100'
-                          }`}
+                            }`}
                         >
                           {autoSendEASMode !== 'disabled' ? 'Enabled' : 'Disabled'}
                         </button>
@@ -1317,11 +1308,10 @@ export default function AutoLeadFinderPage() {
 
                       <div className="space-y-2">
                         <label
-                          className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-all ${
-                            autoSendEASMode === 'after_completion'
+                          className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-all ${autoSendEASMode === 'after_completion'
                               ? 'bg-blue-50/60 border-blue-300 ring-1 ring-blue-500/20'
                               : 'bg-white border-slate-200 hover:border-slate-300'
-                          }`}
+                            }`}
                         >
                           <input
                             type="radio"
@@ -1341,11 +1331,10 @@ export default function AutoLeadFinderPage() {
                         </label>
 
                         <label
-                          className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-all ${
-                            autoSendEASMode === 'custom_time'
+                          className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-all ${autoSendEASMode === 'custom_time'
                               ? 'bg-blue-50/60 border-blue-300 ring-1 ring-blue-500/20'
                               : 'bg-white border-slate-200 hover:border-slate-300'
-                          }`}
+                            }`}
                         >
                           <input
                             type="radio"
@@ -1461,11 +1450,10 @@ export default function AutoLeadFinderPage() {
                   return (
                     <div
                       key={idx}
-                      className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-1.5 ${
-                        isCurrent
+                      className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-1.5 ${isCurrent
                           ? 'bg-blue-50 border-blue-300 ring-1 ring-blue-500/20'
                           : 'bg-slate-50/70 border-slate-200/70'
-                      }`}
+                        }`}
                     >
                       <span className="font-semibold text-slate-800 truncate" title={area.name}>
                         {area.name}
@@ -1494,9 +1482,8 @@ export default function AutoLeadFinderPage() {
                   return (
                     <div
                       key={idx}
-                      className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-1.5 ${
-                        isCurrent ? 'bg-blue-50 border-blue-300 ring-1 ring-blue-500/20' : 'bg-slate-50/70 border-slate-200/70'
-                      }`}
+                      className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-1.5 ${isCurrent ? 'bg-blue-50 border-blue-300 ring-1 ring-blue-500/20' : 'bg-slate-50/70 border-slate-200/70'
+                        }`}
                     >
                       <span className="font-semibold text-slate-800 truncate" title={`${loc.locality}, ${loc.city}`}>
                         {loc.locality}
@@ -1667,24 +1654,22 @@ export default function AutoLeadFinderPage() {
                               </td>
                               <td className="px-4 py-3.5">
                                 <span
-                                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                                    run.trigger_type === 'SCHEDULED'
+                                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${run.trigger_type === 'SCHEDULED'
                                       ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
                                       : 'bg-blue-50 text-blue-700 border-blue-200'
-                                  }`}
+                                    }`}
                                 >
                                   {run.trigger_type === 'SCHEDULED' ? 'Scheduled' : 'Manual'}
                                 </span>
                               </td>
                               <td className="px-4 py-3.5">
                                 <span
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                                    isSuccess
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${isSuccess
                                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                       : isRunActive
                                         ? 'bg-amber-50 text-amber-700 border-amber-200 animate-pulse'
                                         : 'bg-rose-50 text-rose-700 border-rose-200'
-                                  }`}
+                                    }`}
                                 >
                                   {isSuccess && <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
                                   {isRunActive && <Loader2 className="w-3 h-3 animate-spin text-amber-600" />}
@@ -1750,13 +1735,12 @@ export default function AutoLeadFinderPage() {
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-bold text-slate-900">{startedAt}</span>
                           <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
-                              isSuccess
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${isSuccess
                                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                 : isRunActive
                                   ? 'bg-amber-50 text-amber-700 border-amber-200 animate-pulse'
                                   : 'bg-rose-50 text-rose-700 border-rose-200'
-                            }`}
+                              }`}
                           >
                             {isSuccess && <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
                             {isRunActive && <Loader2 className="w-3 h-3 animate-spin text-amber-600" />}
@@ -1767,11 +1751,10 @@ export default function AutoLeadFinderPage() {
 
                         <div className="flex items-center justify-between text-xs">
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                              run.trigger_type === 'SCHEDULED'
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${run.trigger_type === 'SCHEDULED'
                                 ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
                                 : 'bg-blue-50 text-blue-700 border-blue-200'
-                            }`}
+                              }`}
                           >
                             {run.trigger_type === 'SCHEDULED' ? 'Scheduled' : 'Manual'}
                           </span>

@@ -358,8 +358,13 @@ async def connect_to_mongo():
         await db_instance.db["leads"].create_index([("source_job_id", pymongo.ASCENDING)])
         await db_instance.db["leads"].create_index([("google_maps_url", pymongo.ASCENDING)], sparse=True)
         await db_instance.db["leads"].create_index([("phone_digits", pymongo.ASCENDING)], sparse=True)
+        await db_instance.db["leads"].create_index([("normalized_domain", pymongo.ASCENDING)], sparse=True)
         await db_instance.db["leads"].create_index([("website", pymongo.ASCENDING)], sparse=True)
+        await db_instance.db["leads"].create_index([("coordinates", pymongo.ASCENDING)], sparse=True)
         await db_instance.db["leads"].create_index([("name", pymongo.ASCENDING), ("address", pymongo.ASCENDING)], sparse=True)
+        await db_instance.db["leads"].create_index([("raw_name", pymongo.ASCENDING), ("address", pymongo.ASCENDING)], sparse=True)
+        await db_instance.db["leads"].create_index([("normalized_name", pymongo.ASCENDING), ("address", pymongo.ASCENDING)], sparse=True)
+        await db_instance.db["leads"].create_index([("normalized_name", pymongo.ASCENDING), ("city", pymongo.ASCENDING)], sparse=True)
         await db_instance.db["search_jobs"].create_index([("user_id", pymongo.ASCENDING), ("created_at", pymongo.DESCENDING)])
 
         # Phase 4 Indexes

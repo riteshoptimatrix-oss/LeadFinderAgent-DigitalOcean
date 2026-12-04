@@ -1,22 +1,59 @@
 'use client';
 
+import { useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
+import { useAuthStore } from '@/src/features/auth/store';
+import { isWorkspaceAdminRole } from '@/src/components/admin/userMeta';
 import { Loader2, Activity, Database, Server, AlertCircle, CheckCircle2, Clock, RotateCcw } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 
 export default function SystemHealthPage() {
+  const router = useRouter();
+  const authUser = useAuthStore((state) => state.user);
+
+  const { data: userProfile, isLoading: profileLoading } = useQuery({
+    queryKey: ['userProfile'],
+    queryFn: async () => {
+      try {
+        const res = await api.get('/users/me');
+        return res.data;
+      } catch {
+        return null;
+      }
+    },
+  });
+
+  const isAdmin = isWorkspaceAdminRole(
+    userProfile?.role || authUser?.role,
+    userProfile?.is_superuser,
+    userProfile?.is_platform_admin
+  );
+
+  useEffect(() => {
+    if (!profileLoading && !isAdmin) {
+      router.replace('/dashboard');
+    }
+  }, [isAdmin, profileLoading, router]);
+
   const { data: health, isLoading: loadingHealth } = useQuery({
     queryKey: ['systemHealth'],
     queryFn: async () => (await api.get('/system/health')).data,
+    enabled: isAdmin,
     refetchInterval: 15000 // Poll every 15s
   });
 
   const { data: jobs, isLoading: loadingJobs } = useQuery({
     queryKey: ['systemJobs'],
     queryFn: async () => (await api.get('/system/jobs')).data,
+    enabled: isAdmin,
     refetchInterval: 15000
   });
+
+  if (profileLoading || !isAdmin) {
+    return null;
+  }
 
   if (loadingHealth) {
     return <div className="flex h-[80vh] items-center justify-center"><Loader2 className="w-10 h-10 animate-spin text-blue-500" /></div>;

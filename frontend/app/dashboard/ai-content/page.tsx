@@ -420,7 +420,7 @@ export default function AIContentGeneratorPage() {
     <div className="w-full space-y-6 pb-12">
       <PageHeader
         title="AI Content Generator"
-        description="Generate marketing emails, LinkedIn posts, captions, blogs, and promotional content powered by Opti Matrix AI."
+        description="Create high-quality marketing emails, LinkedIn posts, social media captions, blogs, and engaging promotional content powered by Opti Matrix AI. Generate compelling, ready-to-use content in under 20 - 30 seconds."
         action={
           <div className="flex flex-wrap items-center gap-2.5">
             {/* <span

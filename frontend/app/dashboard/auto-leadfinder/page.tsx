@@ -759,8 +759,8 @@ export default function AutoLeadFinderPage() {
         const areaRows: any[] = settingsResponse?.area_execution_rows || [];
         const areasScheduled = settingsResponse?.areas_scheduled ?? areaRows.length;
         const areasCompleted = settingsResponse?.areas_completed ?? 0;
-        const areasRunning = settingsResponse?.areas_running ?? 0;
-        const areasRemaining = settingsResponse?.areas_remaining ?? 0;
+        const areasRunning = isRunning ? (settingsResponse?.areas_running ?? 0) : 0;
+        const areasRemaining = (targetDone && !isRunning) ? 0 : (settingsResponse?.areas_remaining ?? 0);
         const dupsExcluded = settingsResponse?.duplicates_excluded_today ?? 0;
         const areasFailed = settingsResponse?.areas_failed ?? 0;
 
@@ -867,7 +867,12 @@ export default function AutoLeadFinderPage() {
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {areaRows.slice(0, 30).map((row: any, rIdx: number) => {
-                        const rawSt = String(row.status || 'Pending');
+                        const initialSt = String(row.status || 'Pending');
+                        const initialLow = initialSt.toLowerCase();
+                        const rawSt =
+                          targetDone && !isRunning && (initialLow === 'pending' || initialLow === 'scheduled' || initialLow === 'running')
+                            ? 'Skipped (Target Reached)'
+                            : initialSt;
                         const stLow = rawSt.toLowerCase();
                         const stClass =
                           stLow === 'completed'
@@ -878,8 +883,11 @@ export default function AutoLeadFinderPage() {
                                 ? 'bg-amber-50 text-amber-700 border-amber-200'
                                 : stLow === 'failed'
                                   ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                  : 'bg-slate-100 text-slate-600 border-slate-200';
+                                  : stLow.startsWith('skipped')
+                                    ? 'bg-slate-100 text-slate-500 border-slate-200'
+                                    : 'bg-slate-100 text-slate-600 border-slate-200';
                         const leadsVal = row.leads_collected ?? 0;
+                        const hideCounts = stLow === 'pending' || stLow.startsWith('skipped');
                         return (
                           <tr key={`${row.area || row.locality}-${rIdx}`} className="hover:bg-slate-50/60">
                             <td className="px-3.5 py-2 font-medium text-slate-800">
@@ -887,10 +895,10 @@ export default function AutoLeadFinderPage() {
                               {row.city ? <span className="text-slate-400 font-normal"> · {row.city}</span> : null}
                             </td>
                             <td className="px-3.5 py-2 text-right font-semibold text-slate-900 tabular-nums">
-                              {stLow === 'pending' ? '—' : leadsVal}
+                              {hideCounts ? '—' : leadsVal}
                             </td>
                             <td className="px-3.5 py-2 text-right text-slate-500 tabular-nums">
-                              {stLow === 'pending' ? '—' : (row.duplicates ?? 0)}
+                              {hideCounts ? '—' : (row.duplicates ?? 0)}
                             </td>
                             <td className="px-3.5 py-2 text-right">
                               <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${stClass}`}>
@@ -1496,8 +1504,6 @@ export default function AutoLeadFinderPage() {
               </div>
             </div>
           )}
-
-          {/* RECENT SCRAPING HISTORY (Matches Leads Page Filter Bar + Data Table) */}
 
         </div>
       )}

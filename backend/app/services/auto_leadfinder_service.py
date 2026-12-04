@@ -1103,21 +1103,42 @@ async def get_kpi_stats(user_email: Optional[str] = None, db = None) -> Dict[str
     if ref_run:
         ref_queue = list(ref_run.get("area_queue_items") or ref_run.get("localities_processed") or [])
 
+    ref_status = str((ref_run or {}).get("status") or "").upper()
+    target_done_now = (not is_running) and (
+        (effective_daily_limit > 0 and remaining_daily_target == 0)
+        or ref_status == "COMPLETED"
+        or bool((ref_run or {}).get("target_reached"))
+    )
+
     areas_scheduled = len(ref_queue)
     areas_completed = sum(
         1 for a in ref_queue
         if str(a.get("status") or "").lower() in ("completed", "partially completed", "partial")
     )
-    areas_running = sum(1 for a in ref_queue if str(a.get("status") or "").lower() == "running")
+    areas_running = (
+        0
+        if not is_running
+        else sum(1 for a in ref_queue if str(a.get("status") or "").lower() == "running")
+    )
     areas_failed = sum(1 for a in ref_queue if str(a.get("status") or "").lower() == "failed")
     areas_no_results = sum(
         1 for a in ref_queue
-        if str(a.get("status") or "").lower() in ("no results", "zero_leads", "skipped")
+        if str(a.get("status") or "").lower() in ("no results", "zero_leads", "skipped", "skipped (target reached)")
     )
-    areas_remaining = sum(
-        1 for a in ref_queue
-        if str(a.get("status") or "").lower() in ("pending", "scheduled", "running")
+    areas_remaining = (
+        0
+        if target_done_now
+        else sum(
+            1 for a in ref_queue
+            if str(a.get("status") or "").lower() in ("pending", "scheduled", "running")
+        )
     )
+    display_area_rows: List[Dict[str, Any]] = []
+    for item in ref_queue:
+        row_copy = dict(item)
+        if target_done_now and str(row_copy.get("status") or "").lower() in ("pending", "scheduled", "running"):
+            row_copy["status"] = "Skipped (Target Reached)"
+        display_area_rows.append(row_copy)
     duplicates_excluded_today = int((ref_run or {}).get("duplicates_filtered") or 0)
 
     return {
@@ -1177,7 +1198,7 @@ async def get_kpi_stats(user_email: Optional[str] = None, db = None) -> Dict[str
         "areas_failed": areas_failed,
         "areas_no_results": areas_no_results,
         "duplicates_excluded_today": duplicates_excluded_today,
-        "area_execution_rows": ref_queue,
+        "area_execution_rows": display_area_rows,
         "is_running": is_running,
         "next_run_ist": next_run_ist.strftime("%Y-%m-%d %I:%M %p %Z"),
         "last_run": last_run_data,
@@ -2709,13 +2730,19 @@ def _normalize_campaign_record(
         if str(a.get("status") or "").lower() in ("completed", "partially completed", "partial")
     )
     areas_failed = sum(1 for a in queue_items if str(a.get("status") or "").lower() == "failed")
-    areas_pending = sum(
-        1 for a in queue_items
-        if str(a.get("status") or "").lower() in ("pending", "scheduled", "running")
+    raw_status = str(run_doc.get("status") or "").upper()
+    target_reached = bool(run_doc.get("target_reached")) or (daily_target > 0 and unique_leads >= daily_target)
+    areas_pending = (
+        0
+        if (target_reached or raw_status in ("COMPLETED", "CANCELLED", "STOPPED", "FAILED", "PARTIALLY_COMPLETED"))
+        else sum(
+            1 for a in queue_items
+            if str(a.get("status") or "").lower() in ("pending", "scheduled", "running")
+        )
     )
     areas_no_results = sum(
         1 for a in queue_items
-        if str(a.get("status") or "").lower() in ("no results", "zero_leads", "skipped")
+        if str(a.get("status") or "").lower() in ("no results", "zero_leads", "skipped", "skipped (target reached)")
     )
 
     progress_pct = min(100.0, round((unique_leads / daily_target) * 100, 1)) if daily_target > 0 else 0.0

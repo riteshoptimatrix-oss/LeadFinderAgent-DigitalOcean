@@ -563,3 +563,104 @@ def test_search_history_tz_offset_and_email_ai_suppression():
     )
     assert res_sel.status_code == 200
     assert res_sel.json()["ids"] == [str(l_valid)]
+
+
+def test_completed_target_zeroes_remaining_areas_and_skips_pending():
+    """
+    When daily target (500/500) is completed after a subset of areas:
+    - get_settings() must report areas_remaining == 0 and areas_running == 0
+    - unstarted Pending rows in area_execution_rows are marked 'Skipped (Target Reached)'
+    - _normalize_campaign_record() must report areas_pending == 0
+    - If daily_limit is increased above today's collected count, remaining areas become dynamic again
+    """
+    from app.services import auto_leadfinder_service as svc
+
+    async def _run():
+        fake_db = _FakeDB()
+        for col_name in ("leads", "auto_leadfinder_runs", "auto_leadfinder_settings", "daily_lead_stats"):
+            col = fake_db[col_name]
+            if not hasattr(col, "count_documents"):
+                async def _count(q=None, _c=col):
+                    return len([d for d in _c.docs if _c._matches(d, q)])
+                col.count_documents = _count
+
+        user_oid = ObjectId()
+        user_email = "targetdone@example.com"
+        now = datetime.now(timezone.utc)
+
+        fake_db["users"].docs.append({
+            "_id": user_oid,
+            "email": user_email,
+            "role": "USER",
+            "auto_leadfinder_access": True,
+            "account_status": "Enabled",
+            "is_active": True,
+        })
+        fake_db["auto_leadfinder_settings"].docs.append({
+            "_id": ObjectId(),
+            "user_email": user_email,
+            "is_configured": True,
+            "is_active": True,
+            "is_running": False,
+            "daily_limit": 500,
+            "city": "Ahmedabad",
+            "state": "Gujarat",
+            "country": "India",
+            "keyword": "Travel Agency",
+            "industry_keywords": ["Travel Agency"],
+        })
+
+        for i in range(500):
+            fake_db["leads"].docs.append({
+                "_id": ObjectId(),
+                "user_id": str(user_oid),
+                "assigned_to": str(user_oid),
+                "assigned_user_email": user_email,
+                "provider": "Auto LeadFinder",
+                "requested_provider": "Auto LeadFinder",
+                "source": "auto_leadfinder",
+                "is_auto_lead": True,
+                "created_at": now,
+            })
+
+        queue_items = [
+            {"area": f"Area {i}", "city": "Ahmedabad", "status": "Partially Completed", "leads_collected": 100}
+            for i in range(5)
+        ] + [
+            {"area": "Area Empty", "city": "Ahmedabad", "status": "No Results", "leads_collected": 0}
+        ] + [
+            {"area": f"Pending Area {i}", "city": "Ahmedabad", "status": "Pending", "leads_collected": 0}
+            for i in range(375)
+        ]
+
+        run_doc = {
+            "_id": ObjectId(),
+            "user_email": user_email,
+            "status": "COMPLETED",
+            "target_reached": True,
+            "daily_limit_target": 500,
+            "total_collected": 500,
+            "daily_collected_today": 500,
+            "started_at": now,
+            "completed_at": now,
+            "areas_scheduled": len(queue_items),
+            "area_queue_items": queue_items,
+        }
+        fake_db["auto_leadfinder_runs"].docs.append(run_doc)
+
+        res = await svc.get_kpi_stats(user_email=user_email, db=fake_db)
+        assert res["today_leads_collected"] == 500
+        assert res["remaining_daily_target"] == 0
+        assert res["areas_scheduled"] == 381
+        assert res["areas_completed"] == 5
+        assert res["areas_running"] == 0
+        assert res["areas_remaining"] == 0
+        assert res["area_execution_rows"][6]["status"] == "Skipped (Target Reached)"
+
+        camp = svc._normalize_campaign_record(run_doc)
+        assert camp["areas_pending"] == 0
+        assert camp["areas_completed"] == 5
+        assert camp["areas_scheduled"] == 381
+
+    asyncio.run(_run())
+

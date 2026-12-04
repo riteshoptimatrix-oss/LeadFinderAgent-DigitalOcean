@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
@@ -593,12 +594,12 @@ export default function AutoLeadFinderPage() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+        <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 w-full sm:w-auto justify-end shrink-0">
           {/* Automation Status Toggle Pill */}
           <button
             type="button"
             onClick={() => handleToggleAutomation(!isActive)}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs font-semibold transition-all cursor-pointer ${isActive
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${isActive
               ? 'bg-emerald-50 border-emerald-200/80 text-emerald-700 hover:bg-emerald-100'
               : 'bg-amber-50 border-amber-200/80 text-amber-700 hover:bg-amber-100'
               }`}
@@ -616,7 +617,7 @@ export default function AutoLeadFinderPage() {
             <button
               type="button"
               onClick={() => setIsEditingConfig(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-slate-50/80 text-slate-700 hover:text-slate-900 border border-slate-200/80 hover:bg-slate-100 transition-all cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-slate-50/80 text-slate-700 hover:text-slate-900 border border-slate-200/80 hover:bg-slate-100 transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
               <Pencil className="w-3.5 h-3.5 text-slate-500" />
               <span>Configure</span>
@@ -627,7 +628,7 @@ export default function AutoLeadFinderPage() {
                 type="button"
                 onClick={() => setIsEditingConfig(false)}
                 disabled={isDiscovering || isSaving}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-slate-50/80 text-slate-700 hover:text-slate-900 border border-slate-200/80 hover:bg-slate-100 transition-all cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-slate-50/80 text-slate-700 hover:text-slate-900 border border-slate-200/80 hover:bg-slate-100 transition-all cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <X className="w-3.5 h-3.5 text-slate-500" />
                 <span>Cancel Edit</span>
@@ -639,7 +640,7 @@ export default function AutoLeadFinderPage() {
           <button
             type="button"
             onClick={handleRefreshAll}
-            className="w-9 h-9 bg-slate-50/80 border border-slate-200/80 hover:bg-slate-100 rounded-full text-slate-600 hover:text-slate-900 transition-all flex items-center justify-center cursor-pointer"
+            className="w-9 h-9 bg-slate-50/80 border border-slate-200/80 hover:bg-slate-100 rounded-full text-slate-600 hover:text-slate-900 transition-all flex items-center justify-center cursor-pointer shrink-0"
             title="Refresh statistics"
             aria-label="Refresh statistics"
           >
@@ -651,7 +652,7 @@ export default function AutoLeadFinderPage() {
             type="button"
             onClick={handleTriggerManualRun}
             disabled={isTriggeringRun || isRunning}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-white shadow-sm transition-all cursor-pointer active:scale-[0.98] ${isRunning
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-white shadow-sm transition-all cursor-pointer active:scale-[0.98] whitespace-nowrap shrink-0 ${isRunning
               ? 'bg-amber-600 hover:bg-amber-700'
               : 'bg-blue-600 hover:bg-blue-700 disabled:opacity-50'
               }`}
@@ -793,19 +794,19 @@ export default function AutoLeadFinderPage() {
                 </p>
               </div>
 
-              <div className="flex items-center gap-2 flex-wrap">
-                <a
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
+                <Link
                   href="/dashboard/campaigns"
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-xs font-semibold text-slate-700 transition-colors"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap"
                 >
                   Search Campaigns
-                </a>
-                <a
+                </Link>
+                <Link
                   href="/dashboard/search/history"
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-xs font-semibold text-slate-700 transition-colors"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap"
                 >
                   Search History
-                </a>
+                </Link>
               </div>
             </div>
 

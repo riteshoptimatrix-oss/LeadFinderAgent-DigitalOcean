@@ -420,26 +420,18 @@ export default function AIContentGeneratorPage() {
     <div className="w-full space-y-6 pb-12">
       <PageHeader
         title="AI Content Generator"
-        description="Create high-quality marketing emails, LinkedIn posts, social media captions, blogs, and engaging promotional content powered by Opti Matrix AI. Generate compelling, ready-to-use content in under 20 - 30 seconds."
+        description="Emails, LinkedIn posts, social captions, blogs & promos powered by Opti Matrix AI."
         action={
-          <div className="flex flex-wrap items-center gap-2.5">
-            {/* <span
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border bg-blue-50 text-blue-700 border-blue-200/80"
-              title="Generations used this session"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-              <span>Credits: {Math.max(0, 50 - generationsUsed)} / 50</span>
-            </span> */}
-
+          <div className="flex items-center gap-2.5 shrink-0 flex-nowrap">
             <button
               type="button"
               onClick={() => {
                 setDrawerTab('templates');
                 setDrawerOpen(true);
               }}
-              className="inline-flex items-center gap-2 px-4 py-2 text-[13.5px] font-semibold rounded-xl text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50/90 hover:text-slate-900 shadow-xs transition-all duration-200 cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 text-[13.5px] font-semibold rounded-xl text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50/90 hover:text-slate-900 shadow-xs transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Bookmark className="w-4 h-4 text-amber-500" />
+              <Bookmark className="w-4 h-4 text-amber-500 shrink-0" />
               <span>Saved Templates</span>
             </button>
 
@@ -449,9 +441,9 @@ export default function AIContentGeneratorPage() {
                 setDrawerTab('history');
                 setDrawerOpen(true);
               }}
-              className="inline-flex items-center gap-2 px-4 py-2 text-[13.5px] font-semibold rounded-xl text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50/90 hover:text-slate-900 shadow-xs transition-all duration-200 cursor-pointer"
+              className="inline-flex items-center gap-2 px-4 py-2 text-[13.5px] font-semibold rounded-xl text-slate-700 bg-white border border-slate-200/80 hover:bg-slate-50/90 hover:text-slate-900 shadow-xs transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0"
             >
-              <History className="w-4 h-4 text-slate-500" />
+              <History className="w-4 h-4 text-slate-500 shrink-0" />
               <span>Content History</span>
             </button>
           </div>

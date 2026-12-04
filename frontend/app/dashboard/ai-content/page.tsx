@@ -29,10 +29,10 @@ interface ContentJobResult {
 async function runContentJob(
   endpoint: string,
   payload: Record<string, unknown>,
-  maxWaitMs = 130000
+  maxWaitMs = 150000
 ): Promise<ContentJobResult> {
   const startRes = await api.post<{ job_id: string; status: string }>(endpoint, payload, {
-    timeout: 15000,
+    timeout: 30000,
   });
   const jobId = startRes.data?.job_id;
   if (!jobId) {
@@ -40,23 +40,40 @@ async function runContentJob(
   }
 
   const deadline = Date.now() + maxWaitMs;
+  let consecutiveErrors = 0;
+  let lastPollErr: unknown = null;
+
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    const statusRes = await api.get<{
-      job_id: string;
-      status: string;
-      success?: boolean | null;
-      response?: string | null;
-      error?: string | null;
-    }>(`/ai-content/jobs/${jobId}`, { timeout: 10000 });
+    try {
+      const statusRes = await api.get<{
+        job_id: string;
+        status: string;
+        success?: boolean | null;
+        response?: string | null;
+        error?: string | null;
+      }>(`/ai-content/jobs/${jobId}`, { timeout: 25000 });
 
-    const job = statusRes.data;
-    if (job.status === 'completed' || job.status === 'failed') {
-      return {
-        success: Boolean(job.success),
-        response: job.response,
-        error: job.error,
-      };
+      consecutiveErrors = 0;
+      const job = statusRes.data;
+      if (job.status === 'completed' || job.status === 'failed') {
+        return {
+          success: Boolean(job.success),
+          response: job.response,
+          error: job.error,
+        };
+      }
+    } catch (pollErr: any) {
+      const httpStatus = pollErr?.response?.status;
+      // 404 means the job expired or does not exist; fail immediately
+      if (httpStatus === 404) {
+        throw pollErr;
+      }
+      consecutiveErrors += 1;
+      lastPollErr = pollErr;
+      if (consecutiveErrors >= 4) {
+        throw lastPollErr;
+      }
     }
   }
 

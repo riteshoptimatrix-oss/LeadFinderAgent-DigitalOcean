@@ -102,7 +102,17 @@ const PROVIDER_GUIDANCE: Record<string, { title: string; note: string }> = {
   }
 };
 
-const TARGET_CAP_OPTIONS = [
+interface TargetCapOption {
+  value: string;
+  label: string;
+  badge?: string;
+  desc: string;
+  example: string;
+  icon: typeof TrendingUp;
+  iconStyle: string;
+}
+
+const TARGET_CAP_OPTIONS: TargetCapOption[] = [
   {
     value: 'ALL',
     label: 'All Business Sizes',
@@ -147,7 +157,7 @@ const TARGET_CAP_OPTIONS = [
     icon: Users,
     iconStyle: 'bg-violet-50 text-violet-600'
   }
-] as const;
+];
 
 function getUnicodeFlag(countryCode: string): string {
   if (!countryCode || countryCode.length !== 2) return '';
@@ -418,7 +428,7 @@ function SearchPageContent() {
     defaultValues: {
       keyword: urlKeyword || '',
       provider: 'Google Maps',
-      target_cap: 'SMALL_MEDIUM_CAP',
+      target_cap: 'ALL',
       exhaustive: false,
       grid_size: 3
     }
@@ -499,7 +509,7 @@ function SearchPageContent() {
   const [lastJobId, setLastJobId] = useState<string | null>(null);
 
   const selectedCapLabel = useMemo(() => {
-    return TARGET_CAP_OPTIONS.find((opt) => opt.value === watchTargetCap)?.label || 'Local & Mid-Market';
+    return TARGET_CAP_OPTIONS.find((opt) => opt.value === watchTargetCap)?.label || 'All Business Sizes';
   }, [watchTargetCap]);
 
   const effectiveLeadLimit = useMemo(() => {
@@ -534,7 +544,7 @@ function SearchPageContent() {
       const payload: Record<string, unknown> = {
         keyword: data.keyword,
         provider: data.provider || 'Google Maps',
-        target_cap: data.target_cap || 'SMALL_MEDIUM_CAP',
+        target_cap: data.target_cap || 'ALL',
         country: countryData?.name || data.country,
         state: stateData?.name || data.state || '',
         city: data.city || '',
@@ -799,14 +809,16 @@ function SearchPageContent() {
                             <span className="text-[13.5px] font-bold text-slate-900 truncate">
                               {option.label}
                             </span>
-                            <span
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${option.badge === 'RECOMMENDED'
-                                ? 'bg-blue-600 text-white'
-                                : 'bg-slate-100 text-slate-500'
-                                }`}
-                            >
-                              {option.badge}
-                            </span>
+                            {option.badge && (
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${option.badge === 'RECOMMENDED'
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-slate-100 text-slate-500'
+                                  }`}
+                              >
+                                {option.badge}
+                              </span>
+                            )}
                           </div>
                           <div className="flex items-end justify-between gap-2 mt-1">
                             <div className="space-y-1">

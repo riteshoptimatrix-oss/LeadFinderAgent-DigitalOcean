@@ -108,16 +108,23 @@ class PlaywrightEngine:
             user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
         )
 
-        # Abort images, media, fonts, and trackers at network layer across all tabs
+    # Abort images, media, fonts, map tiles, and trackers at network layer across all tabs
         async def _block_heavy_resources(route):
             req = route.request
             rtype = req.resource_type
-            if rtype in ["image", "media", "font"]:
+            if rtype in ("image", "media", "font", "manifest"):
                 await route.abort()
-            elif any(blocked in req.url for blocked in [
-                "google-analytics.com", "analytics", "doubleclick.net",
-                "googletagmanager.com", "play.google.com/log", "ggpht.com", "/maps/vt", "geometry", "/maps/preview/log204"
-            ]):
+                return
+            url_low = req.url.lower()
+            if any(blocked in url_low for blocked in (
+                "google-analytics.com", "analytics.google.com", "doubleclick.net",
+                "googletagmanager.com", "play.google.com/log", "ggpht.com",
+                "lh3.googleusercontent.com", "lh4.googleusercontent.com", "lh5.googleusercontent.com",
+                "streetviewpixels", "photometa", "/maps/vt", "khms", "geometry",
+                "/maps/preview/log204", "gen_204", "ogs.google.com", "apis.google.com",
+                "accounts.google.com", "clients1.google.com", "clients2.google.com",
+                "fonts.gstatic.com"
+            )):
                 await route.abort()
             else:
                 await route.continue_()
@@ -184,29 +191,26 @@ class PlaywrightEngine:
         logger.info("[ENGINE] Browser closed.")
 
     async def handle_popups(self):
-        """Handles consent dialogs and sign-in popups on initial navigation."""
+        """Handles consent dialogs and sign-in popups on initial navigation with zero-wait fast-path."""
         if self._popups_checked and "consent.google" not in (self.page.url or ""):
             return
         try:
-            # Handle Google consent "Accept all" button if it exists
+            # Fast count() check avoids waiting 1200ms+ when no dialog exists
             accept_button = self.page.locator('button:has-text("Accept all"), button:has-text("Agree"), button:has-text("I agree"), button[aria-label*="Accept all"]')
-            try:
-                await accept_button.first.wait_for(timeout=1200)
-                logger.info("[ENGINE] Found consent dialog, accepting...")
-                await accept_button.first.click(timeout=2000)
-                await asyncio.sleep(0.5)
-            except PlaywrightError:
-                pass
+            if await accept_button.count() > 0:
+                try:
+                    await accept_button.first.click(timeout=1500)
+                    await asyncio.sleep(0.3)
+                except PlaywrightError:
+                    pass
 
-            # Handle sign-in popups ("No thanks" or dismiss)
             dismiss_button = self.page.locator('button:has-text("No thanks"), button:has-text("Dismiss"), button:has-text("Skip")')
-            try:
-                await dismiss_button.first.wait_for(timeout=1000)
-                logger.info("[ENGINE] Found sign-in popup, dismissing...")
-                await dismiss_button.first.click(timeout=2000)
-                await asyncio.sleep(0.4)
-            except PlaywrightError:
-                pass
+            if await dismiss_button.count() > 0:
+                try:
+                    await dismiss_button.first.click(timeout=1500)
+                    await asyncio.sleep(0.2)
+                except PlaywrightError:
+                    pass
             self._popups_checked = True
         except Exception as e:
             logger.debug(f"[ENGINE] No popups handled or skipped: {e}")
@@ -218,32 +222,42 @@ class PlaywrightEngine:
         logger.info("[ENGINE] On Google consent page, accepting...")
         try:
             accept = self.page.locator('button[aria-label*="Accept all"], button:has-text("Accept all"), form button:has-text("Agree")')
-            await accept.first.wait_for(timeout=10000)
-            await accept.first.click(timeout=5000)
-            await asyncio.sleep(2.0)
+            await accept.first.wait_for(timeout=6000)
+            await accept.first.click(timeout=3000)
+            await asyncio.sleep(1.0)
             return True
         except PlaywrightError as e:
             logger.warning(f"[ENGINE] Could not accept consent page: {e}")
             return False
 
     async def check_rate_limits(self):
-        """Checks for CAPTCHAs or 429 Rate Limits."""
-        page_content = await self.page.content()
-        if "sorry/index" in self.page.url or "captcha" in page_content.lower() or "unusual traffic" in page_content.lower():
-            logger.error("[ENGINE] CRITICAL: Google CAPTCHA or Rate Limit detected.")
+        """Fast check for CAPTCHAs or 429 Rate Limits without serializing the full DOM."""
+        url = self.page.url or ""
+        if "sorry/index" in url:
+            logger.error("[ENGINE] CRITICAL: Google CAPTCHA or Rate Limit detected (URL).")
             raise Exception("RATE_LIMIT_DETECTED: Google has temporarily blocked this IP address (CAPTCHA).")
+        try:
+            snippet = await self.page.evaluate(
+                "() => (document.body && document.body.innerText) ? document.body.innerText.slice(0, 1200).toLowerCase() : ''"
+            )
+            if "unusual traffic" in snippet or ("captcha" in snippet and "recaptcha" not in snippet):
+                logger.error("[ENGINE] CRITICAL: Google CAPTCHA or Rate Limit detected.")
+                raise Exception("RATE_LIMIT_DETECTED: Google has temporarily blocked this IP address (CAPTCHA).")
+        except PlaywrightError:
+            pass
 
-    async def _wait_for_feed(self, timeout: float = 15.0) -> bool:
+    async def _wait_for_feed(self, timeout: float = None) -> bool:
         """Waits for the results feed to appear using multiple selectors."""
         if "/maps/place/" in self.page.url:
             logger.info("[ENGINE] Direct place detail page loaded.")
             return True
 
+        wait_ms = int(timeout * 1000) if timeout is not None else int(getattr(search_config, "FEED_WAIT_TIMEOUT_MS", 8000) or 8000)
         last_error = None
         try:
             await self.page.wait_for_selector(
                 'div[role="feed"], a[href*="/maps/place"], h1.DUwDvf, div[role="main"]',
-                timeout=int(timeout * 1000)
+                timeout=wait_ms
             )
             return True
         except PlaywrightError as e:
@@ -252,13 +266,13 @@ class PlaywrightEngine:
         # Last resort: reload once and wait again for the feed
         logger.warning("[ENGINE] Feed not found on first load, reloading page and retrying...")
         try:
-            await self.page.reload(wait_until="domcontentloaded", timeout=25000)
+            await self.page.reload(wait_until="domcontentloaded", timeout=12000)
         except PlaywrightError as e:
             last_error = e
         self._popups_checked = False
         await self.handle_popups()
         try:
-            await self.page.wait_for_selector('div[role="feed"], a[href*="/maps/place"], h1.DUwDvf', timeout=15000)
+            await self.page.wait_for_selector('div[role="feed"], a[href*="/maps/place"], h1.DUwDvf', timeout=wait_ms)
             return True
         except PlaywrightError as e:
             last_error = e
@@ -273,13 +287,14 @@ class PlaywrightEngine:
             return await asyncio.wrap_future(fut)
         return await self._navigate_to_maps_internal(query)
 
-    @async_retry(retries=3, base_delay=2.0)
+    @async_retry(retries=2, base_delay=1.0, max_delay=4.0)
     async def _navigate_to_maps_internal(self, query: str) -> bool:
         url = f"https://www.google.com/maps/search/{query.replace(' ', '+')}"
+        nav_timeout = int(getattr(search_config, "NAVIGATION_TIMEOUT_MS", 20000) or 20000)
         
         logger.info(f"[ENGINE] Navigating to Maps: {url}")
         try:
-            await self.page.goto(url, wait_until="domcontentloaded", timeout=45000)
+            await self.page.goto(url, wait_until="domcontentloaded", timeout=nav_timeout)
         except PlaywrightError as e:
             logger.warning(f"[ENGINE] Initial goto timed out, continuing anyway: {e}")
 
@@ -287,8 +302,7 @@ class PlaywrightEngine:
         if "consent.google" in self.page.url:
             await self._accept_consent_page()
             if "consent.google" in self.page.url:
-                # Still on consent; navigate to the actual maps URL again
-                await self.page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                await self.page.goto(url, wait_until="domcontentloaded", timeout=nav_timeout)
 
         await self.handle_popups()
         await self.check_rate_limits()

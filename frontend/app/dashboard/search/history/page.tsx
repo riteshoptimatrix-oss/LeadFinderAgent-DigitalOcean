@@ -779,11 +779,10 @@ export default function SearchHistoryPage() {
                   setLeadSource('all');
                   setPage(0);
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
-                  leadSource === 'all'
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${leadSource === 'all'
                     ? 'bg-white text-slate-900 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
-                }`}
+                  }`}
               >
                 <Layers className="w-3.5 h-3.5" />
                 <span>All Sources</span>
@@ -799,11 +798,10 @@ export default function SearchHistoryPage() {
                   setLeadSource('manual');
                   setPage(0);
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
-                  leadSource === 'manual'
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${leadSource === 'manual'
                     ? 'bg-white text-blue-700 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
-                }`}
+                  }`}
               >
                 <Search className="w-3.5 h-3.5" />
                 <span>Manual Search</span>
@@ -819,11 +817,10 @@ export default function SearchHistoryPage() {
                   setLeadSource('auto');
                   setPage(0);
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
-                  leadSource === 'auto'
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${leadSource === 'auto'
                     ? 'bg-white text-teal-700 shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
-                }`}
+                  }`}
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Auto LeadFinder</span>
@@ -842,124 +839,124 @@ export default function SearchHistoryPage() {
 
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-center gap-3 flex-1">
-            {/* Keyword / Search Name */}
-            <div className="relative flex-1 min-w-[200px] lg:max-w-xs">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
-              <input
-                type="text"
-                placeholder="Search by keyword or location..."
-                value={keyword}
-                onChange={(e) => {
-                  setKeyword(e.target.value);
-                  setPage(0);
-                }}
-                className="w-full h-10 pl-10 pr-8 bg-slate-50/70 focus:bg-white border border-slate-200/80 rounded-xl text-[13.5px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-500 transition-all"
-              />
-              {keyword && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setKeyword('');
+              {/* Keyword / Search Name */}
+              <div className="relative flex-1 min-w-[200px] lg:max-w-xs">
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Search by keyword or location..."
+                  value={keyword}
+                  onChange={(e) => {
+                    setKeyword(e.target.value);
                     setPage(0);
                   }}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                  title="Clear search text"
+                  className="w-full h-10 pl-10 pr-8 bg-slate-50/70 focus:bg-white border border-slate-200/80 rounded-xl text-[13.5px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-500 transition-all"
+                />
+                {keyword && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setKeyword('');
+                      setPage(0);
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    title="Clear search text"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Status Filter */}
+              <div className="relative sm:w-48">
+                <Filter className="absolute left-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+                <select
+                  value={status}
+                  onChange={(e) => {
+                    setStatus(e.target.value);
+                    setPage(0);
+                  }}
+                  aria-label="Filter by status"
+                  className="w-full h-10 pl-9 pr-8 bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200/80 rounded-xl text-[13.5px] text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-500 appearance-none cursor-pointer transition-all"
+                >
+                  <option value="ALL">All Statuses</option>
+                  <option value="COMPLETED">Completed</option>
+                  <option value="PARTIAL">Partial Results</option>
+                  <option value="RUNNING">Processing</option>
+                  <option value="PENDING">Pending</option>
+                  <option value="FAILED">Failed</option>
+                  <option value="CANCELLED">Cancelled</option>
+                </select>
+              </div>
+
+              {/* Campaign Filter */}
+              {campaignOptions.length > 0 && (
+                <div className="relative sm:w-52">
+                  <Layers className="absolute left-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+                  <select
+                    value={campaignId}
+                    onChange={(e) => {
+                      setCampaignId(e.target.value);
+                      if (e.target.value) setLeadSource('auto');
+                      setPage(0);
+                    }}
+                    aria-label="Filter by campaign"
+                    className="w-full h-10 pl-9 pr-8 bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200/80 rounded-xl text-[13.5px] text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-500 appearance-none cursor-pointer transition-all truncate"
+                  >
+                    <option value="">All Campaigns</option>
+                    {campaignOptions.map((c: any) => (
+                      <option key={c.campaign_id} value={c.campaign_id}>
+                        {c.campaign_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Date Range Filter */}
+              <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-1">
+                <div className="relative flex-1 sm:w-36">
+                  <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+                  <input
+                    type="date"
+                    value={dateFrom}
+                    onChange={(e) => {
+                      setDateFrom(e.target.value);
+                      setPage(0);
+                    }}
+                    aria-label="Start date"
+                    title="From date"
+                    className="w-full h-10 pl-8 pr-2.5 bg-slate-50/70 focus:bg-white border border-slate-200/80 rounded-xl text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-500 transition-all"
+                  />
+                </div>
+                <span className="text-xs text-slate-400 font-medium">to</span>
+                <div className="relative flex-1 sm:w-36">
+                  <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+                  <input
+                    type="date"
+                    value={dateTo}
+                    onChange={(e) => {
+                      setDateTo(e.target.value);
+                      setPage(0);
+                    }}
+                    aria-label="End date"
+                    title="To date"
+                    className="w-full h-10 pl-8 pr-2.5 bg-slate-50/70 focus:bg-white border border-slate-200/80 rounded-xl text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-500 transition-all"
+                  />
+                </div>
+              </div>
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="inline-flex items-center justify-center gap-1.5 h-10 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200/70 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
+                  Clear filters
                 </button>
               )}
             </div>
-
-            {/* Status Filter */}
-            <div className="relative sm:w-48">
-              <Filter className="absolute left-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
-              <select
-                value={status}
-                onChange={(e) => {
-                  setStatus(e.target.value);
-                  setPage(0);
-                }}
-                aria-label="Filter by status"
-                className="w-full h-10 pl-9 pr-8 bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200/80 rounded-xl text-[13.5px] text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-500 appearance-none cursor-pointer transition-all"
-              >
-                <option value="ALL">All Statuses</option>
-                <option value="COMPLETED">Completed</option>
-                <option value="PARTIAL">Partial Results</option>
-                <option value="RUNNING">Processing</option>
-                <option value="PENDING">Pending</option>
-                <option value="FAILED">Failed</option>
-                <option value="CANCELLED">Cancelled</option>
-              </select>
-            </div>
-
-            {/* Campaign Filter */}
-            {campaignOptions.length > 0 && (
-              <div className="relative sm:w-52">
-                <Layers className="absolute left-3.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
-                <select
-                  value={campaignId}
-                  onChange={(e) => {
-                    setCampaignId(e.target.value);
-                    if (e.target.value) setLeadSource('auto');
-                    setPage(0);
-                  }}
-                  aria-label="Filter by campaign"
-                  className="w-full h-10 pl-9 pr-8 bg-slate-50/70 hover:bg-slate-50 focus:bg-white border border-slate-200/80 rounded-xl text-[13.5px] text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-500 appearance-none cursor-pointer transition-all truncate"
-                >
-                  <option value="">All Campaigns</option>
-                  {campaignOptions.map((c: any) => (
-                    <option key={c.campaign_id} value={c.campaign_id}>
-                      {c.campaign_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {/* Date Range Filter */}
-            <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-1">
-              <div className="relative flex-1 sm:w-36">
-                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
-                <input
-                  type="date"
-                  value={dateFrom}
-                  onChange={(e) => {
-                    setDateFrom(e.target.value);
-                    setPage(0);
-                  }}
-                  aria-label="Start date"
-                  title="From date"
-                  className="w-full h-10 pl-8 pr-2.5 bg-slate-50/70 focus:bg-white border border-slate-200/80 rounded-xl text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-500 transition-all"
-                />
-              </div>
-              <span className="text-xs text-slate-400 font-medium">to</span>
-              <div className="relative flex-1 sm:w-36">
-                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
-                <input
-                  type="date"
-                  value={dateTo}
-                  onChange={(e) => {
-                    setDateTo(e.target.value);
-                    setPage(0);
-                  }}
-                  aria-label="End date"
-                  title="To date"
-                  className="w-full h-10 pl-8 pr-2.5 bg-slate-50/70 focus:bg-white border border-slate-200/80 rounded-xl text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-500 transition-all"
-                />
-              </div>
-            </div>
-
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="inline-flex items-center justify-center gap-1.5 h-10 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200/70 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-                Clear filters
-              </button>
-            )}
-          </div>
           </div>
         </div>
 
@@ -1076,9 +1073,8 @@ export default function SearchHistoryPage() {
                     return (
                       <tr
                         key={jobId}
-                        className={`transition-colors ${
-                          selectedJobs.has(jobId) ? 'bg-blue-50/40' : 'hover:bg-slate-50/80'
-                        }`}
+                        className={`transition-colors ${selectedJobs.has(jobId) ? 'bg-blue-50/40' : 'hover:bg-slate-50/80'
+                          }`}
                       >
                         <td className="px-5 py-4 align-middle">
                           <button
@@ -1166,15 +1162,14 @@ export default function SearchHistoryPage() {
                           {target !== null && target > 0 && (
                             <div className="w-24 h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1.5">
                               <div
-                                className={`h-full rounded-full transition-all ${
-                                  statusMeta.key === 'COMPLETED'
+                                className={`h-full rounded-full transition-all ${statusMeta.key === 'COMPLETED'
                                     ? 'bg-emerald-500'
                                     : statusMeta.key === 'PARTIAL'
                                       ? 'bg-amber-500'
                                       : statusMeta.key === 'FAILED'
                                         ? 'bg-rose-500'
                                         : 'bg-blue-500'
-                                }`}
+                                  }`}
                                 style={{
                                   width: `${Math.min(100, Math.round((collected / target) * 100))}%`,
                                 }}
@@ -1286,9 +1281,8 @@ export default function SearchHistoryPage() {
                 return (
                   <div
                     key={jobId}
-                    className={`p-4 space-y-3 transition-colors ${
-                      selectedJobs.has(jobId) ? 'bg-blue-50/40' : 'bg-white'
-                    }`}
+                    className={`p-4 space-y-3 transition-colors ${selectedJobs.has(jobId) ? 'bg-blue-50/40' : 'bg-white'
+                      }`}
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-start gap-2.5 min-w-0">

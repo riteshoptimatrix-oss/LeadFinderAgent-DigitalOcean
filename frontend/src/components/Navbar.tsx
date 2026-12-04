@@ -28,6 +28,7 @@ import api from '@/src/lib/axios';
 import { cn } from '@/src/lib/utils';
 import NavbarDeepSearch from './NavbarDeepSearch';
 import NavbarBackground from './NavbarBackground';
+import CreditsDetailsModal from './CreditsDetailsModal';
 
 // Authentic WhatsApp SVG Icon (Bootstrap Icons bi-whatsapp)
 function WhatsAppIcon({ className = "w-4 h-4" }: { className?: string }) {
@@ -47,6 +48,7 @@ export default function Navbar() {
   const {
     availableCredits,
     totalAllocatedCredits,
+    totalCreditsConsumed,
     isUnlimited,
     isLocked,
     isLowCredits,
@@ -61,10 +63,13 @@ export default function Navbar() {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [addLeadOpen, setAddLeadOpen] = useState(false);
   const [appsOpen, setAppsOpen] = useState(false);
+  const [creditsTooltipOpen, setCreditsTooltipOpen] = useState(false);
+  const [creditsModalOpen, setCreditsModalOpen] = useState(false);
 
   const dropdownRef = useRef<HTMLDivElement>(null);
   const addLeadRef = useRef<HTMLDivElement>(null);
   const appsRef = useRef<HTMLDivElement>(null);
+  const creditsTooltipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const { data: userProfile } = useQuery({
     queryKey: ['userProfile'],
@@ -97,6 +102,47 @@ export default function Navbar() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  useEffect(() => {
+    if (!creditsTooltipOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setCreditsTooltipOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [creditsTooltipOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (creditsTooltipTimerRef.current) {
+        clearTimeout(creditsTooltipTimerRef.current);
+      }
+    };
+  }, []);
+
+  const openCreditsTooltip = () => {
+    if (creditsTooltipTimerRef.current) {
+      clearTimeout(creditsTooltipTimerRef.current);
+      creditsTooltipTimerRef.current = null;
+    }
+    setCreditsTooltipOpen(true);
+  };
+
+  const scheduleCloseCreditsTooltip = () => {
+    if (creditsTooltipTimerRef.current) {
+      clearTimeout(creditsTooltipTimerRef.current);
+    }
+    creditsTooltipTimerRef.current = setTimeout(() => {
+      setCreditsTooltipOpen(false);
+    }, 150);
+  };
+
+  const handleOpenCreditsModal = () => {
+    setCreditsTooltipOpen(false);
+    setCreditsModalOpen(true);
+  };
+
   const handleMenuToggle = () => {
     if (window.innerWidth < 1024) {
       toggleMobile();
@@ -115,6 +161,7 @@ export default function Navbar() {
   );
 
   return (
+    <>
     <header className="h-[88px] border-b border-slate-200/70 bg-white/95 shadow-[0_1px_16px_rgba(37,99,235,0.05)] sticky top-0 z-40 transition-colors px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sm:gap-4 select-none">
       {/* Animated Aurora & Light Wave Background */}
       <NavbarBackground />
@@ -144,47 +191,72 @@ export default function Navbar() {
       {/* ======================================================== */}
       <div className="relative z-10 flex items-center gap-2 sm:gap-2.5 shrink-0">
 
-        {/* Credit Balance Indicator Pill */}
+        {/* Credit Balance Indicator Pill with Hover "View More Details" Tooltip */}
         {!isCreditsLoading && (
           <div
-            title={
-              isUnlimited
-                ? 'Full Access: Unlimited Credits'
-                : isLocked
-                  ? 'Account Locked: Credits Exhausted'
-                  : `Available Credits: ${availableCredits} of ${totalAllocatedCredits}`
-            }
-            className={cn(
-              'flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border text-xs font-semibold transition-all shrink-0',
-              isUnlimited
-                ? 'bg-emerald-50/90 text-emerald-700 border-emerald-200/80'
-                : isLocked
-                  ? 'bg-rose-50 text-rose-700 border-rose-200'
-                  : isLowCredits
-                    ? 'bg-amber-50 text-amber-800 border-amber-200'
-                    : 'bg-slate-50/90 text-slate-700 border-slate-200/80'
-            )}
+            className="relative shrink-0"
+            onMouseEnter={openCreditsTooltip}
+            onMouseLeave={scheduleCloseCreditsTooltip}
+            onFocus={openCreditsTooltip}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setCreditsTooltipOpen(false);
+              }
+            }}
           >
-            {isUnlimited ? (
-              <>
-                <InfinityIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span className="hidden sm:inline">Unlimited Credits</span>
-                <span className="sm:hidden">Unlimited</span>
-              </>
-            ) : isLocked ? (
-              <>
-                <Lock className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                <span>Locked (0)</span>
-              </>
-            ) : (
-              <>
-                <Coins className={cn('w-3.5 h-3.5 shrink-0', isLowCredits ? 'text-amber-600' : 'text-blue-600')} />
-                <span className="tabular-nums">
-                  <span className="hidden md:inline">Credits: </span>
-                  {availableCredits}
-                  <span className="hidden sm:inline text-slate-400 font-medium"> / {totalAllocatedCredits}</span>
-                </span>
-              </>
+            <button
+              type="button"
+              onClick={handleOpenCreditsModal}
+              aria-expanded={creditsTooltipOpen}
+              className={cn(
+                'flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full border text-xs font-semibold transition-all shrink-0 cursor-pointer hover:shadow-xs active:scale-[0.98]',
+                isUnlimited
+                  ? 'bg-emerald-50/90 text-emerald-700 border-emerald-200/80 hover:bg-emerald-100/80'
+                  : isLocked
+                    ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100/80'
+                    : isLowCredits
+                      ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100/80'
+                      : 'bg-slate-50/90 text-slate-700 border-slate-200/80 hover:bg-slate-100/90'
+              )}
+            >
+              {isUnlimited ? (
+                <>
+                  <InfinityIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span className="hidden sm:inline">Unlimited Credits</span>
+                  <span className="sm:hidden">Unlimited</span>
+                </>
+              ) : isLocked ? (
+                <>
+                  <Lock className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                  <span>Locked (0)</span>
+                </>
+              ) : (
+                <>
+                  <Coins className={cn('w-3.5 h-3.5 shrink-0', isLowCredits ? 'text-amber-600' : 'text-blue-600')} />
+                  <span className="tabular-nums">
+                    <span className="hidden md:inline">Credits: </span>
+                    {availableCredits}
+                    <span className="hidden sm:inline text-slate-400 font-medium"> / {totalAllocatedCredits}</span>
+                  </span>
+                </>
+              )}
+            </button>
+
+            {creditsTooltipOpen && (
+              <div
+                role="tooltip"
+                className="absolute left-1/2 -translate-x-1/2 top-full pt-1.5 z-50"
+              >
+                <div className="bg-slate-900 text-white rounded-lg shadow-lg border border-slate-800 px-3 py-1.5 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={handleOpenCreditsModal}
+                    className="text-xs font-semibold text-white hover:text-blue-300 underline underline-offset-2 decoration-white/40 hover:decoration-blue-300 transition-colors cursor-pointer"
+                  >
+                    View More Details
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         )}
@@ -460,5 +532,18 @@ export default function Navbar() {
 
       </div>
     </header>
+
+    <CreditsDetailsModal
+      isOpen={creditsModalOpen}
+      onClose={() => setCreditsModalOpen(false)}
+      availableCredits={availableCredits}
+      totalAllocatedCredits={totalAllocatedCredits}
+      totalCreditsConsumed={totalCreditsConsumed}
+      isUnlimited={isUnlimited}
+      userEmail={displayEmail}
+      userName={userProfile?.full_name}
+      supportWhatsAppNumber={userProfile?.support_whatsapp_number}
+    />
+    </>
   );
 }

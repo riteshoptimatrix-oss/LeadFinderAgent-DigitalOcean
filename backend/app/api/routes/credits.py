@@ -26,6 +26,7 @@ async def get_my_credits(
         "trial_status": getattr(current_user, "trial_status", "active"),
         "is_account_locked": bool(getattr(current_user, "is_account_locked", False)),
         "lock_reason": getattr(current_user, "lock_reason", None),
+        "support_whatsapp_number": getattr(current_user, "support_whatsapp_number", "") or "",
     }
 
 
@@ -47,6 +48,7 @@ async def get_my_credit_history(
     return {
         "user_id": str(current_user.id),
         **meta,
+        "support_whatsapp_number": getattr(current_user, "support_whatsapp_number", "") or "",
         **history,
     }
 

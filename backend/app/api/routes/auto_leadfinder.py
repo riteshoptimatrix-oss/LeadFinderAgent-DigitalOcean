@@ -825,15 +825,12 @@ async def trigger_manual_run(
         billing_user_id = str(target_user_doc["_id"]) if target_user_doc else user_id_val
         if billing_user_id:
             from app.services.credit_service import FEATURE_AUTO_LEADFINDER
-            from app.services.credit_pricing_service import consume_credits_for_feature
-            await consume_credits_for_feature(
+            from app.services.credit_pricing_service import validate_credits_for_feature
+            await validate_credits_for_feature(
                 db,
                 user_id=billing_user_id,
                 feature_key=FEATURE_AUTO_LEADFINDER,
                 quantity=1,
-                operation_id=str(run_id),
-                idempotency_key=f"auto_lf:{str(run_id)}",
-                metadata={"trigger_type": "MANUAL", "user_email": target_email},
             )
 
         run_doc = {

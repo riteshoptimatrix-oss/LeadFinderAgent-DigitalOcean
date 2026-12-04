@@ -240,6 +240,23 @@ class EmailWorker:
 
             await asyncio.to_thread(send_smtp)
 
+            if campaign.get("billing_mode") == "per_delivered" and campaign.get("user_id"):
+                try:
+                    from app.services.credit_service import FEATURE_EMAIL_SEND
+                    from app.services.credit_pricing_service import consume_credits_for_feature
+
+                    await consume_credits_for_feature(
+                        db,
+                        user_id=str(campaign["user_id"]),
+                        feature_key=FEATURE_EMAIL_SEND,
+                        quantity=1,
+                        operation_id=str(log["_id"]),
+                        idempotency_key=f"email_msg_sent:{log['_id']}",
+                        metadata={"campaign_id": str(campaign["_id"]), "recipient": log.get("recipient_email")},
+                    )
+                except Exception as cred_exc:
+                    logger.warning(f"[EmailWorker] Post-send credit deduction warning for {log['_id']}: {cred_exc}")
+
             await broadcast_status(EmailMessageStatus.SENT.value, "Email delivered to SMTP server")
             
             await db["email_message_logs"].update_one(

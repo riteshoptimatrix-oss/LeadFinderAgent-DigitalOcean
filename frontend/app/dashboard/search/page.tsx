@@ -106,7 +106,7 @@ const TARGET_CAP_OPTIONS = [
   {
     value: 'ALL',
     label: 'All Business Sizes',
-    badge: 'Unfiltered',
+    badge: 'RECOMMENDED',
     desc: 'Include all matching businesses regardless of company size.',
     example: 'e.g., Broad market coverage across all business tiers',
     icon: TrendingUp,
@@ -115,7 +115,6 @@ const TARGET_CAP_OPTIONS = [
   {
     value: 'SMALL_MEDIUM_CAP',
     label: 'Local & Mid-Market',
-    badge: 'RECOMMENDED',
     desc: 'Independent businesses and regional firms, excluding large corporate chains.',
     example: 'e.g., Local dental clinics, regional HVAC contractors',
     icon: Store,

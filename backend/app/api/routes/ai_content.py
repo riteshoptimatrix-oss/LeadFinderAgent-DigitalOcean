@@ -11,9 +11,11 @@ from app.db.database import get_db
 from app.models.user import UserInDB
 from app.services.credit_service import (
     FEATURE_AI_CONTENT,
-    refund_credits,
 )
-from app.services.credit_pricing_service import consume_credits_for_feature
+from app.services.credit_pricing_service import (
+    consume_credits_for_feature,
+    validate_credits_for_feature,
+)
 
 from app.models.ai_content import (
     GenerateContentRequest,
@@ -51,35 +53,20 @@ async def _execute_content_job(
     timeout_message: str,
     db: Optional[AsyncIOMotorDatabase] = None,
     user_id: Optional[str] = None,
-    deducted_amount: int = 0,
     idempotency_key: Optional[str] = None,
+    action_label: str = "generate_async",
+    query_preview: str = "",
 ) -> None:
-    """Runs a Gemini content generation/modification task in the background."""
+    """Runs a Gemini content generation/modification task in the background and deducts credits only after response arrives."""
     job = _content_jobs.get(job_id)
     if not job:
         return
     job["status"] = "running"
     job["updated_at"] = time.monotonic()
 
-    async def _refund_on_failure(reason: str) -> None:
-        if db is not None and user_id and deducted_amount > 0:
-            try:
-                await refund_credits(
-                    db,
-                    user_id=user_id,
-                    amount=deducted_amount,
-                    feature_name=FEATURE_AI_CONTENT,
-                    operation_id=job_id,
-                    idempotency_key=idempotency_key,
-                    reason=reason,
-                )
-            except Exception as ref_err:
-                logger.error(f"Failed to refund credits for job {job_id}: {ref_err}")
-
     try:
         result_text = await asyncio.wait_for(runner(), timeout=135)
         if not result_text:
-            await _refund_on_failure("Empty response received from OptiAI")
             job.update({
                 "status": "failed",
                 "success": False,
@@ -88,6 +75,16 @@ async def _execute_content_job(
                 "updated_at": time.monotonic(),
             })
         else:
+            if db is not None and user_id:
+                await consume_credits_for_feature(
+                    db,
+                    user_id=user_id,
+                    feature_key=FEATURE_AI_CONTENT,
+                    quantity=1,
+                    operation_id=job_id,
+                    idempotency_key=idempotency_key,
+                    metadata={"action": action_label, "query_preview": query_preview},
+                )
             job.update({
                 "status": "completed",
                 "success": True,
@@ -97,7 +94,6 @@ async def _execute_content_job(
             })
     except (TimeoutError, asyncio.TimeoutError) as te:
         logger.error(f"Async job {job_id} timed out: {te}")
-        await _refund_on_failure("OptiAI request timed out")
         detail = str(te).strip() if str(te).strip() else timeout_message
         job.update({
             "status": "failed",
@@ -108,7 +104,6 @@ async def _execute_content_job(
         })
     except Exception as e:
         logger.error(f"Async job {job_id} failed: {e}", exc_info=True)
-        await _refund_on_failure(f"Content operation failed: {str(e)}")
         job.update({
             "status": "failed",
             "success": False,
@@ -123,8 +118,9 @@ def _enqueue_content_job(
     timeout_message: str,
     db: Optional[AsyncIOMotorDatabase] = None,
     user_id: Optional[str] = None,
-    deducted_amount: int = 0,
     idempotency_key: Optional[str] = None,
+    action_label: str = "generate_async",
+    query_preview: str = "",
 ) -> ContentJobCreateResponse:
     _prune_expired_jobs()
     job_id = uuid.uuid4().hex
@@ -143,8 +139,9 @@ def _enqueue_content_job(
             timeout_message,
             db=db,
             user_id=user_id,
-            deducted_amount=deducted_amount,
             idempotency_key=idempotency_key,
+            action_label=action_label,
+            query_preview=query_preview,
         )
     )
     return ContentJobCreateResponse(job_id=job_id, status="pending")
@@ -166,28 +163,32 @@ async def generate_content(
 
     uid = str(current_user.id)
     idem_key = f"ai_gen:{uid}:{uuid.uuid4().hex}"
-    deducted_res = await consume_credits_for_feature(
+    await validate_credits_for_feature(
         db,
         user_id=uid,
         feature_key=FEATURE_AI_CONTENT,
         quantity=1,
-        idempotency_key=idem_key,
-        metadata={"action": "generate", "query_preview": user_query[:80]},
     )
-    deducted_amt = deducted_res.get("deducted", 0)
 
     try:
         logger.info(f"Received content generation request: {user_query[:60]}...")
         result_text = await gemini_service.generate_content(user_query)
         
         if not result_text:
-            if deducted_amt > 0:
-                await refund_credits(db, user_id=uid, amount=deducted_amt, feature_name=FEATURE_AI_CONTENT, idempotency_key=idem_key, reason="Empty response from OptiAI")
             return GenerateContentResponse(
                 success=False,
                 response=None,
                 error="Extraction failed: Empty response received from OptiAI."
             )
+
+        await consume_credits_for_feature(
+            db,
+            user_id=uid,
+            feature_key=FEATURE_AI_CONTENT,
+            quantity=1,
+            idempotency_key=idem_key,
+            metadata={"action": "generate", "query_preview": user_query[:80]},
+        )
 
         return GenerateContentResponse(
             success=True,
@@ -195,10 +196,10 @@ async def generate_content(
             error=None
         )
 
+    except HTTPException:
+        raise
     except TimeoutError as te:
         logger.error(f"Generation timed out: {te}")
-        if deducted_amt > 0:
-            await refund_credits(db, user_id=uid, amount=deducted_amt, feature_name=FEATURE_AI_CONTENT, idempotency_key=idem_key, reason="OptiAI timed out")
         return GenerateContentResponse(
             success=False,
             response=None,
@@ -206,8 +207,6 @@ async def generate_content(
         )
     except Exception as e:
         logger.error(f"Error during content generation: {e}", exc_info=True)
-        if deducted_amt > 0:
-            await refund_credits(db, user_id=uid, amount=deducted_amt, feature_name=FEATURE_AI_CONTENT, idempotency_key=idem_key, reason=f"Content generation failed: {str(e)}")
         return GenerateContentResponse(
             success=False,
             response=None,
@@ -241,28 +240,32 @@ async def modify_content(
 
     uid = str(current_user.id)
     idem_key = f"ai_mod:{uid}:{uuid.uuid4().hex}"
-    deducted_res = await consume_credits_for_feature(
+    await validate_credits_for_feature(
         db,
         user_id=uid,
         feature_key=FEATURE_AI_CONTENT,
         quantity=1,
-        idempotency_key=idem_key,
-        metadata={"action": "modify", "query_preview": user_query[:80]},
     )
-    deducted_amt = deducted_res.get("deducted", 0)
 
     try:
         logger.info(f"Received content modification request: {user_query[:60]}...")
         updated_text = await gemini_service.modify_content(existing_response, user_query)
 
         if not updated_text:
-            if deducted_amt > 0:
-                await refund_credits(db, user_id=uid, amount=deducted_amt, feature_name=FEATURE_AI_CONTENT, idempotency_key=idem_key, reason="Empty response from OptiAI")
             return ModifyContentResponse(
                 success=False,
                 response=None,
                 error="Modification failed: Empty response received from OptiAI."
             )
+
+        await consume_credits_for_feature(
+            db,
+            user_id=uid,
+            feature_key=FEATURE_AI_CONTENT,
+            quantity=1,
+            idempotency_key=idem_key,
+            metadata={"action": "modify", "query_preview": user_query[:80]},
+        )
 
         return ModifyContentResponse(
             success=True,
@@ -270,10 +273,10 @@ async def modify_content(
             error=None
         )
 
+    except HTTPException:
+        raise
     except TimeoutError as te:
         logger.error(f"Modification timed out: {te}")
-        if deducted_amt > 0:
-            await refund_credits(db, user_id=uid, amount=deducted_amt, feature_name=FEATURE_AI_CONTENT, idempotency_key=idem_key, reason="OptiAI timed out")
         return ModifyContentResponse(
             success=False,
             response=None,
@@ -281,8 +284,6 @@ async def modify_content(
         )
     except Exception as e:
         logger.error(f"Error during content modification: {e}", exc_info=True)
-        if deducted_amt > 0:
-            await refund_credits(db, user_id=uid, amount=deducted_amt, feature_name=FEATURE_AI_CONTENT, idempotency_key=idem_key, reason=f"Content modification failed: {str(e)}")
         return ModifyContentResponse(
             success=False,
             response=None,
@@ -309,13 +310,11 @@ async def generate_content_async(
 
     uid = str(current_user.id)
     idem_key = f"ai_gen_async:{uid}:{uuid.uuid4().hex}"
-    deducted_res = await consume_credits_for_feature(
+    await validate_credits_for_feature(
         db,
         user_id=uid,
         feature_key=FEATURE_AI_CONTENT,
         quantity=1,
-        idempotency_key=idem_key,
-        metadata={"action": "generate_async", "query_preview": user_query[:80]},
     )
 
     logger.info(f"Queuing async content generation request: {user_query[:60]}...")
@@ -324,8 +323,9 @@ async def generate_content_async(
         "Opti AI timed out while generating content. Please try again.",
         db=db,
         user_id=uid,
-        deducted_amount=deducted_res.get("deducted", 0),
         idempotency_key=idem_key,
+        action_label="generate_async",
+        query_preview=user_query[:80],
     )
 
 
@@ -355,13 +355,11 @@ async def modify_content_async(
 
     uid = str(current_user.id)
     idem_key = f"ai_mod_async:{uid}:{uuid.uuid4().hex}"
-    deducted_res = await consume_credits_for_feature(
+    await validate_credits_for_feature(
         db,
         user_id=uid,
         feature_key=FEATURE_AI_CONTENT,
         quantity=1,
-        idempotency_key=idem_key,
-        metadata={"action": "modify_async", "query_preview": user_query[:80]},
     )
 
     logger.info(f"Queuing async content modification request: {user_query[:60]}...")
@@ -370,8 +368,9 @@ async def modify_content_async(
         "OptiAI timed out while modifying content. Please try again.",
         db=db,
         user_id=uid,
-        deducted_amount=deducted_res.get("deducted", 0),
         idempotency_key=idem_key,
+        action_label="modify_async",
+        query_preview=user_query[:80],
     )
 
 

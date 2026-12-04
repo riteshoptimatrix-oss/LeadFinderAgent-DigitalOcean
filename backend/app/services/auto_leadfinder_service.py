@@ -1710,7 +1710,7 @@ async def _run_single_user_pipeline_locked(
             "message": f"Daily target of {daily_limit} leads already completed ({already_collected_today}/{daily_limit}).",
         }
 
-    # Validate and consume credits for Auto LeadFinder execution (dynamic pricing)
+    # Pre-flight validate credits for Auto LeadFinder execution (deducted only after run completes)
     if user_id:
         from app.services.credit_service import (
             CreditAccountLockedError,
@@ -1720,18 +1720,14 @@ async def _run_single_user_pipeline_locked(
         from app.services.credit_pricing_service import (
             FeatureDisabledError,
             FeaturePricingMissingError,
-            consume_credits_for_feature,
+            validate_credits_for_feature,
         )
-        run_idem_key = f"auto_lf:{str(existing_run_id)}" if existing_run_id else f"auto_lf_sched:{user_id}:{datetime.now(timezone.utc).strftime('%Y%m%d%H%M')}"
         try:
-            await consume_credits_for_feature(
+            await validate_credits_for_feature(
                 db,
                 user_id=user_id,
                 feature_key=FEATURE_AUTO_LEADFINDER,
                 quantity=1,
-                operation_id=str(existing_run_id) if existing_run_id else None,
-                idempotency_key=run_idem_key,
-                metadata={"trigger_type": trigger_type, "user_email": clean_email},
             )
         except (InsufficientCreditsError, CreditAccountLockedError, FeatureDisabledError, FeaturePricingMissingError) as cred_err:
             logger.warning(f"[AUTO_LEADFINDER] [{clean_email}] Execution blocked by credit/account check: {cred_err.detail}")
@@ -2637,6 +2633,23 @@ async def _run_single_user_pipeline_locked(
 
             asyncio.create_task(_post_scrape_bulk_ai_and_eas())
 
+        if user_id:
+            try:
+                from app.services.credit_service import FEATURE_AUTO_LEADFINDER
+                from app.services.credit_pricing_service import consume_credits_for_feature
+
+                await consume_credits_for_feature(
+                    db,
+                    user_id=user_id,
+                    feature_key=FEATURE_AUTO_LEADFINDER,
+                    quantity=1,
+                    operation_id=str(run_id),
+                    idempotency_key=f"auto_lf:{str(run_id)}",
+                    metadata={"trigger_type": trigger_type, "user_email": clean_email, "total_collected": total_collected},
+                )
+            except Exception as cred_exc:
+                logger.warning(f"[AUTO_LEADFINDER] [{clean_email}] Post-run credit deduction warning for run {run_id}: {cred_exc}")
+
         logger.info(
             f"[AUTO_LEADFINDER] [{clean_email}] Systematic run {run_id} ended with status "
             f"{completion_state['status']}. Total unique: {total_collected}/{target_for_this_run}, "
@@ -2674,6 +2687,23 @@ async def _run_single_user_pipeline_locked(
             {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
             {"$set": {"is_running": False, "active_run_id": None}}
         )
+        if user_id and total_collected > 0:
+            try:
+                from app.services.credit_service import FEATURE_AUTO_LEADFINDER
+                from app.services.credit_pricing_service import consume_credits_for_feature
+
+                await consume_credits_for_feature(
+                    db,
+                    user_id=user_id,
+                    feature_key=FEATURE_AUTO_LEADFINDER,
+                    quantity=1,
+                    operation_id=str(run_id),
+                    idempotency_key=f"auto_lf:{str(run_id)}",
+                    metadata={"trigger_type": trigger_type, "user_email": clean_email, "total_collected": total_collected},
+                )
+            except Exception as cred_exc:
+                logger.warning(f"[AUTO_LEADFINDER] [{clean_email}] Post-partial-run credit deduction warning for run {run_id}: {cred_exc}")
+
         return {"status": "error", "message": str(e)}
 
 

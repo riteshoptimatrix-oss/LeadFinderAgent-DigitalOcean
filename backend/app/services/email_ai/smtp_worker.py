@@ -1097,6 +1097,29 @@ class EmailAIQueueWorker:
             eff_user_id = str((camp_doc or {}).get("user_id") or "")
 
         if status == "Delivered":
+            camp_billing = await self.db["email_ai_campaigns"].find_one(
+                {"_id": ObjectId(campaign_id)}, {"billing_mode": 1, "credits_reserved": 1}
+            ) or {}
+            if eff_user_id and (
+                camp_billing.get("billing_mode") == "per_delivered"
+                or int(camp_billing.get("credits_reserved") or 0) == 0
+            ):
+                try:
+                    from app.services.credit_service import FEATURE_EMAIL_SEND
+                    from app.services.credit_pricing_service import consume_credits_for_feature
+
+                    await consume_credits_for_feature(
+                        self.db,
+                        user_id=eff_user_id,
+                        feature_key=FEATURE_EMAIL_SEND,
+                        quantity=1,
+                        operation_id=str(job_id),
+                        idempotency_key=f"email_delivered:{job_id}",
+                        metadata={"campaign_id": campaign_id, "recipient": email},
+                    )
+                except Exception as cred_exc:
+                    logger.warning(f"[EmailAI] Post-delivery credit deduction warning for job {job_id}: {cred_exc}")
+
             await self.db["email_ai_campaigns"].update_one(
                 {"_id": ObjectId(campaign_id)},
                 {

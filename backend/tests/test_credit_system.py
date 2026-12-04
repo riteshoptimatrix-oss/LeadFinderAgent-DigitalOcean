@@ -447,5 +447,34 @@ def test_search_with_tenant_database_wrapper():
             json={"keyword": "Dentist", "limit": 10},
         )
     assert res.status_code == 200, res.text
-    assert res.json()["credits_consumed"] == 10
-    assert res.json()["available_credits"] == 490
+    # Credits are NOT deducted upfront on job queue; they are deducted only after leads are saved
+    assert fake_db["users"].docs[0]["available_credits"] == 500
+
+
+def test_ai_content_deducts_only_after_response_arrives():
+    fake_db = _FakeDB()
+    uid, user_token = _make_user(fake_db, credits=50)
+    app = _make_app(fake_db)
+    client = TestClient(app)
+
+    # 1. Failed/empty AI response -> 0 credits deducted
+    with patch("app.api.routes.ai_content.gemini_service.generate_content", new=AsyncMock(return_value="")):
+        fail_res = client.post(
+            "/api/v1/ai-content/generate",
+            headers={"Authorization": f"Bearer {user_token}"},
+            json={"user_query": "Write a post"},
+        )
+    assert fail_res.status_code == 200
+    assert fail_res.json()["success"] is False
+    assert fake_db["users"].docs[0]["available_credits"] == 50
+
+    # 2. Successful AI response -> 5 credits deducted AFTER response arrives
+    with patch("app.api.routes.ai_content.gemini_service.generate_content", new=AsyncMock(return_value="Generated marketing copy")):
+        ok_res = client.post(
+            "/api/v1/ai-content/generate",
+            headers={"Authorization": f"Bearer {user_token}"},
+            json={"user_query": "Write a post"},
+        )
+    assert ok_res.status_code == 200
+    assert ok_res.json()["success"] is True
+    assert fake_db["users"].docs[0]["available_credits"] == 45

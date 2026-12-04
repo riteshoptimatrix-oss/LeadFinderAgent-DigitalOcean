@@ -54,6 +54,44 @@ class SearchService:
             logger.warning(f"[SERVICE] Failed to query authoritative saved count: {e}")
             return 0
 
+    async def _bill_saved_leads(self, job_id: str, user_id: Optional[str], total_saved: int, keyword: str = "") -> None:
+        """Deduct credits ONLY for the actual leads saved after search completion/stop."""
+        if not user_id or total_saved <= 0:
+            return
+        try:
+            from bson import ObjectId
+            from app.db.database import db_instance
+            from app.services.credit_service import FEATURE_LEAD_SEARCH
+            from app.services.credit_pricing_service import consume_credits_for_feature
+
+            raw_db = db_instance.db
+            if raw_db is None:
+                return
+
+            lookup = ObjectId(job_id) if ObjectId.is_valid(str(job_id)) else job_id
+            job_doc = await raw_db["search_jobs"].find_one({"_id": lookup}, {"credits_billed_leads": 1}) or {}
+            already_billed = int(job_doc.get("credits_billed_leads") or 0)
+            to_bill = max(0, int(total_saved) - already_billed)
+            if to_bill <= 0:
+                return
+
+            idem_key = f"lead_search:{job_id}:{already_billed}:{total_saved}"
+            await consume_credits_for_feature(
+                raw_db,
+                user_id=str(user_id),
+                feature_key=FEATURE_LEAD_SEARCH,
+                quantity=to_bill,
+                operation_id=str(job_id),
+                idempotency_key=idem_key,
+                metadata={"keyword": keyword, "leads_saved": to_bill, "total_saved": total_saved},
+            )
+            await raw_db["search_jobs"].update_one(
+                {"_id": lookup},
+                {"$set": {"credits_billed_leads": int(total_saved)}},
+            )
+        except Exception as exc:
+            logger.warning(f"[SERVICE] Post-search credit billing skipped/failed for job {job_id}: {exc}")
+
     async def _broadcast_and_update_progress(self, job_id: str, counters: Dict[str, int], limit: int, force: bool = False):
         """Broadcasts live stats and persists granular progress counters with debounce to protect DB and WS."""
         import time
@@ -406,6 +444,7 @@ class SearchService:
                 target_reached=target_reached,
                 source_exhausted=source_exhausted,
             )
+            await self._bill_saved_leads(job_id, user_id, counters['saved'], keyword=keyword)
 
             await search_ws_manager.broadcast_stats(job_id, {
                 "status": final_status,
@@ -454,6 +493,8 @@ class SearchService:
 
         except JobStoppedError:
             logger.info(f"[SERVICE] Job {job_id} stop acknowledged. Terminating worker.")
+            db_saved = await self._count_saved_leads(job_id)
+            await self._bill_saved_leads(job_id, user_id, db_saved, keyword=keyword)
             await self.progress.log(job_id, stage="STOPPED", message="Search terminated. Status changed to STOPPED.")
         except Exception as e:
             err_msg = str(e) or repr(e) or "Scraper execution failed"
@@ -475,6 +516,7 @@ class SearchService:
                     target_reached=False,
                     source_exhausted=True
                 )
+                await self._bill_saved_leads(job_id, user_id, db_saved, keyword=keyword)
                 await search_ws_manager.broadcast_event(
                     job_id,
                     event_type="SEARCH_COMPLETED",

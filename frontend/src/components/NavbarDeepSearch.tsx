@@ -157,14 +157,6 @@ const QUICK_NAV_ITEMS: QuickNavItem[] = [
     keywords: ['content', 'copy', 'ai content', 'copywriting', 'generate', 'text', 'linkedin'],
   },
   {
-    title: 'CRM Pipeline',
-    description: 'Manage sales stages, opportunities & deals',
-    href: '/dashboard/crm',
-    icon: LayoutGrid,
-    category: 'Management',
-    keywords: ['crm', 'pipeline', 'deals', 'stages', 'sales'],
-  },
-  {
     title: 'Settings',
     description: 'Account settings, API keys, SMTP & security',
     href: '/dashboard/settings',

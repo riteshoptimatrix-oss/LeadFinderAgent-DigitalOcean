@@ -253,6 +253,7 @@ export default function SearchHistoryPage() {
 
   const [selectedJobs, setSelectedJobs] = useState<Set<string>>(new Set());
   const [deletingJobId, setDeletingJobId] = useState<string | null>(null);
+  const [selectedDateGroupKey, setSelectedDateGroupKey] = useState<string | null>(null);
 
   const needsClientSideFilter = status === 'PARTIAL';
 
@@ -269,12 +270,12 @@ export default function SearchHistoryPage() {
   });
   const campaignOptions: any[] = campaignsData || [];
 
-  // Fetch main table data using existing /search/history endpoint
+  // Fetch batch of search jobs so same-date records merge accurately without splitting across pages
   const { data, isLoading } = useQuery({
     queryKey: [
       'searchHistory',
-      needsClientSideFilter ? 'all' : page,
-      needsClientSideFilter ? 200 : pageSize,
+      'merged',
+      500,
       keyword,
       status === 'PARTIAL' ? 'ALL' : status,
       leadSource,
@@ -287,8 +288,8 @@ export default function SearchHistoryPage() {
     queryFn: async () => {
       const res = await api.get('/search/history', {
         params: {
-          skip: needsClientSideFilter ? 0 : page * pageSize,
-          limit: needsClientSideFilter ? 200 : pageSize,
+          skip: 0,
+          limit: 500,
           keyword: keyword.trim() || undefined,
           status: status === 'PARTIAL' || status === 'ALL' ? undefined : status,
           source: leadSource === 'all' ? undefined : leadSource,
@@ -352,10 +353,10 @@ export default function SearchHistoryPage() {
   const rawJobs: any[] = data?.data || [];
 
   const filteredJobs = useMemo(() => {
-    if (!needsClientSideFilter) return rawJobs;
-
     const fromTime = dateFrom ? new Date(`${dateFrom}T00:00:00`).getTime() : null;
     const toTime = dateTo ? new Date(`${dateTo}T23:59:59.999`).getTime() : null;
+
+    if (!needsClientSideFilter && fromTime === null && toTime === null) return rawJobs;
 
     return rawJobs.filter((job) => {
       if (status === 'PARTIAL' && getNormalizedStatus(job).key !== 'PARTIAL') {
@@ -374,12 +375,136 @@ export default function SearchHistoryPage() {
     });
   }, [rawJobs, needsClientSideFilter, status, dateFrom, dateTo]);
 
-  const total = needsClientSideFilter ? filteredJobs.length : (data?.total || 0);
+  // Merge search records that occurred on the same local calendar date
+  const mergedDateGroups = useMemo(() => {
+    const groupsMap = new Map<string, any[]>();
+
+    filteredJobs.forEach((job) => {
+      const rawTs = job?.started_at || job?.created_at;
+      const parsed = rawTs ? parseSafeDate(rawTs) : null;
+      let dateKey = 'unknown';
+      if (parsed && !Number.isNaN(parsed.getTime())) {
+        const yr = parsed.getFullYear();
+        const mo = String(parsed.getMonth() + 1).padStart(2, '0');
+        const dy = String(parsed.getDate()).padStart(2, '0');
+        dateKey = `${yr}-${mo}-${dy}`;
+      }
+      if (!groupsMap.has(dateKey)) {
+        groupsMap.set(dateKey, []);
+      }
+      groupsMap.get(dateKey)!.push(job);
+    });
+
+    const groups = Array.from(groupsMap.entries()).map(([dateKey, groupJobs]) => {
+      const sortedGroupJobs = [...groupJobs].sort((a, b) => {
+        const ta = parseSafeDate(a?.started_at || a?.created_at)?.getTime() || 0;
+        const tb = parseSafeDate(b?.started_at || b?.created_at)?.getTime() || 0;
+        return tb - ta;
+      });
+
+      const primaryJob = sortedGroupJobs[0];
+      const jobIds = sortedGroupJobs.map((j) => getJobId(j)).filter(Boolean);
+      const totalCollected = sortedGroupJobs.reduce((sum, j) => sum + getCollectedCount(j), 0);
+      const targets = sortedGroupJobs.map((j) => getTargetCount(j)).filter((t): t is number => t !== null);
+      const totalTarget = targets.length > 0 ? targets.reduce((sum, t) => sum + t, 0) : null;
+      const totalDuplicates = sortedGroupJobs.reduce((sum, j) => sum + Number(j?.duplicates_removed || 0), 0);
+
+      const firstParsed = parseSafeDate(primaryJob?.started_at || primaryJob?.created_at);
+      const dateLabel = firstParsed
+        ? firstParsed.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })
+        : 'Unknown Date';
+
+      const statusMetas = sortedGroupJobs.map((j) => getNormalizedStatus(j));
+      let combinedStatusMeta = statusMetas[0];
+      if (sortedGroupJobs.length > 1) {
+        if (statusMetas.some((m) => m.key === 'PROCESSING' || m.key === 'PENDING')) {
+          combinedStatusMeta = statusMetas.find((m) => m.key === 'PROCESSING' || m.key === 'PENDING')!;
+        } else if (statusMetas.every((m) => m.key === 'COMPLETED')) {
+          combinedStatusMeta = statusMetas[0];
+        } else if (statusMetas.every((m) => m.key === 'FAILED')) {
+          combinedStatusMeta = statusMetas[0];
+        } else if (statusMetas.every((m) => m.key === 'CANCELLED')) {
+          combinedStatusMeta = statusMetas[0];
+        } else {
+          combinedStatusMeta = STATUS_META_MAP['PARTIAL'];
+        }
+      }
+
+      const sourceMetas = sortedGroupJobs.map((j) => getLeadSourceMeta(j));
+      const hasAuto = sourceMetas.some((s) => s.key === 'auto');
+      const hasManual = sourceMetas.some((s) => s.key === 'manual');
+      const combinedSourceMeta =
+        hasAuto && hasManual
+          ? {
+              key: 'mixed' as const,
+              label: 'Auto & Manual',
+              badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+              providerLabel: 'Multiple Sources',
+            }
+          : sourceMetas[0];
+
+      const uniqueKeywords = Array.from(
+        new Set(sortedGroupJobs.map((j) => String(j?.keyword || '').trim()).filter(Boolean))
+      );
+
+      const earliestJob = sortedGroupJobs[sortedGroupJobs.length - 1];
+      const earliestStartedAt = formatTimestamp(earliestJob?.started_at || earliestJob?.created_at);
+      const latestCompletedAt = formatTimestamp(primaryJob?.completed_at);
+
+      return {
+        dateKey,
+        dateLabel,
+        jobs: sortedGroupJobs,
+        jobIds,
+        searchCount: sortedGroupJobs.length,
+        primaryJob,
+        totalCollected,
+        totalTarget,
+        totalDuplicates,
+        statusMeta: combinedStatusMeta,
+        sourceMeta: combinedSourceMeta,
+        uniqueKeywords,
+        earliestStartedAt,
+        latestCompletedAt,
+      };
+    });
+
+    groups.sort((a, b) => {
+      let cmp = 0;
+      if (sortBy === 'total_leads') {
+        cmp = a.totalCollected - b.totalCollected;
+      } else if (sortBy === 'keyword') {
+        cmp = getSearchName(a.primaryJob).localeCompare(getSearchName(b.primaryJob));
+      } else if (sortBy === 'status') {
+        cmp = a.statusMeta.label.localeCompare(b.statusMeta.label);
+      } else {
+        cmp = a.dateKey.localeCompare(b.dateKey);
+      }
+      return sortOrder * cmp;
+    });
+
+    return groups;
+  }, [filteredJobs, sortBy, sortOrder]);
+
+  const total = mergedDateGroups.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const jobs = useMemo(() => {
-    if (!needsClientSideFilter) return filteredJobs;
-    return filteredJobs.slice(page * pageSize, (page + 1) * pageSize);
-  }, [filteredJobs, needsClientSideFilter, page, pageSize]);
+    return mergedDateGroups.slice(page * pageSize, (page + 1) * pageSize);
+  }, [mergedDateGroups, page, pageSize]);
+
+  const activeSelectedDateGroup = useMemo(() => {
+    if (!selectedDateGroupKey) return null;
+    return mergedDateGroups.find((g) => g.dateKey === selectedDateGroupKey) || null;
+  }, [mergedDateGroups, selectedDateGroupKey]);
+
+  useEffect(() => {
+    if (!selectedDateGroupKey) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedDateGroupKey(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedDateGroupKey]);
 
   const hasActiveFilters =
     Boolean(keyword.trim()) ||
@@ -402,13 +527,13 @@ export default function SearchHistoryPage() {
   const sourceCounts = data?.source_counts || summaryData?.source_counts || null;
 
   // Real-time UI updates for active jobs without polling
-  const activeJobSignature = jobs
+  const activeJobSignature = filteredJobs
     .filter((j: any) => ['RUNNING', 'PENDING', 'PROCESSING'].includes(String(j.status || '').toUpperCase()))
     .map((j: any) => `${getJobId(j)}-${j.status}`)
     .join(',');
 
   useEffect(() => {
-    const activeJobs = jobs.filter((j: any) =>
+    const activeJobs = filteredJobs.filter((j: any) =>
       ['RUNNING', 'PENDING', 'PROCESSING'].includes(String(j.status || '').toUpperCase())
     );
     if (activeJobs.length === 0) return;
@@ -416,8 +541,8 @@ export default function SearchHistoryPage() {
     const sockets: WebSocket[] = [];
     const currentQueryKey = [
       'searchHistory',
-      needsClientSideFilter ? 'all' : page,
-      needsClientSideFilter ? 200 : pageSize,
+      'merged',
+      500,
       keyword,
       status === 'PARTIAL' ? 'ALL' : status,
       leadSource,
@@ -577,8 +702,19 @@ export default function SearchHistoryPage() {
     setSelectedJobs(newSelected);
   };
 
+  const handleSelectGroup = (ids: string[]) => {
+    const newSelected = new Set(selectedJobs);
+    const allSelected = ids.length > 0 && ids.every((id) => newSelected.has(id));
+    if (allSelected) {
+      ids.forEach((id) => newSelected.delete(id));
+    } else {
+      ids.forEach((id) => newSelected.add(id));
+    }
+    setSelectedJobs(newSelected);
+  };
+
   const handleSelectAll = () => {
-    const visibleIds = jobs.map((j: any) => getJobId(j)).filter(Boolean);
+    const visibleIds = jobs.flatMap((g: any) => g.jobIds).filter(Boolean);
     const allVisibleSelected =
       visibleIds.length > 0 && visibleIds.every((id) => selectedJobs.has(id));
     if (allVisibleSelected) {
@@ -641,7 +777,7 @@ export default function SearchHistoryPage() {
   };
 
   const allVisibleSelected =
-    jobs.length > 0 && jobs.every((j: any) => selectedJobs.has(getJobId(j)));
+    jobs.length > 0 && jobs.every((g: any) => g.jobIds.every((id: string) => selectedJobs.has(id)));
 
   return (
     <div className="w-full space-y-6 flex flex-col pb-12">
@@ -1040,31 +1176,46 @@ export default function SearchHistoryPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {jobs.map((job: any) => {
+                  {jobs.map((group: any) => {
+                    const isMerged = group.searchCount > 1;
+                    const job = group.primaryJob;
                     const jobId = getJobId(job);
                     const searchName = getSearchName(job);
-                    const locationLabel = getLocationLabel(job);
-                    const statusMeta = getNormalizedStatus(job);
-                    const sourceMeta = getLeadSourceMeta(job);
-                    const collected = getCollectedCount(job);
-                    const target = getTargetCount(job);
-                    const startedAt = formatTimestamp(job?.started_at || job?.created_at);
-                    const completedAt = formatTimestamp(job?.completed_at);
+                    const locationLabel = isMerged
+                      ? `${group.searchCount} searches on ${group.dateLabel}`
+                      : getLocationLabel(job);
+                    const statusMeta = group.statusMeta;
+                    const sourceMeta = group.sourceMeta;
+                    const collected = group.totalCollected;
+                    const target = group.totalTarget;
+                    const totalDuplicates = group.totalDuplicates;
+                    const startedAt = isMerged
+                      ? group.dateLabel
+                      : formatTimestamp(job?.started_at || job?.created_at);
+                    const completedAt = isMerged
+                      ? group.latestCompletedAt
+                      : formatTimestamp(job?.completed_at);
+                    const isGroupSelected =
+                      group.jobIds.length > 0 &&
+                      group.jobIds.every((id: string) => selectedJobs.has(id));
 
                     return (
                       <tr
-                        key={jobId}
-                        className={`transition-colors ${selectedJobs.has(jobId) ? 'bg-blue-50/40' : 'hover:bg-slate-50/80'
+                        key={group.dateKey}
+                        onClick={() => {
+                          if (isMerged) setSelectedDateGroupKey(group.dateKey);
+                        }}
+                        className={`transition-colors ${isMerged ? 'cursor-pointer ' : ''}${isGroupSelected ? 'bg-blue-50/40' : 'hover:bg-slate-50/80'
                           }`}
                       >
-                        <td className="px-5 py-4 align-middle">
+                        <td className="px-5 py-4 align-middle" onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
-                            onClick={() => handleSelect(jobId)}
+                            onClick={() => handleSelectGroup(group.jobIds)}
                             className="text-slate-400 hover:text-slate-800 cursor-pointer flex items-center"
-                            aria-label={`Select ${searchName}`}
+                            aria-label={`Select ${isMerged ? group.dateLabel : searchName}`}
                           >
-                            {selectedJobs.has(jobId) ? (
+                            {isGroupSelected ? (
                               <CheckSquare className="w-4 h-4 text-blue-600" />
                             ) : (
                               <Square className="w-4 h-4" />
@@ -1073,18 +1224,39 @@ export default function SearchHistoryPage() {
                         </td>
 
                         <td className="px-4 py-4 align-middle">
-                          <Link
-                            href={`/dashboard/search/job/detail?id=${jobId}`}
-                            className="text-[13.5px] font-semibold text-slate-900 hover:text-blue-600 transition-colors line-clamp-1"
-                            title={searchName}
-                          >
-                            {searchName}
-                          </Link>
+                          <div className="flex items-center gap-2 min-w-0">
+                            {isMerged ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedDateGroupKey(group.dateKey);
+                                }}
+                                className="text-[13.5px] font-semibold text-slate-900 hover:text-blue-600 transition-colors line-clamp-1 text-left cursor-pointer"
+                                title={`View ${group.searchCount} searches on ${group.dateLabel}`}
+                              >
+                                {searchName}
+                              </button>
+                            ) : (
+                              <Link
+                                href={`/dashboard/search/job/detail?id=${jobId}`}
+                                className="text-[13.5px] font-semibold text-slate-900 hover:text-blue-600 transition-colors line-clamp-1"
+                                title={searchName}
+                              >
+                                {searchName}
+                              </Link>
+                            )}
+                            {isMerged && (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200/80 shrink-0">
+                                {group.searchCount} searches
+                              </span>
+                            )}
+                          </div>
                         </td>
 
                         <td className="px-4 py-4 align-middle">
                           <div className="text-[13px] font-medium text-slate-800 line-clamp-1">
-                            {job?.keyword || '—'}
+                            {group.uniqueKeywords.length > 0 ? group.uniqueKeywords.join(', ') : (job?.keyword || '—')}
                           </div>
                           <div className="flex items-center gap-1 text-xs text-slate-500 mt-0.5 line-clamp-1">
                             <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
@@ -1109,9 +1281,10 @@ export default function SearchHistoryPage() {
                                 {sourceMeta.providerLabel}
                               </span>
                             )}
-                            {job?.campaign_name && (
+                            {!isMerged && job?.campaign_name && (
                               <Link
                                 href="/dashboard/campaigns"
+                                onClick={(e) => e.stopPropagation()}
                                 className="text-[11px] text-teal-600 hover:underline pl-1 truncate max-w-[160px]"
                                 title={job.campaign_name}
                               >
@@ -1134,9 +1307,9 @@ export default function SearchHistoryPage() {
                           <div className="text-[13px]">
                             <span className="font-bold text-slate-900">{collected}</span>
                             <span className="text-slate-400"> / {target ?? '—'}</span>
-                            {Number(job?.duplicates_removed || 0) > 0 && (
+                            {totalDuplicates > 0 && (
                               <span className="text-[10px] text-amber-600 ml-1.5 font-medium">
-                                ({job.duplicates_removed} dups)
+                                ({totalDuplicates} dups)
                               </span>
                             )}
                           </div>
@@ -1163,24 +1336,30 @@ export default function SearchHistoryPage() {
                           <div className="text-xs font-medium text-slate-700">
                             {startedAt || '—'}
                           </div>
-                          {completedAt && (
+                          {isMerged ? (
+                            <div className="text-[11px] text-slate-400 mt-0.5">
+                              {group.searchCount} combined searches
+                            </div>
+                          ) : completedAt ? (
                             <div className="text-[11px] text-slate-400 mt-0.5">
                               Completed: {completedAt}
                             </div>
-                          )}
+                          ) : null}
                         </td>
 
-                        <td className="px-5 py-4 whitespace-nowrap text-right align-middle">
+                        <td className="px-5 py-4 whitespace-nowrap text-right align-middle" onClick={(e) => e.stopPropagation()}>
                           <div className="flex items-center justify-end gap-1">
-                            <Link
-                              href={`/dashboard/leads?job_id=${jobId}`}
-                              className="p-2 text-slate-500 hover:text-teal-600 hover:bg-teal-50 rounded-full transition-colors"
-                              title="View Generated Leads"
-                              aria-label="View Generated Leads"
-                            >
-                              <Users className="w-4 h-4" />
-                            </Link>
-                            {job?.campaign_id && (
+                            {!isMerged && (
+                              <Link
+                                href={`/dashboard/leads?job_id=${jobId}`}
+                                className="p-2 text-slate-500 hover:text-teal-600 hover:bg-teal-50 rounded-full transition-colors"
+                                title="View Generated Leads"
+                                aria-label="View Generated Leads"
+                              >
+                                <Users className="w-4 h-4" />
+                              </Link>
+                            )}
+                            {!isMerged && job?.campaign_id && (
                               <Link
                                 href={`/dashboard/campaigns?campaign_id=${job.campaign_id}`}
                                 className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-full transition-colors"
@@ -1190,28 +1369,43 @@ export default function SearchHistoryPage() {
                                 <Layers className="w-4 h-4" />
                               </Link>
                             )}
-                            <Link
-                              href={`/dashboard/search/job/detail?id=${jobId}`}
-                              className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-full transition-colors"
-                              title="View Details"
-                              aria-label="View Details"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </Link>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteWithExport(job)}
-                              disabled={deletingJobId === jobId || !canDeleteJob(job)}
-                              className="p-2 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-full transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                              title={canDeleteJob(job) ? 'Delete Search (Downloads backup first)' : 'Only the owner or an admin can delete'}
-                              aria-label="Delete Search"
-                            >
-                              {deletingJobId === jobId ? (
-                                <Loader2 className="w-4 h-4 animate-spin" />
-                              ) : (
-                                <Trash2 className="w-4 h-4" />
-                              )}
-                            </button>
+                            {isMerged ? (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedDateGroupKey(group.dateKey)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-full transition-colors cursor-pointer"
+                                title={`View ${group.searchCount} individual searches`}
+                                aria-label="View Details"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                View Details
+                              </button>
+                            ) : (
+                              <Link
+                                href={`/dashboard/search/job/detail?id=${jobId}`}
+                                className="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-full transition-colors"
+                                title="View Details"
+                                aria-label="View Details"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </Link>
+                            )}
+                            {!isMerged && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteWithExport(job)}
+                                disabled={deletingJobId === jobId || !canDeleteJob(job)}
+                                className="p-2 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-full transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                                title={canDeleteJob(job) ? 'Delete Search (Downloads backup first)' : 'Only the owner or an admin can delete'}
+                                aria-label="Delete Search"
+                              >
+                                {deletingJobId === jobId ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-4 h-4" />
+                                )}
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1241,48 +1435,77 @@ export default function SearchHistoryPage() {
                 </span>
               </div>
 
-              {jobs.map((job: any) => {
+              {jobs.map((group: any) => {
+                const isMerged = group.searchCount > 1;
+                const job = group.primaryJob;
                 const jobId = getJobId(job);
                 const searchName = getSearchName(job);
-                const locationLabel = getLocationLabel(job);
-                const statusMeta = getNormalizedStatus(job);
-                const sourceMeta = getLeadSourceMeta(job);
-                const collected = getCollectedCount(job);
-                const target = getTargetCount(job);
-                const startedAt = formatTimestamp(job?.started_at || job?.created_at);
-                const completedAt = formatTimestamp(job?.completed_at);
+                const locationLabel = isMerged
+                  ? `${group.searchCount} searches on ${group.dateLabel}`
+                  : getLocationLabel(job);
+                const statusMeta = group.statusMeta;
+                const sourceMeta = group.sourceMeta;
+                const collected = group.totalCollected;
+                const target = group.totalTarget;
+                const totalDuplicates = group.totalDuplicates;
+                const startedAt = isMerged
+                  ? group.dateLabel
+                  : formatTimestamp(job?.started_at || job?.created_at);
+                const completedAt = isMerged
+                  ? group.latestCompletedAt
+                  : formatTimestamp(job?.completed_at);
+                const isGroupSelected =
+                  group.jobIds.length > 0 &&
+                  group.jobIds.every((id: string) => selectedJobs.has(id));
 
                 return (
                   <div
-                    key={jobId}
-                    className={`p-4 space-y-3 transition-colors ${selectedJobs.has(jobId) ? 'bg-blue-50/40' : 'bg-white'
+                    key={group.dateKey}
+                    className={`p-4 space-y-3 transition-colors ${isGroupSelected ? 'bg-blue-50/40' : 'bg-white'
                       }`}
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-start gap-2.5 min-w-0">
                         <button
                           type="button"
-                          onClick={() => handleSelect(jobId)}
+                          onClick={() => handleSelectGroup(group.jobIds)}
                           className="mt-0.5 text-slate-400 hover:text-slate-800 cursor-pointer shrink-0"
-                          aria-label={`Select ${searchName}`}
+                          aria-label={`Select ${isMerged ? group.dateLabel : searchName}`}
                         >
-                          {selectedJobs.has(jobId) ? (
+                          {isGroupSelected ? (
                             <CheckSquare className="w-4 h-4 text-blue-600" />
                           ) : (
                             <Square className="w-4 h-4" />
                           )}
                         </button>
                         <div className="min-w-0">
-                          <Link
-                            href={`/dashboard/search/job/detail?id=${jobId}`}
-                            className="text-sm font-semibold text-slate-900 hover:text-blue-600 transition-colors block truncate"
-                          >
-                            {searchName}
-                          </Link>
+                          <div className="flex items-center gap-2">
+                            {isMerged ? (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedDateGroupKey(group.dateKey)}
+                                className="text-sm font-semibold text-slate-900 hover:text-blue-600 transition-colors block truncate text-left cursor-pointer"
+                              >
+                                {searchName}
+                              </button>
+                            ) : (
+                              <Link
+                                href={`/dashboard/search/job/detail?id=${jobId}`}
+                                className="text-sm font-semibold text-slate-900 hover:text-blue-600 transition-colors block truncate"
+                              >
+                                {searchName}
+                              </Link>
+                            )}
+                            {isMerged && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200/80 shrink-0">
+                                {group.searchCount}
+                              </span>
+                            )}
+                          </div>
                           <div className="flex items-center gap-1 text-xs text-slate-500 mt-0.5">
                             <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
                             <span className="truncate">
-                              {job?.keyword ? `${job.keyword} · ` : ''}
+                              {group.uniqueKeywords.length > 0 ? `${group.uniqueKeywords.join(', ')} · ` : ''}
                               {locationLabel}
                             </span>
                           </div>
@@ -1321,11 +1544,16 @@ export default function SearchHistoryPage() {
                           {collected}
                         </span>
                         <span className="text-slate-400 tabular-nums"> / {target ?? '—'}</span>
+                        {totalDuplicates > 0 && (
+                          <span className="text-[10px] text-amber-600 ml-1.5 font-medium">
+                            ({totalDuplicates} dups)
+                          </span>
+                        )}
                       </div>
                       <div className="col-span-2 pt-1 border-t border-slate-200/60">
-                        <span className="text-slate-400">Started: </span>
+                        <span className="text-slate-400">Date: </span>
                         <span className="text-slate-700 font-medium">{startedAt || '—'}</span>
-                        {completedAt && (
+                        {!isMerged && completedAt && (
                           <div className="text-[11px] text-slate-400 mt-0.5">
                             Completed: {completedAt}
                           </div>
@@ -1334,27 +1562,40 @@ export default function SearchHistoryPage() {
                     </div>
 
                     <div className="flex items-center justify-end gap-2">
-                      <Link
-                        href={`/dashboard/search/job/detail?id=${jobId}`}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-600 text-xs font-semibold transition-colors"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        View Details
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteWithExport(job)}
-                        disabled={deletingJobId === jobId || !canDeleteJob(job)}
-                        className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                        title={canDeleteJob(job) ? 'Delete Search' : 'Only the owner or an admin can delete'}
-                        aria-label="Delete Search"
-                      >
-                        {deletingJobId === jobId ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Trash2 className="w-4 h-4" />
-                        )}
-                      </button>
+                      {isMerged ? (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDateGroupKey(group.dateKey)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-600 text-xs font-semibold transition-colors cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          View Details ({group.searchCount})
+                        </button>
+                      ) : (
+                        <>
+                          <Link
+                            href={`/dashboard/search/job/detail?id=${jobId}`}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-600 text-xs font-semibold transition-colors"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            View Details
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteWithExport(job)}
+                            disabled={deletingJobId === jobId || !canDeleteJob(job)}
+                            className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                            title={canDeleteJob(job) ? 'Delete Search' : 'Only the owner or an admin can delete'}
+                            aria-label="Delete Search"
+                          >
+                            {deletingJobId === jobId ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-4 h-4" />
+                            )}
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 );
@@ -1399,6 +1640,144 @@ export default function SearchHistoryPage() {
           </div>
         )}
       </div>
+
+      {/* View Details Popup for Merged Same-Date Records */}
+      {activeSelectedDateGroup && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+          onClick={() => setSelectedDateGroupKey(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Search records for ${activeSelectedDateGroup.dateLabel}`}
+        >
+          <div
+            className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h2 className="text-base font-bold text-slate-900">
+                    {activeSelectedDateGroup.dateLabel} — Individual Searches ({activeSelectedDateGroup.searchCount})
+                  </h2>
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 tabular-nums">
+                    {activeSelectedDateGroup.totalCollected} / {activeSelectedDateGroup.totalTarget ?? '—'}
+                    {activeSelectedDateGroup.totalDuplicates > 0 && ` (${activeSelectedDateGroup.totalDuplicates} dups)`}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  All individual search records executed on {activeSelectedDateGroup.dateLabel}.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedDateGroupKey(null)}
+                className="p-2 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer"
+                aria-label="Close popup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto divide-y divide-slate-100 p-2">
+              {activeSelectedDateGroup.jobs.map((job: any) => {
+                const jobId = getJobId(job);
+                const searchName = getSearchName(job);
+                const locationLabel = getLocationLabel(job);
+                const statusMeta = getNormalizedStatus(job);
+                const sourceMeta = getLeadSourceMeta(job);
+                const collected = getCollectedCount(job);
+                const target = getTargetCount(job);
+                const startedAt = formatTimestamp(job?.started_at || job?.created_at);
+                const completedAt = formatTimestamp(job?.completed_at);
+
+                return (
+                  <div
+                    key={jobId}
+                    className="p-4 hover:bg-slate-50/80 rounded-xl transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Link
+                          href={`/dashboard/search/job/detail?id=${jobId}`}
+                          className="text-sm font-semibold text-slate-900 hover:text-blue-600 transition-colors truncate"
+                        >
+                          {searchName}
+                        </Link>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${sourceMeta.badgeClass}`}
+                        >
+                          {sourceMeta.label}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${statusMeta.badgeClass}`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${statusMeta.dotClass}`} />
+                          {statusMeta.label}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-3 text-xs text-slate-500 flex-wrap">
+                        <span className="font-medium text-slate-700">{job?.keyword || '—'}</span>
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                          {locationLabel}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-4 text-xs text-slate-500 flex-wrap tabular-nums">
+                        <span>
+                          <strong className="text-slate-900">{collected}</strong>
+                          <span className="text-slate-400"> / {target ?? '—'}</span>
+                          {Number(job?.duplicates_removed || 0) > 0 && (
+                            <span className="text-amber-600 ml-1.5 font-medium">
+                              ({job.duplicates_removed} dups)
+                            </span>
+                          )}
+                        </span>
+                        <span>Started: {startedAt || '—'}</span>
+                        {completedAt && <span>Completed: {completedAt}</span>}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Link
+                        href={`/dashboard/leads?job_id=${jobId}`}
+                        className="p-2 text-slate-500 hover:text-teal-600 hover:bg-teal-50 rounded-full transition-colors"
+                        title="View Generated Leads"
+                        aria-label="View Generated Leads"
+                      >
+                        <Users className="w-4 h-4" />
+                      </Link>
+                      <Link
+                        href={`/dashboard/search/job/detail?id=${jobId}`}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-600 text-xs font-semibold transition-colors"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        View Details
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteWithExport(job)}
+                        disabled={deletingJobId === jobId || !canDeleteJob(job)}
+                        className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-full transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                        title={canDeleteJob(job) ? 'Delete Search (Downloads backup first)' : 'Only the owner or an admin can delete'}
+                        aria-label="Delete Search"
+                      >
+                        {deletingJobId === jobId ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

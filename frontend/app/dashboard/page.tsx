@@ -658,15 +658,6 @@ export default function DashboardPage() {
               cta: 'Configure Schedule'
             },
             {
-              title: 'CRM Pipeline',
-              desc: 'Track qualified leads across deal stages, notes & follow-up tasks.',
-              href: '/dashboard/crm',
-              icon: FolderKanban,
-              badge: 'Pipeline',
-              color: 'bg-blue-50 text-blue-600 border-blue-100',
-              cta: 'Open CRM Board'
-            },
-            {
               title: 'AI Content Studio',
               desc: 'Generate personalized cold emails, WhatsApp & voice pitch scripts.',
               href: '/dashboard/ai-content',

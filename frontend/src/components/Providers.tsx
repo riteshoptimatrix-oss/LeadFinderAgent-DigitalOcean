@@ -16,7 +16,6 @@ const ROUTE_TITLES: Array<[string, string]> = [
   ['/dashboard/calling-ai', 'AI Calling Agent'],
   ['/dashboard/ai-content', 'AI Content Generator'],
   ['/dashboard/campaigns', 'Campaigns'],
-  ['/dashboard/crm', 'CRM'],
   ['/dashboard/intelligence', 'Intelligence'],
   ['/dashboard/settings', 'Settings'],
   ['/dashboard/about', 'About LeadFinder'],

@@ -105,19 +105,11 @@ function getNormalizedStatus(job: any): StatusMeta {
   const target = getTargetCount(job);
 
   if (isAutoLeadFinderJob(job)) {
-    const campStatus = String(job?.campaign_status || '').toUpperCase();
-    const campTargetReached = job?.campaign_target_reached === true;
-
     if (rawStatus === 'FAILED') return STATUS_META_MAP.FAILED;
     if (rawStatus === 'CANCELLED' || rawStatus === 'STOPPED') return STATUS_META_MAP.CANCELLED;
     if (rawStatus === 'PENDING' || rawStatus === 'QUEUED') return STATUS_META_MAP.PENDING;
-    if (
-      rawStatus === 'RUNNING' ||
-      rawStatus === 'PROCESSING' ||
-      (campStatus === 'RUNNING' && !campTargetReached)
-    ) {
-      return STATUS_META_MAP.PROCESSING;
-    }
+    if (rawStatus === 'RUNNING' || rawStatus === 'PROCESSING') return STATUS_META_MAP.PROCESSING;
+    if (rawStatus === 'PARTIALLY_COMPLETED') return STATUS_META_MAP.PARTIAL;
     return STATUS_META_MAP.COMPLETED;
   }
 

@@ -458,13 +458,21 @@ export default function AIContentGeneratorPage() {
         }
       />
 
-      {/* Two-Panel Layout with Original ChatPanel on Left */}
+      {/* Two-Panel Layout with ChatPanel on Left & Workspace on Right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* LEFT PANEL — Original Chat / User Input Card */}
-        <div className="lg:col-span-6">
+        {/* LEFT PANEL — Chat / User Input Card */}
+        <div className="lg:col-span-5">
           <ChatPanel
             messages={messages}
             onGenerate={handleGenerate}
+            onRefine={async (instruction) => {
+              try {
+                await handleModify(instruction);
+              } catch {
+                // Error already toasted inside handleModify
+              }
+            }}
+            hasContent={Boolean(activeContent)}
             isLoading={isGenerating || isModifying}
             onClearChat={() => {
               setMessages([]);
@@ -475,7 +483,7 @@ export default function AIContentGeneratorPage() {
         </div>
 
         {/* RIGHT PANEL — Generated Output & Management */}
-        <div className="lg:col-span-6">
+        <div className="lg:col-span-7">
           <ContentOutputPanel
             variations={variations}
             activeIndex={activeVariationIdx}

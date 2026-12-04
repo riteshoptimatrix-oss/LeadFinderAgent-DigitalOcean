@@ -832,33 +832,6 @@ export default function AutoLeadFinderPage() {
               />
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
-              <div className="rounded-xl bg-slate-50/80 border border-slate-200/60 px-3 py-2">
-                <span className="text-[10px] font-semibold text-slate-500 uppercase">Areas Scheduled</span>
-                <p className="text-sm font-bold text-slate-900 tabular-nums mt-0.5">{areasScheduled}</p>
-              </div>
-              <div className="rounded-xl bg-emerald-50/60 border border-emerald-200/60 px-3 py-2">
-                <span className="text-[10px] font-semibold text-emerald-700 uppercase">Completed</span>
-                <p className="text-sm font-bold text-emerald-800 tabular-nums mt-0.5">{areasCompleted}</p>
-              </div>
-              <div className="rounded-xl bg-blue-50/60 border border-blue-200/60 px-3 py-2">
-                <span className="text-[10px] font-semibold text-blue-700 uppercase">Running</span>
-                <p className="text-sm font-bold text-blue-800 tabular-nums mt-0.5">{areasRunning}</p>
-              </div>
-              <div className="rounded-xl bg-slate-50/80 border border-slate-200/60 px-3 py-2">
-                <span className="text-[10px] font-semibold text-slate-500 uppercase">Remaining</span>
-                <p className="text-sm font-bold text-slate-800 tabular-nums mt-0.5">{areasRemaining}</p>
-              </div>
-              <div className="rounded-xl bg-amber-50/60 border border-amber-200/60 px-3 py-2">
-                <span className="text-[10px] font-semibold text-amber-700 uppercase">Dups Excluded</span>
-                <p className="text-sm font-bold text-amber-800 tabular-nums mt-0.5">{dupsExcluded}</p>
-              </div>
-              <div className="rounded-xl bg-rose-50/60 border border-rose-200/60 px-3 py-2">
-                <span className="text-[10px] font-semibold text-rose-700 uppercase">Failed</span>
-                <p className="text-sm font-bold text-rose-800 tabular-nums mt-0.5">{areasFailed}</p>
-              </div>
-            </div>
-
             {areaRows.length > 0 && (
               <div className="border border-slate-200/70 rounded-xl overflow-hidden">
                 <div className="bg-slate-50/80 px-3.5 py-2 border-b border-slate-200/70 flex items-center justify-between">

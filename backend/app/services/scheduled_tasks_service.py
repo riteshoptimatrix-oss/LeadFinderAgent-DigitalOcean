@@ -643,23 +643,14 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                     ) not in completed_keys
                 ]
 
-            skipped_dates = set(auto_settings.get("skipped_schedule_dates") or [])
-            scheduled_slot_idx = 0
-            day_offset = 0
-            max_days_scan = max(len(remaining_areas) + len(skipped_dates) + 5, 10)
-
-            while scheduled_slot_idx < len(remaining_areas) and day_offset < max_days_scan:
-                scheduled_dt_local = next_scheduled_dt + timedelta(days=day_offset)
-                day_offset += 1
+            for scheduled_slot_idx, area_obj in enumerate(remaining_areas):
+                scheduled_dt_local = next_scheduled_dt + timedelta(days=scheduled_slot_idx)
                 scheduled_date_str = scheduled_dt_local.strftime("%Y-%m-%d")
-                if scheduled_date_str in skipped_dates:
-                    continue
 
                 scheduled_dt_ist = scheduled_dt_local.astimezone(KOLKATA_TZ)
                 scheduled_dt_str = scheduled_dt_ist.strftime("%d %b %Y, %I:%M:%S %p IST")
                 scheduled_rel_str = format_relative_time(scheduled_dt_ist)
 
-                area_obj = remaining_areas[scheduled_slot_idx]
                 day_area_name = area_obj.get("name", target_city)
                 day_pincode = area_obj.get("pincode", "")
                 raw_maps = area_obj.get("maps_query")
@@ -680,7 +671,6 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
 
                 day_status = "SCHEDULED" if is_active else "CANCELLED"
                 day_leads = 0
-                scheduled_slot_idx += 1
 
                 schedule_title = (
                     f"Daily Travel Agency Scraping ({day_area_name})"
@@ -691,7 +681,7 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                 lead_schedules.append({
                     "id": f"upcoming_{scheduled_date_str}",
                     "scheduled_date": scheduled_date_str,
-                    "day_number": scheduled_slot_idx,
+                    "day_number": scheduled_slot_idx + 1,
                     "day_label": day_label,
                     "title": schedule_title,
                     "scheduled_date_time": scheduled_dt_str,
@@ -872,8 +862,7 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
     lead_cancel_count = len([s for s in lead_schedules if s.get("status") in ("CANCELLED", "DISABLED", "PAUSED")])
 
     skipped_dates_count = (
-        len(auto_settings.get("skipped_schedule_dates") or [])
-        + len(auto_settings.get("skipped_schedule_areas") or [])
+        len(auto_settings.get("skipped_schedule_areas") or [])
     ) if 'auto_settings' in locals() and auto_settings else 0
     completed_areas_count = len(completed_keys) if 'completed_keys' in locals() else 0
     remaining_areas_count = len(remaining_areas) if 'remaining_areas' in locals() else 0

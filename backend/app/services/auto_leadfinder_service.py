@@ -822,12 +822,16 @@ async def delete_selected_schedules(
             add_to_set_ops["skipped_schedule_dates"] = {"$each": sorted(dates_to_skip)}
         if areas_to_skip:
             add_to_set_ops["skipped_schedule_areas"] = {"$each": areas_to_skip}
+        set_ops: Dict[str, Any] = {"updated_at": datetime.now(timezone.utc)}
+        if areas_to_skip and not dates_to_skip:
+            # Clear legacy date gaps so remaining areas shift immediately to the next upcoming slot
+            set_ops["skipped_schedule_dates"] = []
+        update_doc: Dict[str, Any] = {"$set": set_ops}
+        if add_to_set_ops:
+            update_doc["$addToSet"] = add_to_set_ops
         await db["auto_leadfinder_settings"].update_one(
             {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
-            {
-                "$addToSet": add_to_set_ops,
-                "$set": {"updated_at": datetime.now(timezone.utc)},
-            },
+            update_doc,
         )
 
     total_removed = deleted_runs_count + len(dates_to_skip) + len(areas_to_skip)

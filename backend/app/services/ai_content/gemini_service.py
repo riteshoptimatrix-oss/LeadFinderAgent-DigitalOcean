@@ -367,35 +367,49 @@ class GeminiBrowserService:
                 user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
             )
 
+            # Block heavy media, images, fonts, and telemetry for faster Gemini Web loads on VPS
+            async def _block_heavy_assets(route):
+                req = route.request
+                if req.resource_type in ("image", "media", "font"):
+                    await route.abort()
+                    return
+                url_low = req.url.lower()
+                if any(b in url_low for b in ("google-analytics.com", "googletagmanager.com", "doubleclick.net", "play.google.com/log")):
+                    await route.abort()
+                else:
+                    await route.continue_()
+
+            await self._context.route("**/*", _block_heavy_assets)
+
             # Ensure page exists
             if len(self._context.pages) > 0:
                 self._page = self._context.pages[0]
             else:
                 self._page = await self._context.new_page()
 
-            # Set default timeout
-            self._page.set_default_timeout(20000)
+            # Set tighter default timeout
+            self._page.set_default_timeout(12000)
 
             logger.info("Navigating to https://gemini.google.com/app...")
-            await self._goto_gemini_with_retry(self._page, timeout_ms=35000)
+            await self._goto_gemini_with_retry(self._page, timeout_ms=18000)
             await self._dismiss_optional_dialogs(self._page)
             # Wait directly for the editable prompt textbox instead of slow networkidle + sleep(2)
             try:
                 await self._page.wait_for_selector(
                     'div[role="textbox"][contenteditable="true"], rich-textarea div.ql-editor, div[role="textbox"], div.ql-editor, textarea',
                     state="visible",
-                    timeout=12000,
+                    timeout=8000,
                 )
             except Exception:
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(0.3)
 
-    async def _goto_gemini_with_retry(self, page: Page, timeout_ms: int = 35000) -> None:
-        """Navigate to Gemini Web with a retry on transient PlaywrightTimeout."""
+    async def _goto_gemini_with_retry(self, page: Page, timeout_ms: int = 18000) -> None:
+        """Navigate to Gemini Web with a fast retry on transient PlaywrightTimeout."""
         try:
             await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=timeout_ms)
         except PlaywrightTimeout:
             logger.warning("Initial navigation to Gemini timed out; retrying once...")
-            await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=timeout_ms)
+            await page.goto("https://gemini.google.com/app", wait_until="domcontentloaded", timeout=max(15000, timeout_ms))
 
     async def _check_login_status(self) -> bool:
         """Determines if the Gemini session has an active Google account login."""
@@ -440,7 +454,7 @@ class GeminiBrowserService:
             raise ValueError("User query cannot be empty.")
 
         formatted_prompt = CONTENT_GENERATOR_BASE_PROMPT.format(user_query=user_query.strip())
-        return await self._send_prompt_and_extract_response(formatted_prompt)
+        return await self._send_prompt_and_extract_response(formatted_prompt, timeout_sec=75)
 
     async def generate_social_media_post(self, user_query: str) -> str:
         """Backward-compatible alias for social media generation."""
@@ -459,7 +473,7 @@ class GeminiBrowserService:
             response=existing_response.strip(),
             user_query=user_query.strip()
         )
-        return await self._send_prompt_and_extract_response(formatted_prompt)
+        return await self._send_prompt_and_extract_response(formatted_prompt, timeout_sec=75)
 
     @staticmethod
     def _can_launch_visible_browser() -> bool:
@@ -586,12 +600,12 @@ class GeminiBrowserService:
                 # Start a fresh chat for each request to avoid stale DOM/context bloat
                 current_url = page.url or ""
                 if "accounts.google.com" in current_url or "consent.google.com" in current_url:
-                    await self._goto_gemini_with_retry(page, timeout_ms=30000)
+                    await self._goto_gemini_with_retry(page, timeout_ms=18000)
                     current_url = page.url or ""
 
                 if "gemini.google.com/app" not in current_url:
                     logger.info("Navigating back to https://gemini.google.com/app...")
-                    await self._goto_gemini_with_retry(page, timeout_ms=30000)
+                    await self._goto_gemini_with_retry(page, timeout_ms=18000)
                 elif current_url.rstrip("/") != "https://gemini.google.com/app":
                     # Already in an existing /app/<chat_id> thread; click New chat or reload /app
                     started_new = False
@@ -610,7 +624,7 @@ class GeminiBrowserService:
                         except Exception:
                             continue
                     if not started_new:
-                        await self._goto_gemini_with_retry(page, timeout_ms=30000)
+                        await self._goto_gemini_with_retry(page, timeout_ms=18000)
 
                 await self._dismiss_optional_dialogs(page)
 

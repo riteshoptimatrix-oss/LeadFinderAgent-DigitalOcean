@@ -48,7 +48,7 @@ async def _execute_content_job(
     job["updated_at"] = time.monotonic()
 
     try:
-        result_text = await asyncio.wait_for(runner(), timeout=120)
+        result_text = await asyncio.wait_for(runner(), timeout=135)
         if not result_text:
             job.update({
                 "status": "failed",

@@ -295,6 +295,8 @@ async def send_single_lead_to_easyadserver(
             if is_duplicate and not is_success:
                 action = "existing"
                 contact_id = contact_id or lead.get("easyadserver_contact_id")
+            if contact_id is not None:
+                contact_id = str(contact_id).strip() or None
 
             log_doc["status"] = "SUCCESS"
             log_doc["action"] = action

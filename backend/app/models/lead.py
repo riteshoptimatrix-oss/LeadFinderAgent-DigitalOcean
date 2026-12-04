@@ -767,6 +767,14 @@ class LeadBase(BaseModel):
     easyadserver_sent_at: Optional[datetime] = None
     easyadserver_error: Optional[str] = None
 
+    @field_validator("easyadserver_contact_id", "easyadserver_status", "easyadserver_error", mode="before")
+    @classmethod
+    def coerce_easyadserver_strings(cls, v: Any) -> Optional[str]:
+        if v is None:
+            return None
+        s = str(v).strip()
+        return s if s else None
+
 
 
     @field_validator("website", mode="before")
@@ -1102,15 +1110,27 @@ def build_lead_response(raw: Any, logger: Any = None) -> Tuple[LeadResponse, Lis
             except ValidationError:
                 continue
 
+    if not doc.get("easyadserver_error") and doc.get("easyadserver_last_error"):
+        doc["easyadserver_error"] = str(doc.get("easyadserver_last_error"))
+
     # Absolute fallback: keep only fields the model knows about, plus aliases.
     allowed_keys = set(LeadResponse.model_fields.keys())
     allowed_keys.add("_id")
     safe = {k: v for k, v in doc.items() if k in allowed_keys}
-    try:
-        return LeadResponse(**safe), warnings
-    except ValidationError:
-        if logger is not None:
-            logger.error(f"LEAD_RECOVERY_FAILED: Lead {doc.get('_id')} could not be normalized.")
-        warnings.append(f"Lead {doc.get('_id')} could only be partially recovered.")
-        fallback_id = doc.get("_id") or "fallback_id"
-        return LeadResponse(_id=fallback_id), warnings
+    for _ in range(5):
+        try:
+            return LeadResponse(**safe), warnings
+        except ValidationError as exc:
+            removed_any = False
+            for err in exc.errors():
+                loc = err.get("loc")
+                if loc and loc[0] in safe and loc[0] != "_id":
+                    safe.pop(loc[0], None)
+                    removed_any = True
+            if not removed_any:
+                break
+    if logger is not None:
+        logger.error(f"LEAD_RECOVERY_FAILED: Lead {doc.get('_id')} could not be normalized.")
+    warnings.append(f"Lead {doc.get('_id')} could only be partially recovered.")
+    fallback_id = doc.get("_id") or "fallback_id"
+    return LeadResponse(_id=fallback_id), warnings

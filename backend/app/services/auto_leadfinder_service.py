@@ -725,12 +725,15 @@ async def delete_selected_schedules(
     user_email: str,
     schedule_ids: List[str],
     scheduled_dates: Optional[List[str]] = None,
+    areas: Optional[List[Dict[str, Optional[str]]]] = None,
     db = None,
 ) -> Dict[str, Any]:
     """
     Delete specific selected schedules/runs belonging strictly to the target user.
     - ObjectId IDs delete matching documents from auto_leadfinder_runs.
-    - Upcoming schedule IDs (upcoming_YYYY-MM-DD) or scheduled_dates add dates to skipped_schedule_dates.
+    - Upcoming schedule areas (`areas`) add (area_name, city) to `skipped_schedule_areas`
+      so the deleted area is removed from the queue and remaining areas shift forward dynamically.
+    - Legacy upcoming schedule IDs without `areas` fall back to `skipped_schedule_dates`.
     """
     if db is None:
         db = get_raw_database()
@@ -743,6 +746,19 @@ async def delete_selected_schedules(
 
     run_object_ids: List[ObjectId] = []
     dates_to_skip: set[str] = set()
+    areas_to_skip: List[Dict[str, str]] = []
+    seen_area_keys: set[tuple[str, str]] = set()
+
+    for raw_area in (areas or []):
+        if not isinstance(raw_area, dict):
+            continue
+        nm = str(raw_area.get("area_name") or raw_area.get("name") or "").strip()
+        ct = str(raw_area.get("city") or "").strip()
+        if nm:
+            key = (nm.casefold(), ct.casefold())
+            if key not in seen_area_keys:
+                seen_area_keys.add(key)
+                areas_to_skip.append({"name": nm, "city": ct})
 
     for raw_d in (scheduled_dates or []):
         d_str = str(raw_d or "").strip()
@@ -754,9 +770,11 @@ async def delete_selected_schedules(
         if not sid:
             continue
         if sid.startswith("upcoming_"):
-            maybe_date = sid[len("upcoming_"):]
-            if re.match(r"^\d{4}-\d{2}-\d{2}$", maybe_date):
-                dates_to_skip.add(maybe_date)
+            # Only skip the date if no area_name was provided (legacy fallback)
+            if not areas_to_skip:
+                maybe_date = sid[len("upcoming_"):]
+                if re.match(r"^\d{4}-\d{2}-\d{2}$", maybe_date):
+                    dates_to_skip.add(maybe_date)
         elif ObjectId.is_valid(sid):
             run_object_ids.append(ObjectId(sid))
 
@@ -797,23 +815,29 @@ async def delete_selected_schedules(
                 {"$set": {"is_running": False, "active_run_id": None, "updated_at": datetime.now(timezone.utc)}},
             )
 
-    if dates_to_skip:
+    if dates_to_skip or areas_to_skip:
         await get_or_create_settings(user_email=clean_email, db=db)
+        add_to_set_ops: Dict[str, Any] = {}
+        if dates_to_skip:
+            add_to_set_ops["skipped_schedule_dates"] = {"$each": sorted(dates_to_skip)}
+        if areas_to_skip:
+            add_to_set_ops["skipped_schedule_areas"] = {"$each": areas_to_skip}
         await db["auto_leadfinder_settings"].update_one(
             {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
             {
-                "$addToSet": {"skipped_schedule_dates": {"$each": sorted(dates_to_skip)}},
+                "$addToSet": add_to_set_ops,
                 "$set": {"updated_at": datetime.now(timezone.utc)},
             },
         )
 
-    total_removed = deleted_runs_count + len(dates_to_skip)
+    total_removed = deleted_runs_count + len(dates_to_skip) + len(areas_to_skip)
     logger.info(
         f"[AUTO_LEADFINDER] Selective delete for {clean_email}: "
-        f"{deleted_runs_count} run(s) deleted, {len(dates_to_skip)} upcoming date(s) skipped."
+        f"{deleted_runs_count} run(s) deleted, {len(areas_to_skip)} area(s) skipped, {len(dates_to_skip)} date(s) skipped."
     )
     return {
         "deleted_runs": deleted_runs_count,
+        "skipped_areas": areas_to_skip,
         "skipped_dates": sorted(dates_to_skip),
         "deleted_count": total_removed,
         "user_email": clean_email,
@@ -900,6 +924,7 @@ async def restore_user_schedules(
     }
     if restore_skipped_dates:
         update_fields["skipped_schedule_dates"] = []
+        update_fields["skipped_schedule_areas"] = []
     if reset_completed_areas:
         update_fields["completed_areas"] = []
         update_fields["current_area_index"] = 0
@@ -1432,6 +1457,15 @@ async def _get_completed_area_keys(
     )
 
     if settings:
+        for entry in (settings.get("skipped_schedule_areas") or []):
+            if isinstance(entry, dict):
+                nm = str(entry.get("name") or entry.get("area_name") or "").strip().casefold()
+                ct = str(entry.get("city") or default_city).strip().casefold()
+                if nm:
+                    completed.add((nm, ct))
+            elif isinstance(entry, str) and entry.strip():
+                completed.add((entry.strip().casefold(), default_city.strip().casefold()))
+
         for entry in (settings.get("completed_areas") or []):
             if isinstance(entry, dict):
                 nm = str(entry.get("name") or entry.get("locality") or "").strip().casefold()

@@ -414,6 +414,7 @@ async def delete_all_user_schedules(
 class DeleteSelectedSchedulesRequest(BaseModel):
     schedule_ids: List[str] = Field(default_factory=list)
     scheduled_dates: List[str] = Field(default_factory=list)
+    areas: List[Dict[str, Optional[str]]] = Field(default_factory=list)
 
 
 @router.post("/schedules/delete-selected")
@@ -432,6 +433,7 @@ async def delete_selected_user_schedules(
             user_email=target_email,
             schedule_ids=payload.schedule_ids,
             scheduled_dates=payload.scheduled_dates,
+            areas=payload.areas,
         )
         return {
             "success": True,
@@ -485,6 +487,8 @@ async def restore_schedules_endpoint(
 async def delete_single_user_schedule(
     schedule_id: str,
     scheduled_date: Optional[str] = Query(None),
+    area_name: Optional[str] = Query(None),
+    city: Optional[str] = Query(None),
     user_email: Optional[str] = Query(None),
     current_user: UserInDB = Depends(require_kutch_tour_guide)
 ) -> Any:
@@ -497,7 +501,8 @@ async def delete_single_user_schedule(
         result = await delete_selected_schedules(
             user_email=target_email,
             schedule_ids=[schedule_id],
-            scheduled_dates=[scheduled_date] if scheduled_date else [],
+            scheduled_dates=[scheduled_date] if (scheduled_date and not area_name) else [],
+            areas=[{"area_name": area_name, "city": city}] if area_name else [],
         )
         return {
             "success": True,

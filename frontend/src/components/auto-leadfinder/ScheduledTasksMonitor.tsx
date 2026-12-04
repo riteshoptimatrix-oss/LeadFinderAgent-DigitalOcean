@@ -266,23 +266,33 @@ export default function ScheduledTasksMonitor({
         toast.success(`All schedules and execution logs for ${userEmail || 'selected user'} have been deleted.`);
         setSelectedIds(new Set());
       } else if (deleteTarget.mode === 'selected') {
+        const selectedItems = schedules.filter((s) => selectedIds.has(s.id));
         const ids = Array.from(selectedIds);
-        const dates = schedules
-          .filter((s) => selectedIds.has(s.id) && s.scheduled_date)
-          .map((s) => s.scheduled_date as string);
+        const areas = selectedItems
+          .filter((s) => s.id.startsWith('upcoming_') && s.area_name)
+          .map((s) => ({ area_name: s.area_name, city: s.city }));
+        const dates = selectedItems
+          .filter((s) => !s.id.startsWith('upcoming_') || !s.area_name)
+          .map((s) => s.scheduled_date)
+          .filter((d): d is string => Boolean(d));
         await api.post(
           '/auto-leadfinder/schedules/delete-selected',
-          { schedule_ids: ids, scheduled_dates: dates },
+          { schedule_ids: ids, scheduled_dates: dates, areas },
           { params: { user_email: userEmail } }
         );
         toast.success(`Deleted ${ids.length} selected schedule(s).`);
         setSelectedIds(new Set());
       } else if (deleteTarget.mode === 'single') {
         const item = deleteTarget.item;
+        const isUpcoming = item.id.startsWith('upcoming_');
         await api.delete(`/auto-leadfinder/schedules/${encodeURIComponent(item.id)}`, {
           params: {
             user_email: userEmail,
-            ...(item.scheduled_date ? { scheduled_date: item.scheduled_date } : {}),
+            ...(isUpcoming && item.area_name
+              ? { area_name: item.area_name, ...(item.city ? { city: item.city } : {}) }
+              : item.scheduled_date
+                ? { scheduled_date: item.scheduled_date }
+                : {}),
           },
         });
         toast.success(`Deleted schedule "${item.title || item.area_name || item.id}".`);

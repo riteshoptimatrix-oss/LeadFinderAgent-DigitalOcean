@@ -668,13 +668,14 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                 else:
                     day_full_area = format_clean_location(day_area_name, target_city, target_district, target_state, target_country)
 
-                # Day label & status mapping
-                if scheduled_slot_idx == 0:
-                    day_label = "Day 1 (Tonight)"
-                elif scheduled_slot_idx == 1:
-                    day_label = "Day 2 (Tomorrow Night)"
+                # Day label & status mapping based on actual calendar day offset from today (IST)
+                day_delta = (scheduled_dt_ist.date() - now_ist.date()).days
+                formatted_day_name = scheduled_dt_ist.strftime("%a, %d %b")
+                if day_delta <= 0:
+                    day_label = f"Day {scheduled_slot_idx + 1} (Tonight)"
+                elif day_delta == 1:
+                    day_label = f"Day {scheduled_slot_idx + 1} (Tomorrow Night)"
                 else:
-                    formatted_day_name = scheduled_dt_ist.strftime("%a, %d %b")
                     day_label = f"Day {scheduled_slot_idx + 1} ({formatted_day_name})"
 
                 day_status = "SCHEDULED" if is_active else "CANCELLED"
@@ -870,7 +871,10 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
     lead_fail_count = len([s for s in lead_schedules if s.get("status") == "FAILED"])
     lead_cancel_count = len([s for s in lead_schedules if s.get("status") in ("CANCELLED", "DISABLED", "PAUSED")])
 
-    skipped_dates_count = len(auto_settings.get("skipped_schedule_dates") or []) if 'auto_settings' in locals() and auto_settings else 0
+    skipped_dates_count = (
+        len(auto_settings.get("skipped_schedule_dates") or [])
+        + len(auto_settings.get("skipped_schedule_areas") or [])
+    ) if 'auto_settings' in locals() and auto_settings else 0
     completed_areas_count = len(completed_keys) if 'completed_keys' in locals() else 0
     remaining_areas_count = len(remaining_areas) if 'remaining_areas' in locals() else 0
     all_areas_completed = bool(

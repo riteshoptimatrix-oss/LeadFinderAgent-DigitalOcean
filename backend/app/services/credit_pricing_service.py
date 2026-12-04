@@ -182,8 +182,14 @@ def _validate_status(value: str) -> str:
     return cleaned
 
 
+def _raw_db(db: Any) -> Any:
+    """Unwrap TenantDatabase so global pricing rules are never scoped by user_id."""
+    return getattr(db, "_db", db)
+
+
 async def ensure_default_pricing_rules(db: Any) -> None:
     """Seed the initial default credit pricing rules only if the collection is empty."""
+    db = _raw_db(db)
     if db is None:
         return
     coll = db[COLLECTION_PRICING_RULES]
@@ -216,6 +222,7 @@ async def list_credit_pricing_rules(
     auto_seed: bool = True,
 ) -> Dict[str, Any]:
     """Return all configured credit rules and overview statistics."""
+    db = _raw_db(db)
     if auto_seed:
         await ensure_default_pricing_rules(db)
 
@@ -288,6 +295,7 @@ async def get_active_feature_pricing(db: Any, feature_key: str) -> Dict[str, Any
     Fails safely with FeatureDisabledError or FeaturePricingMissingError
     rather than allowing free or unconfigured execution.
     """
+    db = _raw_db(db)
     if db is None:
         raise FeaturePricingMissingError(feature_key)
 
@@ -339,6 +347,7 @@ async def consume_credits_for_feature(
     2. Compute total_cost = unit_cost * quantity.
     3. Delegate atomic validation/deduction to `consume_credits`.
     """
+    db = _raw_db(db)
     total_cost, unit_cost, rule = await calculate_feature_credit_cost(db, feature_key, quantity)
     enriched_meta = dict(metadata or {})
     enriched_meta.update(

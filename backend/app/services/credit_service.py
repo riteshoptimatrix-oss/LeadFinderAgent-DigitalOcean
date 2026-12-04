@@ -118,6 +118,11 @@ class CreditAccountLockedError(HTTPException):
         )
 
 
+def _raw_db(db: Any) -> Any:
+    """Unwrap TenantDatabase so system/user credit collections are never tenant-filter-corrupted."""
+    return getattr(db, "_db", db)
+
+
 def _lookup_id(user_id: Any) -> Any:
     uid_str = str(user_id)
     return ObjectId(uid_str) if ObjectId.is_valid(uid_str) else user_id
@@ -233,6 +238,7 @@ async def record_credit_transaction(
     timestamp: Optional[datetime] = None,
 ) -> Optional[str]:
     """Insert an immutable credit transaction document."""
+    db = _raw_db(db)
     now = timestamp or datetime.now(timezone.utc)
     doc: Dict[str, Any] = {
         "user_id": str(user_id),
@@ -257,6 +263,7 @@ async def record_credit_transaction(
 
 async def ensure_user_credit_fields(db: Any, user_doc: Dict[str, Any]) -> Dict[str, Any]:
     """Lazily initialize credit fields on legacy user documents that lack them."""
+    db = _raw_db(db)
     if not user_doc or user_doc.get("available_credits") is not None:
         return user_doc
 
@@ -296,6 +303,7 @@ async def consume_credits(
     if amount <= 0:
         return {"deducted": 0, "unlimited": False, "already_processed": False}
 
+    db = _raw_db(db)
     uid_str = str(user_id)
     lookup_id = _lookup_id(uid_str)
     now = datetime.now(timezone.utc)
@@ -492,6 +500,7 @@ async def refund_credits(
     if amount <= 0:
         return {"refunded": 0}
 
+    db = _raw_db(db)
     uid_str = str(user_id)
     lookup_id = _lookup_id(uid_str)
     now = datetime.now(timezone.utc)
@@ -923,6 +932,7 @@ async def get_user_credit_history_and_breakdown(
     skip: int = 0,
 ) -> Dict[str, Any]:
     """Fetch paginated credit transaction history and feature-wise consumption breakdown."""
+    db = _raw_db(db)
     uid_str = str(user_id)
     cursor = (
         db["credit_transactions"]

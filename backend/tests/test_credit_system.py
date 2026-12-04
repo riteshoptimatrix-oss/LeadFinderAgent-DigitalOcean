@@ -424,3 +424,28 @@ def test_admin_credit_controls_and_full_access():
     assert dis_res.json()["user"]["access_mode"] == "credits"
     assert dis_res.json()["user"]["available_credits"] == 150
     assert dis_res.json()["user"]["is_unlimited_credits"] is False
+
+
+def test_search_with_tenant_database_wrapper():
+    from app.db.tenant import TenantDatabase
+
+    fake_db = _FakeDB()
+    uid, user_token = _make_user(fake_db, credits=500)
+    app = _make_app(fake_db)
+
+    async def _override_tenant_db():
+        return TenantDatabase(fake_db, str(uid), str(uid))
+
+    app.dependency_overrides[get_db] = _override_tenant_db
+    client = TestClient(app)
+
+    with patch("app.api.routes.search.search_api.execute_search", new=AsyncMock(return_value={"status": "success", "job_id": "job123"})), \
+         patch("app.api.routes.search.get_db", side_effect=lambda: TenantDatabase(fake_db, str(uid), str(uid))):
+        res = client.post(
+            "/api/v1/search",
+            headers={"Authorization": f"Bearer {user_token}"},
+            json={"keyword": "Dentist", "limit": 10},
+        )
+    assert res.status_code == 200, res.text
+    assert res.json()["credits_consumed"] == 10
+    assert res.json()["available_credits"] == 490

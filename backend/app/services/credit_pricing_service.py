@@ -20,6 +20,7 @@ from app.services.credit_service import (
     FEATURE_EMAIL_SEND,
     FEATURE_LEAD_SEARCH,
     consume_credits,
+    validate_credits_available,
 )
 
 logger = logging.getLogger(__name__)
@@ -328,6 +329,33 @@ async def calculate_feature_credit_cost(
     unit_cost = int(rule["credit_cost"])
     qty = max(1, int(quantity))
     return unit_cost * qty, unit_cost, rule
+
+
+async def validate_credits_for_feature(
+    db: Any,
+    *,
+    user_id: str,
+    feature_key: str,
+    quantity: int = 1,
+) -> Dict[str, Any]:
+    """
+    Pre-flight validation ONLY (no deduction):
+    1. Fetch active rule from DB (fails safely if missing or inactive).
+    2. Compute total_cost = unit_cost * quantity.
+    3. Verify user has enough credits and account is not locked.
+    """
+    db = _raw_db(db)
+    total_cost, unit_cost, rule = await calculate_feature_credit_cost(db, feature_key, quantity)
+    res = await validate_credits_available(
+        db,
+        user_id=user_id,
+        amount=total_cost,
+        feature_name=feature_key,
+    )
+    res["unit_credit_cost"] = unit_cost
+    res["total_credit_cost"] = total_cost
+    res["feature_name"] = rule.get("feature_name", feature_key)
+    return res
 
 
 async def consume_credits_for_feature(

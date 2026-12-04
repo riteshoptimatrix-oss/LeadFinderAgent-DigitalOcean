@@ -282,6 +282,53 @@ async def ensure_user_credit_fields(db: Any, user_doc: Dict[str, Any]) -> Dict[s
     return user_doc
 
 
+async def validate_credits_available(
+    db: Any,
+    *,
+    user_id: str,
+    amount: int,
+    feature_name: str,
+) -> Dict[str, Any]:
+    """
+    Pre-flight validation ONLY (no deduction).
+    Verifies the user is not locked/expired and has >= `amount` credits available,
+    unless the user has `full_access` or is exempt.
+    """
+    if amount <= 0:
+        return {"valid": True, "unlimited": False, "available_credits": 0}
+
+    db = _raw_db(db)
+    uid_str = str(user_id)
+    lookup_id = _lookup_id(uid_str)
+
+    user_doc = await db["users"].find_one({"_id": lookup_id})
+    if not user_doc:
+        admin_doc = await db["admins"].find_one({"_id": lookup_id})
+        if admin_doc:
+            return {"valid": True, "unlimited": True, "available_credits": 0}
+        raise HTTPException(status_code=404, detail="User not found")
+
+    user_doc["_id"] = str(user_doc["_id"])
+    user_doc = await ensure_user_credit_fields(db, user_doc)
+
+    if is_unlimited_user(user_doc):
+        return {
+            "valid": True,
+            "unlimited": True,
+            "available_credits": int(user_doc.get("available_credits") or 0),
+        }
+
+    t_status = str(user_doc.get("trial_status") or TRIAL_STATUS_UNLOCKED).strip().lower()
+    if t_status in (TRIAL_STATUS_LOCKED, TRIAL_STATUS_EXPIRED):
+        raise CreditAccountLockedError(t_status, user_doc.get("lock_reason"))
+
+    avail = int(user_doc.get("available_credits") or 0)
+    if avail < int(amount):
+        raise InsufficientCreditsError(required=int(amount), available=avail, feature_name=feature_name)
+
+    return {"valid": True, "unlimited": False, "available_credits": avail}
+
+
 async def consume_credits(
     db: Any,
     *,

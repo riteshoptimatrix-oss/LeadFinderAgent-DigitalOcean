@@ -104,6 +104,15 @@ const PROVIDER_GUIDANCE: Record<string, { title: string; note: string }> = {
 
 const TARGET_CAP_OPTIONS = [
   {
+    value: 'ALL',
+    label: 'All Business Sizes',
+    badge: 'Unfiltered',
+    desc: 'Include all matching businesses regardless of company size.',
+    example: 'e.g., Broad market coverage across all business tiers',
+    icon: TrendingUp,
+    iconStyle: 'bg-cyan-50 text-cyan-600'
+  },
+  {
     value: 'SMALL_MEDIUM_CAP',
     label: 'Local & Mid-Market',
     badge: 'RECOMMENDED',
@@ -138,15 +147,6 @@ const TARGET_CAP_OPTIONS = [
     example: 'e.g., National retail chains, major hospital groups',
     icon: Users,
     iconStyle: 'bg-violet-50 text-violet-600'
-  },
-  {
-    value: 'ALL',
-    label: 'All Business Sizes',
-    badge: 'Unfiltered',
-    desc: 'Include all matching businesses regardless of company size.',
-    example: 'e.g., Broad market coverage across all business tiers',
-    icon: TrendingUp,
-    iconStyle: 'bg-cyan-50 text-cyan-600'
   }
 ] as const;
 

@@ -594,7 +594,109 @@ class GeminiBrowserService:
         ).strip()
         return cleaned or user_query.strip()
 
-    def _fallback_generate_content(self, user_query: str) -> str:
+    _LANGUAGE_CODES: Dict[str, str] = {
+        "gujarati": "gu", "gujrati": "gu", "ગુજરાતી": "gu",
+        "hindi": "hi", "हिन्दी": "hi", "हिंदी": "hi",
+        "marathi": "mr", "मराठी": "mr",
+        "tamil": "ta", "தமிழ்": "ta",
+        "telugu": "te", "తెలుగు": "te",
+        "kannada": "kn", "ಕನ್ನಡ": "kn",
+        "bengali": "bn", "bangla": "bn", "বাংলা": "bn",
+        "punjabi": "pa", "ਪੰਜਾਬੀ": "pa",
+        "malayalam": "ml", "മലയാളം": "ml",
+        "urdu": "ur", "اردو": "ur",
+        "spanish": "es", "español": "es",
+        "french": "fr", "français": "fr",
+        "german": "de", "deutsch": "de",
+        "arabic": "ar", "العربية": "ar",
+        "portuguese": "pt", "português": "pt",
+        "italian": "it", "italiano": "it",
+        "japanese": "ja", "日本語": "ja",
+        "korean": "ko", "한국어": "ko",
+        "chinese": "zh-CN", "mandarin": "zh-CN",
+        "russian": "ru", "русский": "ru",
+        "turkish": "tr", "türkçe": "tr",
+        "indonesian": "id", "dutch": "nl", "english": "en",
+    }
+
+    @classmethod
+    def _detect_requested_language(cls, user_query: str) -> Optional[str]:
+        """Detects if the user requested output/translation in a specific language."""
+        q = (user_query or "").strip().lower()
+        if not q:
+            return None
+        for lang_name, code in cls._LANGUAGE_CODES.items():
+            if re.search(rf"(?:^|\b|\s){re.escape(lang_name)}(?:\b|\s|$)", q):
+                return code
+        return None
+
+    async def _translate_text(self, text: str, target_lang: str) -> str:
+        """
+        Translates full content into `target_lang` (preserving paragraph/line structure)
+        using fast translation endpoints with automatic fallback.
+        """
+        if not text or not target_lang or target_lang == "en":
+            return text
+        try:
+            import httpx
+            lines = text.splitlines()
+            non_empty_indices = [i for i, ln in enumerate(lines) if ln.strip()]
+            if not non_empty_indices:
+                return text
+
+            joined = "\n".join(lines[i] for i in non_empty_indices)
+            headers = {"User-Agent": "Mozilla/5.0 (compatible; OptiAI/1.0)"}
+
+            async with httpx.AsyncClient(timeout=5.0, headers=headers) as client:
+                # Primary fast batch translation
+                try:
+                    resp = await client.get(
+                        "https://translate.googleapis.com/translate_a/single",
+                        params={"client": "gtx", "sl": "auto", "tl": target_lang, "dt": "t", "q": joined},
+                    )
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        translated_full = "".join(
+                            str(seg[0]) for seg in (data[0] or []) if seg and seg[0]
+                        ).strip()
+                        if translated_full:
+                            translated_lines = translated_full.splitlines()
+                            if len(translated_lines) == len(non_empty_indices):
+                                out = list(lines)
+                                for idx, t_ln in zip(non_empty_indices, translated_lines):
+                                    out[idx] = t_ln.strip()
+                                return "\n".join(out)
+                            return translated_full
+                except Exception:
+                    pass
+
+                # Fallback: MyMemory parallel line translation
+                async def _translate_line(line_text: str) -> str:
+                    try:
+                        r = await client.get(
+                            "https://api.mymemory.translated.net/get",
+                            params={"q": line_text[:480], "langpair": f"en|{target_lang}"},
+                        )
+                        if r.status_code == 200:
+                            t = (r.json().get("responseData") or {}).get("translatedText")
+                            if t:
+                                return str(t).strip()
+                    except Exception:
+                        pass
+                    return line_text
+
+                translated_parts = await asyncio.gather(
+                    *(_translate_line(lines[i]) for i in non_empty_indices)
+                )
+                out = list(lines)
+                for idx, t_ln in zip(non_empty_indices, translated_parts):
+                    out[idx] = t_ln
+                return "\n".join(out)
+        except Exception as exc:
+            logger.warning(f"Translation helper failed for target_lang={target_lang}: {exc}")
+            return text
+
+    async def _fallback_generate_content(self, user_query: str) -> str:
         """
         Resilient copywriting fallback when browser automation is blocked or times out,
         guaranteeing a clean, format-accurate response within the <=20s SLA.
@@ -603,7 +705,7 @@ class GeminiBrowserService:
         brief = self._extract_topic_brief(user_query)
 
         if "linkedin" in q_lower:
-            return (
+            draft = (
                 f"Most teams working on {brief} spend hours on manual guesswork instead of focusing on what converts.\n\n"
                 f"Here is a simpler way to approach {brief}:\n"
                 "• Start with one specific audience pain point instead of generic messaging\n"
@@ -613,18 +715,16 @@ class GeminiBrowserService:
                 "What has worked best for your team lately?\n\n"
                 "#B2BMarketing #GrowthStrategy #LeadGeneration #Productivity"
             )
-
-        if "social" in q_lower or "caption" in q_lower or "instagram" in q_lower or "facebook" in q_lower:
-            return (
+        elif "social" in q_lower or "caption" in q_lower or "instagram" in q_lower or "facebook" in q_lower:
+            draft = (
                 f"Ready to level up your approach to {brief}?\n\n"
                 f"Skip the noise and focus on consistent, high-intent results with {brief}. "
                 "Built for teams that value speed, clarity, and real ROI.\n\n"
                 "Save this post or DM us to get started today.\n\n"
                 "#MarketingTips #BusinessGrowth #DigitalStrategy #LeadGen #B2B"
             )
-
-        if "blog" in q_lower or "article" in q_lower:
-            return (
+        elif "blog" in q_lower or "article" in q_lower:
+            draft = (
                 f"# How to Get Better Results with {brief}\n\n"
                 f"Teams investing in {brief} often hit the same bottleneck: plenty of effort, but inconsistent pipeline outcomes.\n\n"
                 "## 1. Focus on High-Intent Targeting\n"
@@ -636,9 +736,8 @@ class GeminiBrowserService:
                 "## Next Steps\n"
                 f"Put these principles to work on your next {brief} campaign and see the difference in reply quality."
             )
-
-        if "promo" in q_lower or "ad copy" in q_lower or "advertisement" in q_lower:
-            return (
+        elif "promo" in q_lower or "ad copy" in q_lower or "advertisement" in q_lower:
+            draft = (
                 f"Headline: Smarter Results for {brief}\n\n"
                 f"Stop wasting time on manual outreach. Streamline {brief} with targeted workflows built for modern teams.\n\n"
                 "• Faster setup from day one\n"
@@ -646,27 +745,36 @@ class GeminiBrowserService:
                 "• Clear, repeatable ROI\n\n"
                 "CTA: Get Started Today — [Link]"
             )
+        else:
+            # Default: Marketing / Cold Outreach Email
+            draft = (
+                f"Subject: Quick idea for {brief[:34].strip()}\n"
+                f"Preview: A faster way to handle {brief[:55].strip()}\n\n"
+                "Hi [First Name],\n\n"
+                f"I noticed your team is focused on {brief}, and wanted to share a quick approach that helps teams cut manual prospecting time while improving reply rates.\n\n"
+                "Instead of piecing together scattered lists and generic outreach, you can:\n"
+                "• Target verified, high-intent prospects in minutes\n"
+                "• Launch personalized campaigns with consistent follow-ups\n"
+                "• Track replies and pipeline impact in one place\n\n"
+                "Would you be open to a quick 10-minute walkthrough this week?\n\n"
+                "Best regards,\n"
+                "[Your Name]\n"
+                "[Company Name]"
+            )
 
-        # Default: Marketing / Cold Outreach Email
-        return (
-            f"Subject: Quick idea for {brief[:34].strip()}\n"
-            f"Preview: A faster way to handle {brief[:55].strip()}\n\n"
-            "Hi [First Name],\n\n"
-            f"I noticed your team is focused on {brief}, and wanted to share a quick approach that helps teams cut manual prospecting time while improving reply rates.\n\n"
-            "Instead of piecing together scattered lists and generic outreach, you can:\n"
-            "• Target verified, high-intent prospects in minutes\n"
-            "• Launch personalized campaigns with consistent follow-ups\n"
-            "• Track replies and pipeline impact in one place\n\n"
-            "Would you be open to a quick 10-minute walkthrough this week?\n\n"
-            "Best regards,\n"
-            "[Your Name]\n"
-            "[Company Name]"
-        )
+        target_lang = self._detect_requested_language(user_query)
+        if target_lang and target_lang != "en":
+            return await self._translate_text(draft, target_lang)
+        return draft
 
-    def _fallback_modify_content(self, existing_response: str, user_query: str) -> str:
-        """Applies common refinements locally if Playwright times out during modification."""
+    async def _fallback_modify_content(self, existing_response: str, user_query: str) -> str:
+        """Applies translations or common refinements locally if Playwright times out during modification."""
         text = existing_response.strip()
         q = user_query.lower()
+
+        target_lang = self._detect_requested_language(user_query)
+        if target_lang and target_lang != "en":
+            return await self._translate_text(text, target_lang)
 
         if "shorter" in q or "concise" in q or "brief" in q:
             lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
@@ -705,7 +813,7 @@ class GeminiBrowserService:
             )
         except Exception as exc:
             logger.warning(f"Playwright content generation fallback triggered ({exc})")
-            return self._fallback_generate_content(clean_query)
+            return await self._fallback_generate_content(clean_query)
 
     async def generate_social_media_post(self, user_query: str) -> str:
         """Backward-compatible alias for social media generation."""
@@ -738,7 +846,7 @@ class GeminiBrowserService:
             )
         except Exception as exc:
             logger.warning(f"Playwright content modification fallback triggered ({exc})")
-            return self._fallback_modify_content(clean_existing, clean_query)
+            return await self._fallback_modify_content(clean_existing, clean_query)
 
     @staticmethod
     def _can_launch_visible_browser() -> bool:

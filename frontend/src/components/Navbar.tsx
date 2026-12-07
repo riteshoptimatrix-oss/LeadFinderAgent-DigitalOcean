@@ -330,6 +330,7 @@ export default function Navbar() {
           {/* 9-Dots Grid (App Launcher) */}
           <div className="relative" ref={appsRef}>
             <button
+
               type="button"
               onClick={() => setAppsOpen((prev) => !prev)}
               title="App Launcher"

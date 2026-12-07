@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import re
 from typing import Any, Dict, List, Optional
@@ -55,6 +56,79 @@ class EasyAdServerSendRequest(BaseModel):
     lead_ids: Optional[List[str]] = None
     send_all: Optional[bool] = False
     skip_already_sent: Optional[bool] = True
+    background: Optional[bool] = False
+
+
+async def _run_eas_background_job(
+    job_id: str,
+    leads: List[Dict[str, Any]],
+    token: str,
+    db: AsyncIOMotorDatabase,
+    user_id: str,
+    user_email: str,
+    skip_already_sent: bool,
+) -> None:
+    """Execute bulk EasyAdServer lead dispatch in the background with live MongoDB progress updates."""
+    job_oid = ObjectId(job_id) if ObjectId.is_valid(job_id) else job_id
+
+    async def _on_progress(processed: int, successful: int, failed: int, skipped: int) -> None:
+        await db["easyadserver_jobs"].update_one(
+            {"_id": job_oid},
+            {
+                "$set": {
+                    "processed_count": processed,
+                    "successful_count": successful,
+                    "failed_count": failed,
+                    "skipped_count": skipped,
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            },
+        )
+
+    try:
+        batch_result = await send_leads_batch(
+            leads=leads,
+            token=token,
+            db=db,
+            user_id=user_id,
+            user_email=user_email,
+            skip_already_sent=skip_already_sent,
+            on_progress=_on_progress,
+        )
+        now = datetime.now(timezone.utc)
+        await db["easyadserver_jobs"].update_one(
+            {"_id": job_oid},
+            {
+                "$set": {
+                    "status": "COMPLETED",
+                    "success": bool(batch_result.get("success", True)),
+                    "total_requested": batch_result.get("total_requested", len(leads)),
+                    "processed_count": batch_result.get("successful_count", 0) + batch_result.get("failed_count", 0),
+                    "successful_count": batch_result.get("successful_count", 0),
+                    "failed_count": batch_result.get("failed_count", 0),
+                    "skipped_count": batch_result.get("skipped_count", 0),
+                    "message": batch_result.get("message", "Completed"),
+                    "results": (batch_result.get("results") or [])[:200],
+                    "completed_at": now,
+                    "updated_at": now,
+                }
+            },
+        )
+    except Exception as exc:
+        logger.exception(f"[EAS_BG_JOB] Background job {job_id} failed: {exc}")
+        now = datetime.now(timezone.utc)
+        await db["easyadserver_jobs"].update_one(
+            {"_id": job_oid},
+            {
+                "$set": {
+                    "status": "FAILED",
+                    "success": False,
+                    "message": f"Background dispatch failed: {exc}",
+                    "completed_at": now,
+                    "updated_at": now,
+                }
+            },
+        )
 
 
 @router.get("/status")
@@ -166,6 +240,49 @@ async def send_leads_to_easyadserver(
 
     # Execute dispatch via service (respect skip_already_sent to prevent duplicate submissions)
     skip_sent = bool(payload.skip_already_sent)
+
+    if payload.background:
+        now = datetime.now(timezone.utc)
+        to_send_total = sum(1 for l in leads if not (skip_sent and l.get("easyadserver_sent") is True))
+        pre_skipped_total = len(leads) - to_send_total
+        job_doc = {
+            "user_id": str(current_user.id),
+            "user_email": current_user.email,
+            "status": "RUNNING",
+            "total_requested": len(leads),
+            "total_to_send": to_send_total,
+            "processed_count": 0,
+            "successful_count": 0,
+            "failed_count": 0,
+            "skipped_count": pre_skipped_total,
+            "message": f"Dispatching {to_send_total} lead(s) to EasyAdServer in background...",
+            "created_at": now,
+            "updated_at": now,
+        }
+        insert_res = await raw_db["easyadserver_jobs"].insert_one(job_doc)
+        job_id = str(insert_res.inserted_id)
+        asyncio.create_task(
+            _run_eas_background_job(
+                job_id=job_id,
+                leads=leads,
+                token=token,
+                db=raw_db,
+                user_id=str(current_user.id),
+                user_email=current_user.email,
+                skip_already_sent=skip_sent,
+            )
+        )
+        return {
+            "success": True,
+            "background": True,
+            "job_id": job_id,
+            "status": "RUNNING",
+            "total_requested": len(leads),
+            "total_to_send": to_send_total,
+            "skipped_count": pre_skipped_total,
+            "message": job_doc["message"],
+        }
+
     batch_result = await send_leads_batch(
         leads=leads,
         token=token,
@@ -176,6 +293,45 @@ async def send_leads_to_easyadserver(
     )
 
     return batch_result
+
+
+@router.get("/jobs/{job_id}")
+async def get_easyadserver_job_status(
+    job_id: str,
+    current_user: UserInDB = Depends(get_current_user),
+) -> Any:
+    """Poll status and live progress of a background EasyAdServer dispatch job."""
+    raw_db = get_raw_db()
+    job_oid = ObjectId(job_id) if ObjectId.is_valid(job_id) else job_id
+    doc = await raw_db["easyadserver_jobs"].find_one({"_id": job_oid, "user_id": str(current_user.id)})
+    if not doc:
+        raise HTTPException(status_code=404, detail="EasyAdServer job not found.")
+
+    doc["job_id"] = str(doc.pop("_id"))
+    for dt_key in ("created_at", "updated_at", "completed_at"):
+        if isinstance(doc.get(dt_key), datetime):
+            doc[dt_key] = doc[dt_key].isoformat()
+    return doc
+
+
+@router.get("/active-job")
+async def get_active_easyadserver_job(
+    current_user: UserInDB = Depends(get_current_user),
+) -> Any:
+    """Return the user's currently running EasyAdServer background job, if any."""
+    raw_db = get_raw_db()
+    doc = await raw_db["easyadserver_jobs"].find_one(
+        {"user_id": str(current_user.id), "status": "RUNNING"},
+        sort=[("created_at", -1)],
+    )
+    if not doc:
+        return {"active": False, "job": None}
+
+    doc["job_id"] = str(doc.pop("_id"))
+    for dt_key in ("created_at", "updated_at", "completed_at"):
+        if isinstance(doc.get(dt_key), datetime):
+            doc[dt_key] = doc[dt_key].isoformat()
+    return {"active": True, "job": doc}
 
 
 @router.get("/logs")

@@ -394,7 +394,8 @@ async def send_leads_batch(
     db: AsyncIOMotorDatabase,
     user_id: str,
     user_email: str,
-    skip_already_sent: bool = False
+    skip_already_sent: bool = False,
+    on_progress: Optional[Any] = None
 ) -> Dict[str, Any]:
     """
     Send a batch of leads to EasyAdServer with concurrency control and duplicate prevention.
@@ -427,30 +428,44 @@ async def send_leads_batch(
     results: List[Dict[str, Any]] = []
     success_count = 0
     failed_count = 0
+    processed_count = 0
 
-    semaphore = asyncio.Semaphore(10)
+    if on_progress is not None:
+        try:
+            await on_progress(0, 0, 0, len(skipped_leads))
+        except Exception:
+            pass
 
-    async with httpx.AsyncClient(timeout=25.0) as client:
-        async def _worker(lead_doc: Dict[str, Any]):
-            nonlocal success_count, failed_count
-            async with semaphore:
-                res = await send_single_lead_to_easyadserver(
-                    lead=lead_doc,
-                    token=token,
-                    db=db,
-                    user_id=user_id,
-                    user_email=user_email,
-                    client=client
-                )
-                if res.get("success"):
-                    success_count += 1
-                else:
-                    failed_count += 1
-                return res
+    if leads_to_send:
+        semaphore = asyncio.Semaphore(10)
 
-        batch_tasks = [_worker(lead) for lead in leads_to_send]
-        sent_results = await asyncio.gather(*batch_tasks)
-        results.extend(sent_results)
+        async with httpx.AsyncClient(timeout=25.0) as client:
+            async def _worker(lead_doc: Dict[str, Any]):
+                nonlocal success_count, failed_count, processed_count
+                async with semaphore:
+                    res = await send_single_lead_to_easyadserver(
+                        lead=lead_doc,
+                        token=token,
+                        db=db,
+                        user_id=user_id,
+                        user_email=user_email,
+                        client=client
+                    )
+                    processed_count += 1
+                    if res.get("success"):
+                        success_count += 1
+                    else:
+                        failed_count += 1
+                    if on_progress is not None and (processed_count % 5 == 0 or processed_count == len(leads_to_send)):
+                        try:
+                            await on_progress(processed_count, success_count, failed_count, len(skipped_leads))
+                        except Exception:
+                            pass
+                    return res
+
+            batch_tasks = [_worker(lead) for lead in leads_to_send]
+            sent_results = await asyncio.gather(*batch_tasks)
+            results.extend(sent_results)
 
     # Append skipped
     results.extend(skipped_leads)

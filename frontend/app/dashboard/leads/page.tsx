@@ -41,7 +41,9 @@ import {
   Users,
   Check,
   RotateCcw,
-  Tag
+  Tag,
+  Minimize2,
+  Maximize2
 } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
@@ -297,11 +299,14 @@ function LeadsPageContent() {
   // Send to EasyAdServer state (Dynamic for all authorized users)
   const authUser = useAuthStore((state) => state.user);
   const [showEasyAdServerModal, setShowEasyAdServerModal] = useState(false);
+  const [isEasyAdServerMinimized, setIsEasyAdServerMinimized] = useState(false);
   const [isSendingToEasyAdServer, setIsSendingToEasyAdServer] = useState(false);
   const [easyAdServerMode, setEasyAdServerMode] = useState<'selected' | 'all'>('selected');
   const [skipAlreadySent, setSkipAlreadySent] = useState(true);
   const [singleLeadTarget, setSingleLeadTarget] = useState<any | null>(null);
   const [easyAdServerResult, setEasyAdServerResult] = useState<any | null>(null);
+  const [activeEasJobId, setActiveEasJobId] = useState<string | null>(null);
+  const [easJobProgress, setEasJobProgress] = useState<any | null>(null);
 
   const { data: userProfile } = useQuery({
     queryKey: ['userProfile'],
@@ -485,6 +490,70 @@ function LeadsPageContent() {
     refetchOnMount: 'always',
   });
 
+  // Restore any active background EasyAdServer job on page load
+  useEffect(() => {
+    if (!isEasyAdServerEnabled) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api.get('/easyadserver/active-job');
+        if (!cancelled && res.data?.active && res.data?.job?.job_id) {
+          setActiveEasJobId(res.data.job.job_id);
+          setEasJobProgress(res.data.job);
+          setIsSendingToEasyAdServer(true);
+          setIsEasyAdServerMinimized(true);
+        }
+      } catch {
+        // ignore
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isEasyAdServerEnabled]);
+
+  // Poll background EasyAdServer job progress
+  useEffect(() => {
+    if (!activeEasJobId) return;
+    let cancelled = false;
+    const interval = setInterval(async () => {
+      try {
+        const res = await api.get(`/easyadserver/jobs/${activeEasJobId}`);
+        if (cancelled) return;
+        const job = res.data;
+        setEasJobProgress(job);
+
+        if (job.status === 'COMPLETED' || job.status === 'FAILED') {
+          clearInterval(interval);
+          setActiveEasJobId(null);
+          setIsSendingToEasyAdServer(false);
+          setEasyAdServerResult(job);
+
+          if (job.status === 'COMPLETED' && job.successful_count > 0) {
+            toast.success('Leads dispatched to EasyAdServer!', {
+              description: `${job.successful_count} sent successfully${job.failed_count > 0 ? `, ${job.failed_count} failed` : ''}${job.skipped_count > 0 ? `, ${job.skipped_count} skipped` : ''}.`,
+              duration: 5000,
+            });
+            queryClient.invalidateQueries({ queryKey: ['leads'] });
+            queryClient.invalidateQueries({ queryKey: ['leadsSummary'] });
+            refetchEasyAdServerStatus();
+          } else if (job.status === 'COMPLETED' && job.skipped_count > 0 && job.failed_count === 0) {
+            toast.info('All requested leads were skipped because they were already dispatched previously.');
+          } else {
+            toast.error(job.message || 'Failed to dispatch leads to EasyAdServer.');
+          }
+        }
+      } catch {
+        // keep polling on transient network error
+      }
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [activeEasJobId, queryClient, refetchEasyAdServerStatus]);
+
   const handleSendToEasyAdServer = (singleLead?: any) => {
     if (singleLead) {
       setSingleLeadTarget(singleLead);
@@ -493,7 +562,11 @@ function LeadsPageContent() {
       setSingleLeadTarget(null);
       setEasyAdServerMode(selectedIds.size > 0 ? 'selected' : 'all');
     }
-    setEasyAdServerResult(null);
+    if (!activeEasJobId) {
+      setEasyAdServerResult(null);
+      setEasJobProgress(null);
+    }
+    setIsEasyAdServerMinimized(false);
     setShowEasyAdServerModal(true);
     if (isEasyAdServerEnabled) {
       setTimeout(() => refetchEasyAdServerStatus(), 0);
@@ -503,9 +576,12 @@ function LeadsPageContent() {
   const handleConfirmSendToEasyAdServer = async () => {
     setIsSendingToEasyAdServer(true);
     setEasyAdServerResult(null);
+    setEasJobProgress(null);
     try {
+      const isSingle = Boolean(singleLeadTarget);
       const payload: any = {
-        skip_already_sent: singleLeadTarget ? false : skipAlreadySent
+        skip_already_sent: isSingle ? false : skipAlreadySent,
+        background: !isSingle,
       };
 
       if (singleLeadTarget) {
@@ -523,7 +599,28 @@ function LeadsPageContent() {
 
       const res = await api.post('/easyadserver/send', payload);
       const data = res.data;
+
+      if (data.background && data.job_id) {
+        setActiveEasJobId(data.job_id);
+        setEasJobProgress({
+          job_id: data.job_id,
+          status: 'RUNNING',
+          total_requested: data.total_requested ?? 0,
+          total_to_send: data.total_to_send ?? data.total_requested ?? 0,
+          processed_count: 0,
+          successful_count: 0,
+          failed_count: 0,
+          skipped_count: data.skipped_count ?? 0,
+          message: data.message,
+        });
+        toast.info('EasyAdServer dispatch started in background', {
+          description: 'You can minimize this window and continue working.',
+        });
+        return;
+      }
+
       setEasyAdServerResult(data);
+      setIsSendingToEasyAdServer(false);
 
       if (data.successful_count > 0) {
         toast.success(`Leads dispatched to EasyAdServer!`, {
@@ -541,7 +638,6 @@ function LeadsPageContent() {
     } catch (err: any) {
       const msg = err?.response?.data?.detail || err?.message || 'Failed to send leads to EasyAdServer.';
       toast.error(msg);
-    } finally {
       setIsSendingToEasyAdServer(false);
     }
   };
@@ -1416,7 +1512,7 @@ function LeadsPageContent() {
       />
 
       {/* EasyAdServer Live Integration Modal (Dynamic for all authorized users) */}
-      {showEasyAdServerModal && (
+      {showEasyAdServerModal && !isEasyAdServerMinimized && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in">
           <div className="bg-white rounded-3xl border border-slate-200/80 shadow-2xl max-w-xl w-full p-6 space-y-5 animate-in zoom-in-95 max-h-[90vh] overflow-y-auto">
             {/* Modal Header */}
@@ -1442,18 +1538,35 @@ function LeadsPageContent() {
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowEasyAdServerModal(false);
-                  setEasyAdServerResult(null);
-                  setSingleLeadTarget(null);
-                }}
-                disabled={isSendingToEasyAdServer}
-                className="p-1.5 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setIsEasyAdServerMinimized(true)}
+                  title="Minimize to background"
+                  aria-label="Minimize EasyAdServer modal"
+                  className="p-1.5 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                >
+                  <Minimize2 className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isSendingToEasyAdServer || activeEasJobId) {
+                      setIsEasyAdServerMinimized(true);
+                    } else {
+                      setShowEasyAdServerModal(false);
+                      setEasyAdServerResult(null);
+                      setEasJobProgress(null);
+                      setSingleLeadTarget(null);
+                    }
+                  }}
+                  title={isSendingToEasyAdServer || activeEasJobId ? 'Minimize to background' : 'Close'}
+                  aria-label="Close EasyAdServer modal"
+                  className="p-1.5 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {/* Warning if Admin has not configured token */}
@@ -1470,8 +1583,65 @@ function LeadsPageContent() {
               </div>
             )}
 
-            {/* If Dispatch Results are available */}
-            {easyAdServerResult ? (
+            {/* If Background Dispatch is Running */}
+            {!easyAdServerResult && activeEasJobId && easJobProgress ? (
+              <div className="space-y-4 animate-in fade-in">
+                <div className="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200/80 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+                      <span className="text-xs font-bold text-slate-800">Dispatching Leads in Background...</span>
+                    </div>
+                    <span className="text-xs font-extrabold text-emerald-700">
+                      {easJobProgress.total_to_send > 0
+                        ? `${Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))}%`
+                        : '0%'}
+                    </span>
+                  </div>
+                  <div className="w-full h-2.5 bg-emerald-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
+                      style={{
+                        width: `${easJobProgress.total_to_send > 0
+                          ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
+                          : 0}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="grid grid-cols-4 gap-2 text-center">
+                    <div className="p-2 rounded-xl bg-white border border-slate-200">
+                      <span className="text-[10px] text-slate-400 block font-bold uppercase">To Send</span>
+                      <span className="text-sm font-black text-slate-800">{easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0}</span>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white border border-emerald-200">
+                      <span className="text-[10px] text-emerald-600 block font-bold uppercase">Sent</span>
+                      <span className="text-sm font-black text-emerald-700">{easJobProgress.successful_count ?? 0}</span>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white border border-rose-200">
+                      <span className="text-[10px] text-rose-600 block font-bold uppercase">Failed</span>
+                      <span className="text-sm font-black text-rose-700">{easJobProgress.failed_count ?? 0}</span>
+                    </div>
+                    <div className="p-2 rounded-xl bg-white border border-amber-200">
+                      <span className="text-[10px] text-amber-600 block font-bold uppercase">Skipped</span>
+                      <span className="text-sm font-black text-amber-700">{easJobProgress.skipped_count ?? 0}</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                  <span className="text-[11px] text-slate-500">
+                    You can minimize this window — sending continues on the server.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsEasyAdServerMinimized(true)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors cursor-pointer"
+                  >
+                    <Minimize2 className="w-3.5 h-3.5" />
+                    <span>Minimize to Background</span>
+                  </button>
+                </div>
+              </div>
+            ) : easyAdServerResult ? (
               <div className="space-y-4 animate-in fade-in">
                 <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
                   <div className="flex items-center justify-between">
@@ -1714,6 +1884,78 @@ function LeadsPageContent() {
         </div>
       )}
 
+      {/* Minimized Floating EasyAdServer Background Progress Bar */}
+      {isEasyAdServerMinimized && (showEasyAdServerModal || activeEasJobId || easJobProgress) && (
+        <div className="fixed bottom-5 right-5 z-50 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2.5 animate-in slide-in-from-bottom-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
+                {activeEasJobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 truncate">
+                  {activeEasJobId
+                    ? 'Sending to EasyAdServer...'
+                    : easyAdServerResult
+                      ? 'EasyAdServer Dispatch Done'
+                      : 'Send to EasyAdServer'}
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {activeEasJobId && easJobProgress
+                    ? `${easJobProgress.processed_count || 0} / ${easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0} processed (${easJobProgress.successful_count || 0} sent)`
+                    : easyAdServerResult
+                      ? `${easyAdServerResult.successful_count || 0} sent, ${easyAdServerResult.failed_count || 0} failed`
+                      : 'Ready to dispatch'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEasyAdServerMinimized(false);
+                  setShowEasyAdServerModal(true);
+                }}
+                title="Maximize"
+                aria-label="Maximize EasyAdServer modal"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEasyAdServerMinimized(false);
+                  setShowEasyAdServerModal(false);
+                  if (!activeEasJobId) {
+                    setEasyAdServerResult(null);
+                    setEasJobProgress(null);
+                    setSingleLeadTarget(null);
+                  }
+                }}
+                title={activeEasJobId ? 'Hide widget (job continues in background)' : 'Close'}
+                aria-label="Close minimized EasyAdServer widget"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+          {activeEasJobId && easJobProgress && (
+            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
+                style={{
+                  width: `${easJobProgress.total_to_send > 0
+                    ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
+                    : 0}%`,
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
       {activeSession && (
         <SearchSessionBanner
           session={activeSession}
@@ -1833,6 +2075,78 @@ function LeadsPageContent() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Minimized Floating EasyAdServer Background Progress Bar */}
+      {isEasyAdServerMinimized && (showEasyAdServerModal || activeEasJobId || easJobProgress) && (
+        <div className="fixed bottom-5 right-5 z-50 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2.5 animate-in slide-in-from-bottom-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
+                {activeEasJobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 truncate">
+                  {activeEasJobId
+                    ? 'Sending to EasyAdServer...'
+                    : easyAdServerResult
+                      ? 'EasyAdServer Dispatch Done'
+                      : 'Send to EasyAdServer'}
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {activeEasJobId && easJobProgress
+                    ? `${easJobProgress.processed_count || 0} / ${easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0} processed (${easJobProgress.successful_count || 0} sent)`
+                    : easyAdServerResult
+                      ? `${easyAdServerResult.successful_count || 0} sent, ${easyAdServerResult.failed_count || 0} failed`
+                      : 'Ready to dispatch'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEasyAdServerMinimized(false);
+                  setShowEasyAdServerModal(true);
+                }}
+                title="Maximize"
+                aria-label="Maximize EasyAdServer modal"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEasyAdServerMinimized(false);
+                  setShowEasyAdServerModal(false);
+                  if (!activeEasJobId) {
+                    setEasyAdServerResult(null);
+                    setEasJobProgress(null);
+                    setSingleLeadTarget(null);
+                  }
+                }}
+                title={activeEasJobId ? 'Hide widget (job continues in background)' : 'Close'}
+                aria-label="Close minimized EasyAdServer widget"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+          {activeEasJobId && easJobProgress && (
+            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
+                style={{
+                  width: `${easJobProgress.total_to_send > 0
+                    ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
+                    : 0}%`,
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -2365,6 +2679,78 @@ function LeadsPageContent() {
               Clear
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Minimized Floating EasyAdServer Background Progress Bar */}
+      {isEasyAdServerMinimized && (showEasyAdServerModal || activeEasJobId || easJobProgress) && (
+        <div className="fixed bottom-5 right-5 z-50 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2.5 animate-in slide-in-from-bottom-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
+                {activeEasJobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 truncate">
+                  {activeEasJobId
+                    ? 'Sending to EasyAdServer...'
+                    : easyAdServerResult
+                      ? 'EasyAdServer Dispatch Done'
+                      : 'Send to EasyAdServer'}
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {activeEasJobId && easJobProgress
+                    ? `${easJobProgress.processed_count || 0} / ${easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0} processed (${easJobProgress.successful_count || 0} sent)`
+                    : easyAdServerResult
+                      ? `${easyAdServerResult.successful_count || 0} sent, ${easyAdServerResult.failed_count || 0} failed`
+                      : 'Ready to dispatch'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEasyAdServerMinimized(false);
+                  setShowEasyAdServerModal(true);
+                }}
+                title="Maximize"
+                aria-label="Maximize EasyAdServer modal"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEasyAdServerMinimized(false);
+                  setShowEasyAdServerModal(false);
+                  if (!activeEasJobId) {
+                    setEasyAdServerResult(null);
+                    setEasJobProgress(null);
+                    setSingleLeadTarget(null);
+                  }
+                }}
+                title={activeEasJobId ? 'Hide widget (job continues in background)' : 'Close'}
+                aria-label="Close minimized EasyAdServer widget"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+          {activeEasJobId && easJobProgress && (
+            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
+                style={{
+                  width: `${easJobProgress.total_to_send > 0
+                    ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
+                    : 0}%`,
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -3100,6 +3486,78 @@ function LeadsPageContent() {
         </div>
       )}
 
+      {/* Minimized Floating EasyAdServer Background Progress Bar */}
+      {isEasyAdServerMinimized && (showEasyAdServerModal || activeEasJobId || easJobProgress) && (
+        <div className="fixed bottom-5 right-5 z-50 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2.5 animate-in slide-in-from-bottom-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
+                {activeEasJobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 truncate">
+                  {activeEasJobId
+                    ? 'Sending to EasyAdServer...'
+                    : easyAdServerResult
+                      ? 'EasyAdServer Dispatch Done'
+                      : 'Send to EasyAdServer'}
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {activeEasJobId && easJobProgress
+                    ? `${easJobProgress.processed_count || 0} / ${easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0} processed (${easJobProgress.successful_count || 0} sent)`
+                    : easyAdServerResult
+                      ? `${easyAdServerResult.successful_count || 0} sent, ${easyAdServerResult.failed_count || 0} failed`
+                      : 'Ready to dispatch'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEasyAdServerMinimized(false);
+                  setShowEasyAdServerModal(true);
+                }}
+                title="Maximize"
+                aria-label="Maximize EasyAdServer modal"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEasyAdServerMinimized(false);
+                  setShowEasyAdServerModal(false);
+                  if (!activeEasJobId) {
+                    setEasyAdServerResult(null);
+                    setEasJobProgress(null);
+                    setSingleLeadTarget(null);
+                  }
+                }}
+                title={activeEasJobId ? 'Hide widget (job continues in background)' : 'Close'}
+                aria-label="Close minimized EasyAdServer widget"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+          {activeEasJobId && easJobProgress && (
+            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
+                style={{
+                  width: `${easJobProgress.total_to_send > 0
+                    ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
+                    : 0}%`,
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
       {/* PAGINATION */}
       <div className="flex flex-col sm:flex-row justify-between items-center px-5 py-3.5 bg-white border border-slate-200/70 rounded-2xl gap-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
         <span className="text-xs font-medium text-slate-500">
@@ -3300,6 +3758,78 @@ function LeadsPageContent() {
         </div>
       )}
 
+      {/* Minimized Floating EasyAdServer Background Progress Bar */}
+      {isEasyAdServerMinimized && (showEasyAdServerModal || activeEasJobId || easJobProgress) && (
+        <div className="fixed bottom-5 right-5 z-50 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2.5 animate-in slide-in-from-bottom-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
+                {activeEasJobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 truncate">
+                  {activeEasJobId
+                    ? 'Sending to EasyAdServer...'
+                    : easyAdServerResult
+                      ? 'EasyAdServer Dispatch Done'
+                      : 'Send to EasyAdServer'}
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {activeEasJobId && easJobProgress
+                    ? `${easJobProgress.processed_count || 0} / ${easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0} processed (${easJobProgress.successful_count || 0} sent)`
+                    : easyAdServerResult
+                      ? `${easyAdServerResult.successful_count || 0} sent, ${easyAdServerResult.failed_count || 0} failed`
+                      : 'Ready to dispatch'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEasyAdServerMinimized(false);
+                  setShowEasyAdServerModal(true);
+                }}
+                title="Maximize"
+                aria-label="Maximize EasyAdServer modal"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEasyAdServerMinimized(false);
+                  setShowEasyAdServerModal(false);
+                  if (!activeEasJobId) {
+                    setEasyAdServerResult(null);
+                    setEasJobProgress(null);
+                    setSingleLeadTarget(null);
+                  }
+                }}
+                title={activeEasJobId ? 'Hide widget (job continues in background)' : 'Close'}
+                aria-label="Close minimized EasyAdServer widget"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+          {activeEasJobId && easJobProgress && (
+            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
+                style={{
+                  width: `${easJobProgress.total_to_send > 0
+                    ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
+                    : 0}%`,
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Export Mapping Modal */}
       {exportModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
@@ -3416,6 +3946,78 @@ function LeadsPageContent() {
         </div>
       )}
 
+      {/* Minimized Floating EasyAdServer Background Progress Bar */}
+      {isEasyAdServerMinimized && (showEasyAdServerModal || activeEasJobId || easJobProgress) && (
+        <div className="fixed bottom-5 right-5 z-50 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2.5 animate-in slide-in-from-bottom-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
+                {activeEasJobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 truncate">
+                  {activeEasJobId
+                    ? 'Sending to EasyAdServer...'
+                    : easyAdServerResult
+                      ? 'EasyAdServer Dispatch Done'
+                      : 'Send to EasyAdServer'}
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {activeEasJobId && easJobProgress
+                    ? `${easJobProgress.processed_count || 0} / ${easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0} processed (${easJobProgress.successful_count || 0} sent)`
+                    : easyAdServerResult
+                      ? `${easyAdServerResult.successful_count || 0} sent, ${easyAdServerResult.failed_count || 0} failed`
+                      : 'Ready to dispatch'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEasyAdServerMinimized(false);
+                  setShowEasyAdServerModal(true);
+                }}
+                title="Maximize"
+                aria-label="Maximize EasyAdServer modal"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEasyAdServerMinimized(false);
+                  setShowEasyAdServerModal(false);
+                  if (!activeEasJobId) {
+                    setEasyAdServerResult(null);
+                    setEasJobProgress(null);
+                    setSingleLeadTarget(null);
+                  }
+                }}
+                title={activeEasJobId ? 'Hide widget (job continues in background)' : 'Close'}
+                aria-label="Close minimized EasyAdServer widget"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+          {activeEasJobId && easJobProgress && (
+            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
+                style={{
+                  width: `${easJobProgress.total_to_send > 0
+                    ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
+                    : 0}%`,
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
       {/* BULK ACTION CONFIRMATION MODAL */}
       {bulkConfirmDialog && (
         <div
@@ -3482,6 +4084,78 @@ function LeadsPageContent() {
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Minimized Floating EasyAdServer Background Progress Bar */}
+      {isEasyAdServerMinimized && (showEasyAdServerModal || activeEasJobId || easJobProgress) && (
+        <div className="fixed bottom-5 right-5 z-50 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2.5 animate-in slide-in-from-bottom-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
+                {activeEasJobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 truncate">
+                  {activeEasJobId
+                    ? 'Sending to EasyAdServer...'
+                    : easyAdServerResult
+                      ? 'EasyAdServer Dispatch Done'
+                      : 'Send to EasyAdServer'}
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {activeEasJobId && easJobProgress
+                    ? `${easJobProgress.processed_count || 0} / ${easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0} processed (${easJobProgress.successful_count || 0} sent)`
+                    : easyAdServerResult
+                      ? `${easyAdServerResult.successful_count || 0} sent, ${easyAdServerResult.failed_count || 0} failed`
+                      : 'Ready to dispatch'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEasyAdServerMinimized(false);
+                  setShowEasyAdServerModal(true);
+                }}
+                title="Maximize"
+                aria-label="Maximize EasyAdServer modal"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEasyAdServerMinimized(false);
+                  setShowEasyAdServerModal(false);
+                  if (!activeEasJobId) {
+                    setEasyAdServerResult(null);
+                    setEasJobProgress(null);
+                    setSingleLeadTarget(null);
+                  }
+                }}
+                title={activeEasJobId ? 'Hide widget (job continues in background)' : 'Close'}
+                aria-label="Close minimized EasyAdServer widget"
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+          {activeEasJobId && easJobProgress && (
+            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
+                style={{
+                  width: `${easJobProgress.total_to_send > 0
+                    ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
+                    : 0}%`,
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
     </div>

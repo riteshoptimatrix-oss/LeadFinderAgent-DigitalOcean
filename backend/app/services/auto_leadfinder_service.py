@@ -2562,7 +2562,7 @@ async def _run_single_user_pipeline_locked(
                             {"visibility": {"$ne": "hidden"}},
                             {"easyadserver_sent": {"$ne": True}},
                         ]
-                    }).to_list(length=3000)
+                    }).to_list(length=None)
 
                     if pending_leads:
                         lead_ids = [str(l["_id"]) for l in pending_leads]

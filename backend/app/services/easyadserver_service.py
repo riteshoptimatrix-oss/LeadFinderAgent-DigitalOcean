@@ -428,7 +428,7 @@ async def send_leads_batch(
     success_count = 0
     failed_count = 0
 
-    semaphore = asyncio.Semaphore(5)
+    semaphore = asyncio.Semaphore(10)
 
     async with httpx.AsyncClient(timeout=25.0) as client:
         async def _worker(lead_doc: Dict[str, Any]):
@@ -521,7 +521,7 @@ async def dispatch_user_leads_to_easyadserver(
     }
 
     leads_cursor = db["leads"].find(query)
-    leads = await leads_cursor.to_list(length=3000)
+    leads = await leads_cursor.to_list(length=None)
 
     if not leads:
         return {

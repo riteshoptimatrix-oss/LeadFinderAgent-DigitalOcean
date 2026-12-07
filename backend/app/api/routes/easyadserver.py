@@ -141,7 +141,7 @@ async def send_leads_to_easyadserver(
 
     final_query = {"$and": query_clauses}
     leads_cursor = raw_db["leads"].find(final_query)
-    leads = await leads_cursor.to_list(length=1000)
+    leads = await leads_cursor.to_list(length=None)
 
     if not leads:
         return {
@@ -296,7 +296,7 @@ async def execute_scheduled_bulk_analysis(user_id: str, user_email: str):
         ]
     }
 
-    leads_to_send = await raw_db["leads"].find(query).to_list(length=3000)
+    leads_to_send = await raw_db["leads"].find(query).to_list(length=None)
     if not leads_to_send:
         logger.info(f"[EAS_SCHEDULER] No pending leads to dispatch for {user_email}. Skipping pre-EAS bulk analysis.")
         return

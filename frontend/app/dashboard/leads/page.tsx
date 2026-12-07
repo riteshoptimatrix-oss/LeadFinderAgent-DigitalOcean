@@ -1499,9 +1499,11 @@ function LeadsPageContent() {
                 {/* Detailed Results List */}
                 {easyAdServerResult.results && easyAdServerResult.results.length > 0 && (
                   <div className="space-y-2">
-                    <span className="text-[11px] font-bold text-slate-600 block">Lead Dispatch Details:</span>
+                    <span className="text-[11px] font-bold text-slate-600 block">
+                      Lead Dispatch Details{easyAdServerResult.results.length > 200 ? ` (showing first 200 of ${easyAdServerResult.results.length})` : ''}:
+                    </span>
                     <div className="max-h-48 overflow-y-auto space-y-1.5 border border-slate-200 rounded-2xl p-2 bg-slate-50/50 divide-y divide-slate-100">
-                      {easyAdServerResult.results.map((r: any, idx: number) => (
+                      {easyAdServerResult.results.slice(0, 200).map((r: any, idx: number) => (
                         <div key={idx} className="pt-1.5 first:pt-0 flex items-center justify-between text-xs gap-2">
                           <div className="min-w-0">
                             <span className="font-bold text-slate-800 block truncate">{r.name || `Lead #${r.lead_id}`}</span>
@@ -1606,7 +1608,7 @@ function LeadsPageContent() {
                         <div className="flex items-center justify-between mb-1">
                           <span className="text-xs font-bold text-slate-900">Option B: Send All Leads</span>
                           <span className="px-2 py-0.5 rounded-md bg-teal-100 text-teal-800 text-[10px] font-extrabold">
-                            All ({leads.length})
+                            All ({summaryData?.total ?? total})
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-500">

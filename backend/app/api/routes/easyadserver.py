@@ -73,12 +73,20 @@ async def get_easyadserver_status(
     is_enabled = bool(user_doc.get("easyadserver_access", False)) if user_doc else False
     has_token = bool(clean_api_token(user_doc.get("easyadserver_token", ""))) if user_doc else False
 
-    # Count leads already dispatched by this user
+    # Count leads already dispatched and remaining (unsent) leads for this user in real time
     user_filter = build_user_ownership_filter(current_user)
+    base_visible_clauses = [user_filter, {"visibility": {"$ne": "hidden"}}]
+    total_leads_count = await raw_db["leads"].count_documents({"$and": base_visible_clauses})
     sent_count = await raw_db["leads"].count_documents({
         "$and": [
-            user_filter,
+            *base_visible_clauses,
             {"easyadserver_sent": True}
+        ]
+    })
+    unsent_count = await raw_db["leads"].count_documents({
+        "$and": [
+            *base_visible_clauses,
+            {"easyadserver_sent": {"$ne": True}}
         ]
     })
 
@@ -86,7 +94,9 @@ async def get_easyadserver_status(
         "enabled": is_enabled,
         "has_token": has_token,
         "user_email": current_user.email,
-        "total_sent_leads": sent_count
+        "total_sent_leads": sent_count,
+        "total_unsent_leads": unsent_count,
+        "total_leads": total_leads_count
     }
 
 

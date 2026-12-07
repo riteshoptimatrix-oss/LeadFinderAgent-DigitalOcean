@@ -466,7 +466,11 @@ function LeadsPageContent() {
       : (authUser as any)?.easyadserver_access
   );
 
-  const { data: easyAdServerStatus, refetch: refetchEasyAdServerStatus } = useQuery({
+  const {
+    data: easyAdServerStatus,
+    isFetching: isEasyAdServerStatusFetching,
+    refetch: refetchEasyAdServerStatus,
+  } = useQuery({
     queryKey: ['easyadserver-status'],
     queryFn: async () => {
       try {
@@ -477,6 +481,8 @@ function LeadsPageContent() {
       }
     },
     enabled: isEasyAdServerEnabled && showEasyAdServerModal,
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
 
   const handleSendToEasyAdServer = (singleLead?: any) => {
@@ -489,6 +495,9 @@ function LeadsPageContent() {
     }
     setEasyAdServerResult(null);
     setShowEasyAdServerModal(true);
+    if (isEasyAdServerEnabled) {
+      setTimeout(() => refetchEasyAdServerStatus(), 0);
+    }
   };
 
   const handleConfirmSendToEasyAdServer = async () => {
@@ -1597,24 +1606,34 @@ function LeadsPageContent() {
                       </button>
 
                       {/* Option B: Send All Leads */}
-                      <button
-                        type="button"
-                        onClick={() => setEasyAdServerMode('all')}
-                        className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${easyAdServerMode === 'all'
-                          ? 'bg-emerald-50/80 border-emerald-300 ring-2 ring-emerald-500/20'
-                          : 'bg-white border-slate-200 hover:bg-slate-50'
-                          }`}
-                      >
-                        <div className="flex items-center justify-between mb-1">
-                          <span className="text-xs font-bold text-slate-900">Option B: Send All Leads</span>
-                          <span className="px-2 py-0.5 rounded-md bg-teal-100 text-teal-800 text-[10px] font-extrabold">
-                            All ({summaryData?.total ?? total})
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-500">
-                          Dispatch all available leads belonging to your account ({activeUserEmail}).
-                        </p>
-                      </button>
+                      {(() => {
+                        const easAllCount = skipAlreadySent
+                          ? (easyAdServerStatus?.total_unsent_leads ?? summaryData?.eas_pending ?? total)
+                          : (easyAdServerStatus?.total_leads ?? summaryData?.total ?? total);
+                        const easSentCount = easyAdServerStatus?.total_sent_leads ?? summaryData?.eas_sent ?? 0;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => setEasyAdServerMode('all')}
+                            className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${easyAdServerMode === 'all'
+                              ? 'bg-emerald-50/80 border-emerald-300 ring-2 ring-emerald-500/20'
+                              : 'bg-white border-slate-200 hover:bg-slate-50'
+                              }`}
+                          >
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="text-xs font-bold text-slate-900">Option B: Send All Leads</span>
+                              <span className="px-2 py-0.5 rounded-md bg-teal-100 text-teal-800 text-[10px] font-extrabold">
+                                {isEasyAdServerStatusFetching && !easyAdServerStatus ? 'Loading...' : `All (${easAllCount})`}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500">
+                              {skipAlreadySent
+                                ? `Dispatch ${easAllCount} remaining unsent lead(s) for ${activeUserEmail}${easSentCount > 0 ? ` (${easSentCount} already sent skipped)` : ''}.`
+                                : `Dispatch all ${easAllCount} available leads belonging to your account (${activeUserEmail}).`}
+                            </p>
+                          </button>
+                        );
+                      })()}
                     </div>
                   </div>
                 )}

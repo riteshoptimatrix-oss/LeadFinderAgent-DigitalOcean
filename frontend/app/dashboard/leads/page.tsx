@@ -307,6 +307,7 @@ function LeadsPageContent() {
   const [easyAdServerResult, setEasyAdServerResult] = useState<any | null>(null);
   const [activeEasJobId, setActiveEasJobId] = useState<string | null>(null);
   const [easJobProgress, setEasJobProgress] = useState<any | null>(null);
+  const [isCancellingEasJob, setIsCancellingEasJob] = useState(false);
 
   const { data: userProfile } = useQuery({
     queryKey: ['userProfile'],
@@ -523,13 +524,21 @@ function LeadsPageContent() {
         const job = res.data;
         setEasJobProgress(job);
 
-        if (job.status === 'COMPLETED' || job.status === 'FAILED') {
+        if (job.status === 'COMPLETED' || job.status === 'FAILED' || job.status === 'CANCELLED') {
           clearInterval(interval);
           setActiveEasJobId(null);
           setIsSendingToEasyAdServer(false);
+          setIsCancellingEasJob(false);
           setEasyAdServerResult(job);
 
-          if (job.status === 'COMPLETED' && job.successful_count > 0) {
+          if (job.status === 'CANCELLED') {
+            toast.info('EasyAdServer dispatch cancelled', {
+              description: `${job.successful_count || 0} sent before cancellation.`,
+            });
+            queryClient.invalidateQueries({ queryKey: ['leads'] });
+            queryClient.invalidateQueries({ queryKey: ['leadsSummary'] });
+            refetchEasyAdServerStatus();
+          } else if (job.status === 'COMPLETED' && job.successful_count > 0) {
             toast.success('Leads dispatched to EasyAdServer!', {
               description: `${job.successful_count} sent successfully${job.failed_count > 0 ? `, ${job.failed_count} failed` : ''}${job.skipped_count > 0 ? `, ${job.skipped_count} skipped` : ''}.`,
               duration: 5000,
@@ -570,6 +579,18 @@ function LeadsPageContent() {
     setShowEasyAdServerModal(true);
     if (isEasyAdServerEnabled) {
       setTimeout(() => refetchEasyAdServerStatus(), 0);
+    }
+  };
+
+  const handleCancelEasJob = async () => {
+    if (!activeEasJobId || isCancellingEasJob) return;
+    setIsCancellingEasJob(true);
+    try {
+      await api.post(`/easyadserver/jobs/${activeEasJobId}/cancel`);
+      toast.info('Cancelling EasyAdServer dispatch...');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to cancel EasyAdServer dispatch.');
+      setIsCancellingEasJob(false);
     }
   };
 
@@ -1627,18 +1648,38 @@ function LeadsPageContent() {
                     </div>
                   </div>
                 </div>
-                <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
                   <span className="text-[11px] text-slate-500">
                     You can minimize this window — sending continues on the server.
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setIsEasyAdServerMinimized(true)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors cursor-pointer"
-                  >
-                    <Minimize2 className="w-3.5 h-3.5" />
-                    <span>Minimize to Background</span>
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleCancelEasJob}
+                      disabled={isCancellingEasJob}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {isCancellingEasJob ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Cancelling...</span>
+                        </>
+                      ) : (
+                        <>
+                          <X className="w-3.5 h-3.5" />
+                          <span>Cancel Dispatch</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsEasyAdServerMinimized(true)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors cursor-pointer"
+                    >
+                      <Minimize2 className="w-3.5 h-3.5" />
+                      <span>Minimize to Background</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : easyAdServerResult ? (
@@ -1646,11 +1687,17 @@ function LeadsPageContent() {
                 <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-slate-700">Dispatch Summary:</span>
-                    <span className={`text-xs font-extrabold px-2.5 py-0.5 rounded-full border ${easyAdServerResult.failed_count === 0
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-amber-50 text-amber-700 border-amber-200'
+                    <span className={`text-xs font-extrabold px-2.5 py-0.5 rounded-full border ${easyAdServerResult.status === 'CANCELLED'
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      : easyAdServerResult.failed_count === 0
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : 'bg-amber-50 text-amber-700 border-amber-200'
                       }`}>
-                      {easyAdServerResult.failed_count === 0 ? 'All Dispatched' : 'Completed with Errors'}
+                      {easyAdServerResult.status === 'CANCELLED'
+                        ? 'Cancelled'
+                        : easyAdServerResult.failed_count === 0
+                          ? 'All Dispatched'
+                          : 'Completed with Errors'}
                     </span>
                   </div>
 
@@ -1910,6 +1957,17 @@ function LeadsPageContent() {
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
+              {activeEasJobId && (
+                <button
+                  type="button"
+                  onClick={handleCancelEasJob}
+                  disabled={isCancellingEasJob}
+                  title="Cancel background dispatch"
+                  className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isCancellingEasJob ? 'Stopping...' : 'Cancel'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -2104,6 +2162,17 @@ function LeadsPageContent() {
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
+              {activeEasJobId && (
+                <button
+                  type="button"
+                  onClick={handleCancelEasJob}
+                  disabled={isCancellingEasJob}
+                  title="Cancel background dispatch"
+                  className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isCancellingEasJob ? 'Stopping...' : 'Cancel'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -2708,6 +2777,17 @@ function LeadsPageContent() {
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
+              {activeEasJobId && (
+                <button
+                  type="button"
+                  onClick={handleCancelEasJob}
+                  disabled={isCancellingEasJob}
+                  title="Cancel background dispatch"
+                  className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isCancellingEasJob ? 'Stopping...' : 'Cancel'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -3512,6 +3592,17 @@ function LeadsPageContent() {
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
+              {activeEasJobId && (
+                <button
+                  type="button"
+                  onClick={handleCancelEasJob}
+                  disabled={isCancellingEasJob}
+                  title="Cancel background dispatch"
+                  className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isCancellingEasJob ? 'Stopping...' : 'Cancel'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -3784,6 +3875,17 @@ function LeadsPageContent() {
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
+              {activeEasJobId && (
+                <button
+                  type="button"
+                  onClick={handleCancelEasJob}
+                  disabled={isCancellingEasJob}
+                  title="Cancel background dispatch"
+                  className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isCancellingEasJob ? 'Stopping...' : 'Cancel'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -3972,6 +4074,17 @@ function LeadsPageContent() {
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
+              {activeEasJobId && (
+                <button
+                  type="button"
+                  onClick={handleCancelEasJob}
+                  disabled={isCancellingEasJob}
+                  title="Cancel background dispatch"
+                  className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isCancellingEasJob ? 'Stopping...' : 'Cancel'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -4113,6 +4226,17 @@ function LeadsPageContent() {
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
+              {activeEasJobId && (
+                <button
+                  type="button"
+                  onClick={handleCancelEasJob}
+                  disabled={isCancellingEasJob}
+                  title="Cancel background dispatch"
+                  className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isCancellingEasJob ? 'Stopping...' : 'Cancel'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {

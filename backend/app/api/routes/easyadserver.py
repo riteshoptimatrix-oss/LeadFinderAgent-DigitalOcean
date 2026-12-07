@@ -59,6 +59,9 @@ class EasyAdServerSendRequest(BaseModel):
     background: Optional[bool] = False
 
 
+_EAS_JOB_CANCEL_EVENTS: Dict[str, asyncio.Event] = {}
+
+
 async def _run_eas_background_job(
     job_id: str,
     leads: List[Dict[str, Any]],
@@ -70,6 +73,8 @@ async def _run_eas_background_job(
 ) -> None:
     """Execute bulk EasyAdServer lead dispatch in the background with live MongoDB progress updates."""
     job_oid = ObjectId(job_id) if ObjectId.is_valid(job_id) else job_id
+    cancel_event = asyncio.Event()
+    _EAS_JOB_CANCEL_EVENTS[job_id] = cancel_event
 
     async def _on_progress(processed: int, successful: int, failed: int, skipped: int) -> None:
         await db["easyadserver_jobs"].update_one(
@@ -94,14 +99,16 @@ async def _run_eas_background_job(
             user_email=user_email,
             skip_already_sent=skip_already_sent,
             on_progress=_on_progress,
+            cancel_event=cancel_event,
         )
         now = datetime.now(timezone.utc)
+        was_cancelled = bool(batch_result.get("cancelled") or cancel_event.is_set())
         await db["easyadserver_jobs"].update_one(
             {"_id": job_oid},
             {
                 "$set": {
-                    "status": "COMPLETED",
-                    "success": bool(batch_result.get("success", True)),
+                    "status": "CANCELLED" if was_cancelled else "COMPLETED",
+                    "success": bool(batch_result.get("success", True)) and not was_cancelled,
                     "total_requested": batch_result.get("total_requested", len(leads)),
                     "processed_count": batch_result.get("successful_count", 0) + batch_result.get("failed_count", 0),
                     "successful_count": batch_result.get("successful_count", 0),
@@ -129,6 +136,8 @@ async def _run_eas_background_job(
                 }
             },
         )
+    finally:
+        _EAS_JOB_CANCEL_EVENTS.pop(job_id, None)
 
 
 @router.get("/status")
@@ -332,6 +341,45 @@ async def get_active_easyadserver_job(
         if isinstance(doc.get(dt_key), datetime):
             doc[dt_key] = doc[dt_key].isoformat()
     return {"active": True, "job": doc}
+
+
+@router.post("/jobs/{job_id}/cancel")
+async def cancel_easyadserver_job(
+    job_id: str,
+    current_user: UserInDB = Depends(get_current_user),
+) -> Any:
+    """Cancel a running background EasyAdServer dispatch job."""
+    raw_db = get_raw_db()
+    job_oid = ObjectId(job_id) if ObjectId.is_valid(job_id) else job_id
+    doc = await raw_db["easyadserver_jobs"].find_one({"_id": job_oid, "user_id": str(current_user.id)})
+    if not doc:
+        raise HTTPException(status_code=404, detail="EasyAdServer job not found.")
+
+    cancel_event = _EAS_JOB_CANCEL_EVENTS.get(job_id)
+    if cancel_event is not None:
+        cancel_event.set()
+
+    now = datetime.now(timezone.utc)
+    if doc.get("status") == "RUNNING":
+        await raw_db["easyadserver_jobs"].update_one(
+            {"_id": job_oid},
+            {
+                "$set": {
+                    "status": "CANCELLED",
+                    "success": False,
+                    "message": "EasyAdServer dispatch cancelled by user.",
+                    "completed_at": now,
+                    "updated_at": now,
+                }
+            },
+        )
+
+    return {
+        "success": True,
+        "job_id": job_id,
+        "status": "CANCELLED",
+        "message": "EasyAdServer dispatch cancelled.",
+    }
 
 
 @router.get("/logs")

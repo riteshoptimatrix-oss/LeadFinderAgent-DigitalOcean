@@ -395,7 +395,8 @@ async def send_leads_batch(
     user_id: str,
     user_email: str,
     skip_already_sent: bool = False,
-    on_progress: Optional[Any] = None
+    on_progress: Optional[Any] = None,
+    cancel_event: Optional[asyncio.Event] = None
 ) -> Dict[str, Any]:
     """
     Send a batch of leads to EasyAdServer with concurrency control and duplicate prevention.
@@ -442,7 +443,11 @@ async def send_leads_batch(
         async with httpx.AsyncClient(timeout=25.0) as client:
             async def _worker(lead_doc: Dict[str, Any]):
                 nonlocal success_count, failed_count, processed_count
+                if cancel_event is not None and cancel_event.is_set():
+                    return None
                 async with semaphore:
+                    if cancel_event is not None and cancel_event.is_set():
+                        return None
                     res = await send_single_lead_to_easyadserver(
                         lead=lead_doc,
                         token=token,
@@ -465,22 +470,31 @@ async def send_leads_batch(
 
             batch_tasks = [_worker(lead) for lead in leads_to_send]
             sent_results = await asyncio.gather(*batch_tasks)
-            results.extend(sent_results)
+            results.extend([r for r in sent_results if r is not None])
 
     # Append skipped
     results.extend(skipped_leads)
 
+    was_cancelled = bool(cancel_event is not None and cancel_event.is_set())
+
     return {
-        "success": failed_count == 0,
+        "success": failed_count == 0 and not was_cancelled,
+        "cancelled": was_cancelled,
         "total_requested": len(leads),
         "successful_count": success_count,
         "failed_count": failed_count,
         "skipped_count": len(skipped_leads),
         "results": results,
         "message": (
-            f"Successfully processed {len(leads)} lead(s): "
+            f"Dispatch cancelled after {processed_count} lead(s): "
             f"{success_count} sent successfully, {failed_count} failed"
             f"{f', {len(skipped_leads)} skipped' if skipped_leads else ''}."
+            if was_cancelled
+            else (
+                f"Successfully processed {len(leads)} lead(s): "
+                f"{success_count} sent successfully, {failed_count} failed"
+                f"{f', {len(skipped_leads)} skipped' if skipped_leads else ''}."
+            )
         )
     }
 

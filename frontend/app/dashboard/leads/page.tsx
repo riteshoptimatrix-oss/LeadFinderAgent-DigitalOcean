@@ -3107,59 +3107,78 @@ function LeadsPageContent() {
         </span>
 
         <div className="flex items-center gap-1.5">
-          <button
-            disabled={page === 0}
-            onClick={() => setPage(p => Math.max(0, p - 1))}
-            aria-label="Previous Page"
-            className="w-8 h-8 flex items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all text-xs cursor-pointer disabled:cursor-not-allowed"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-
-          {getPaginationPages(page, totalPages).map((item, idx) => {
-            if (typeof item === 'string') {
-              return (
-                <span
-                  key={`ellipsis-${idx}`}
-                  className="w-8 h-8 flex items-center justify-center text-xs font-semibold text-slate-400 select-none"
-                >
-                  ...
-                </span>
-              );
-            }
-
-            const pageNum = item;
-            const isActive = pageNum === page;
+          {(() => {
+            const scrollToTop = () => {
+              const mainEl = document.querySelector('main');
+              if (mainEl) {
+                mainEl.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            };
             return (
-              <button
-                key={pageNum}
-                onClick={() => setPage(pageNum)}
-                aria-current={isActive ? 'page' : undefined}
-                className={`w-8 h-8 rounded-full text-xs font-bold transition-all cursor-pointer ${isActive
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'bg-white border border-slate-200/80 text-slate-700 hover:bg-slate-50'
-                  }`}
-              >
-                {pageNum + 1}
-              </button>
-            );
-          })}
+              <>
+                <button
+                  disabled={page === 0}
+                  onClick={() => { setPage(p => Math.max(0, p - 1)); scrollToTop(); }}
+                  aria-label="Previous Page"
+                  className="w-8 h-8 flex items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all text-xs cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
 
-          <button
-            disabled={page >= totalPages - 1}
-            onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}
-            aria-label="Next Page"
-            className="w-8 h-8 flex items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all text-xs cursor-pointer disabled:cursor-not-allowed"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
+                {getPaginationPages(page, totalPages).map((item, idx) => {
+                  if (typeof item === 'string') {
+                    return (
+                      <span
+                        key={`ellipsis-${idx}`}
+                        className="w-8 h-8 flex items-center justify-center text-xs font-semibold text-slate-400 select-none"
+                      >
+                        ...
+                      </span>
+                    );
+                  }
+
+                  const pageNum = item;
+                  const isActive = pageNum === page;
+                  return (
+                    <button
+                      key={pageNum}
+                      onClick={() => { setPage(pageNum); scrollToTop(); }}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`w-8 h-8 rounded-full text-xs font-bold transition-all cursor-pointer ${isActive
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'bg-white border border-slate-200/80 text-slate-700 hover:bg-slate-50'
+                        }`}
+                    >
+                      {pageNum + 1}
+                    </button>
+                  );
+                })}
+
+                <button
+                  disabled={page >= totalPages - 1}
+                  onClick={() => { setPage(p => Math.min(totalPages - 1, p + 1)); scrollToTop(); }}
+                  aria-label="Next Page"
+                  className="w-8 h-8 flex items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all text-xs cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </>
+            );
+          })()}
         </div>
 
         <div className="flex items-center gap-2 text-xs text-slate-500">
           <span>Show</span>
           <select
             value={limit}
-            onChange={(e) => { setLimit(Number(e.target.value)); setPage(0); }}
+            onChange={(e) => {
+              setLimit(Number(e.target.value));
+              setPage(0);
+              const mainEl = document.querySelector('main');
+              if (mainEl) mainEl.scrollTo({ top: 0, behavior: 'smooth' });
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             className="px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 outline-none cursor-pointer"
           >
             <option value="10">10</option>

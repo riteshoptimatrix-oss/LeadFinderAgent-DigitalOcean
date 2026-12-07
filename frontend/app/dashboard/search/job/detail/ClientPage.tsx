@@ -1140,6 +1140,13 @@ export default function JobProgressPage() {
             </div>
           )}
 
+          {job.cache_hit && (
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-50/70 border border-cyan-200/70 text-cyan-700 font-medium">
+              <Zap className="w-3.5 h-3.5 text-cyan-600" />
+              <span>Source: <strong>Instant Cache Reuse</strong></span>
+            </div>
+          )}
+
           {leadsPerMin && (
             <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50/70 border border-blue-200/60 text-blue-700 font-medium ml-auto">
               <Zap className="w-3.5 h-3.5 text-blue-600" />

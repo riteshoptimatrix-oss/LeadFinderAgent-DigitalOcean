@@ -1,7 +1,9 @@
+import asyncio
 import hashlib
 import logging
+import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from bson import ObjectId
@@ -13,11 +15,62 @@ from .progress import Progress
 logger = logging.getLogger(__name__)
 
 
+def get_cache_ttl_days() -> int:
+    """Returns configurable cache freshness TTL in days (default 30)."""
+    try:
+        val = int(os.getenv("SEARCH_CACHE_TTL_DAYS", "30"))
+        return max(1, val)
+    except (TypeError, ValueError):
+        return 30
+
+
 def _clean_text(value: Optional[str]) -> str:
     """Trim and collapse internal whitespace."""
     if not value:
         return ""
     return " ".join(str(value).strip().split())
+
+
+def normalize_for_fingerprint(value: Optional[str]) -> str:
+    """
+    Normalizes text for reliable search fingerprinting:
+    lowercases, strips punctuation, and collapses whitespace so minor formatting
+    differences like 'Bhuj, Kutch' vs 'bhuj ,  kutch' map to the same key.
+    """
+    if not value:
+        return ""
+    cleaned = str(value).strip().lower()
+    cleaned = re.sub(r"[,.;:!?/\\\-_]+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def build_search_fingerprint(
+    keyword: str,
+    area: Optional[str] = "",
+    city: Optional[str] = "",
+    state: Optional[str] = "",
+    country: Optional[str] = "",
+    provider: Optional[str] = "Google Maps",
+    target_cap: Optional[str] = "ALL",
+) -> str:
+    """
+    Generates a deterministic SHA-256 fingerprint from normalized search
+    parameters that materially affect search results.
+    """
+    # All directory providers currently resolve via Google Maps active engine,
+    # while still keeping target_cap and full location hierarchy distinct.
+    parts = [
+        normalize_for_fingerprint(keyword),
+        normalize_for_fingerprint(area),
+        normalize_for_fingerprint(city),
+        normalize_for_fingerprint(state),
+        normalize_for_fingerprint(country),
+        normalize_for_fingerprint(provider or "Google Maps"),
+        normalize_for_fingerprint(target_cap or "ALL"),
+    ]
+    raw = "|".join(parts)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _exact_ci_regex(value: str) -> Dict[str, str]:
@@ -57,13 +110,167 @@ def _user_scoped_fingerprint(base_fingerprint: str, user_id: Optional[str]) -> s
 
 class SearchCacheReuseService:
     """
-    Backend-only service that detects when a search query (keyword + location)
-    already has scraped leads in the database from previous searches (by any user)
-    and clones them into the requesting user's new search job for instant display.
+    Centralized backend-only Search Results Reuse & Intelligent Cache Engine.
+
+    1. Checks the indexed `search_cache` repository by normalized `search_fingerprint`
+       and enforces configurable TTL freshness (`SEARCH_CACHE_TTL_DAYS`).
+    2. Falls back to existing `search_jobs` + `leads` records (for searches created
+       before `search_cache` existed) and backfills `search_cache` automatically.
+    3. Coordinates in-flight locks so concurrent users searching the exact same
+       new query do not launch duplicate scraping browsers.
+    4. Clones reusable leads into the requesting user's `search_jobs` campaign
+       without exposing private data from other users.
     """
 
     def __init__(self):
         self.progress = Progress()
+
+    async def save_to_cache(
+        self,
+        job_id: str,
+        keyword: str,
+        area: str = "",
+        city: str = "",
+        state: str = "",
+        country: str = "",
+        provider: str = "Google Maps",
+        target_cap: str = "ALL",
+        status: str = "COMPLETED",
+        target_limit: int = 50,
+        source_exhausted: bool = False,
+    ) -> None:
+        """
+        Upserts completed/partial search results into the centralized `search_cache`
+        repository so subsequent users get instant O(1) fingerprint lookups.
+        """
+        db = get_db()
+        if db is None:
+            return
+
+        clean_kw = _clean_text(keyword)
+        if not clean_kw:
+            return
+
+        fp = build_search_fingerprint(
+            keyword=clean_kw,
+            area=area,
+            city=city,
+            state=state,
+            country=country,
+            provider=provider,
+            target_cap=target_cap,
+        )
+
+        try:
+            lead_docs = await db["leads"].find(
+                {"$or": [{"source_job_id": job_id}, {"job_id": job_id}]},
+                {"_id": 1},
+            ).to_list(length=5000)
+            lead_ids = [str(d["_id"]) for d in lead_docs if d.get("_id")]
+            leads_count = len(lead_ids)
+            if leads_count == 0:
+                return
+
+            now = datetime.now(timezone.utc)
+            ttl_days = get_cache_ttl_days()
+            expires_at = now + timedelta(days=ttl_days)
+
+            await db["search_cache"].update_one(
+                {"search_fingerprint": fp},
+                {
+                    "$set": {
+                        "search_fingerprint": fp,
+                        "keyword": clean_kw,
+                        "normalized_keyword": normalize_for_fingerprint(clean_kw),
+                        "area": _clean_text(area),
+                        "city": _clean_text(city),
+                        "state": _clean_text(state),
+                        "country": _clean_text(country),
+                        "provider": provider or "Google Maps",
+                        "target_cap": target_cap or "ALL",
+                        "source_job_id": job_id,
+                        "lead_ids": lead_ids,
+                        "leads_count": leads_count,
+                        "target_limit": int(target_limit or leads_count),
+                        "status": status,
+                        "is_complete": status == "COMPLETED" and not source_exhausted,
+                        "source_exhausted": bool(source_exhausted),
+                        "in_flight_job_id": None,
+                        "updated_at": now,
+                        "expires_at": expires_at,
+                    },
+                    "$setOnInsert": {
+                        "reuse_count": 0,
+                        "created_at": now,
+                    },
+                },
+                upsert=True,
+            )
+            logger.info(
+                f"[CACHE_REUSE] Saved {leads_count} leads to search_cache "
+                f"(fp={fp[:12]}..., status={status}, ttl={ttl_days}d)"
+            )
+        except Exception as exc:
+            logger.warning(f"[CACHE_REUSE] Failed to upsert search_cache for job {job_id}: {exc}")
+
+    async def acquire_inflight_lock(
+        self,
+        fingerprint: str,
+        job_id: str,
+    ) -> bool:
+        """
+        Attempts to mark this fingerprint as currently in-flight for `job_id`.
+        Returns True if acquired, False if another active job is already scraping it.
+        """
+        db = get_db()
+        if db is None:
+            return True
+        now = datetime.now(timezone.utc)
+        stale_cutoff = now - timedelta(minutes=15)
+        try:
+            existing = await db["search_cache"].find_one(
+                {"search_fingerprint": fingerprint},
+                {"in_flight_job_id": 1, "in_flight_at": 1},
+            )
+            if existing and existing.get("in_flight_job_id"):
+                in_flight_at = existing.get("in_flight_at")
+                if in_flight_at and in_flight_at.tzinfo is None:
+                    in_flight_at = in_flight_at.replace(tzinfo=timezone.utc)
+                if in_flight_at and in_flight_at > stale_cutoff and existing["in_flight_job_id"] != job_id:
+                    return False
+
+            await db["search_cache"].update_one(
+                {"search_fingerprint": fingerprint},
+                {
+                    "$set": {
+                        "in_flight_job_id": job_id,
+                        "in_flight_at": now,
+                        "updated_at": now,
+                    },
+                    "$setOnInsert": {
+                        "search_fingerprint": fingerprint,
+                        "reuse_count": 0,
+                        "created_at": now,
+                    },
+                },
+                upsert=True,
+            )
+            return True
+        except Exception:
+            return True
+
+    async def release_inflight_lock(self, fingerprint: str, job_id: str) -> None:
+        """Releases an in-flight lock held by `job_id`."""
+        db = get_db()
+        if db is None:
+            return
+        try:
+            await db["search_cache"].update_one(
+                {"search_fingerprint": fingerprint, "in_flight_job_id": job_id},
+                {"$set": {"in_flight_job_id": None}},
+            )
+        except Exception:
+            pass
 
     async def _find_matching_job_ids(
         self,
@@ -109,11 +316,58 @@ class SearchCacheReuseService:
         country: str,
         target_cap: str,
         limit: int,
-    ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        provider: str = "Google Maps",
+    ) -> Tuple[List[Dict[str, Any]], Optional[str], bool]:
         """
-        Gathers existing leads matching (keyword, location) across matching jobs
-        and direct lead records, deduplicated and capped at `limit`.
+        Gathers existing leads:
+        1. First checks centralized `search_cache` by normalized `search_fingerprint`
+           (respecting `expires_at` TTL freshness).
+        2. Falls back to existing `search_jobs` and `leads` records for legacy data.
+
+        Returns `(candidates, primary_source_job_id, from_cache_repo)`.
         """
+        fp = build_search_fingerprint(
+            keyword=keyword,
+            area=area,
+            city=city,
+            state=state,
+            country=country,
+            provider=provider,
+            target_cap=target_cap,
+        )
+        now = datetime.now(timezone.utc)
+
+        cache_entry = await db["search_cache"].find_one({"search_fingerprint": fp})
+        if cache_entry:
+            expires_at = cache_entry.get("expires_at")
+            if expires_at and expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            is_fresh = not expires_at or expires_at > now
+            cache_status = str(cache_entry.get("status") or "").upper()
+
+            if is_fresh and cache_status in ("COMPLETED", "PARTIALLY_COMPLETED"):
+                cached_lead_ids = cache_entry.get("lead_ids") or []
+                valid_oids = [ObjectId(lid) for lid in cached_lead_ids[:limit * 2] if ObjectId.is_valid(str(lid))]
+                raw_leads: List[Dict[str, Any]] = []
+                if valid_oids:
+                    raw_leads = await db["leads"].find({"_id": {"$in": valid_oids}}).to_list(len(valid_oids))
+                elif cache_entry.get("source_job_id"):
+                    sjid = cache_entry["source_job_id"]
+                    raw_leads = await db["leads"].find(
+                        {"$or": [{"source_job_id": sjid}, {"job_id": sjid}]}
+                    ).limit(limit * 2).to_list(limit * 2)
+
+                if raw_leads:
+                    await db["search_cache"].update_one(
+                        {"_id": cache_entry["_id"]},
+                        {"$inc": {"reuse_count": 1}, "$set": {"last_reused_at": now}},
+                    )
+                    return raw_leads[:limit], cache_entry.get("source_job_id"), True
+            elif not is_fresh:
+                logger.info(f"[CACHE_REUSE] Cache entry expired for fp={fp[:12]}...; will refresh via scraper.")
+                return [], None, False
+
+        # Fallback: inspect existing `search_jobs` + `leads` (for searches run prior to `search_cache`)
         matched_job_ids = await self._find_matching_job_ids(
             db, keyword=keyword, area=area, city=city, state=state, country=country
         )
@@ -124,7 +378,6 @@ class SearchCacheReuseService:
             or_branches.append({"source_job_id": {"$in": matched_job_ids}})
             or_branches.append({"job_id": {"$in": matched_job_ids}})
 
-        # Direct fallback query on leads collection in case older jobs lack exact metadata
         direct_match: Dict[str, Any] = {
             "$or": [
                 {"search_keyword": _exact_ci_regex(keyword)},
@@ -142,13 +395,13 @@ class SearchCacheReuseService:
         or_branches.append(direct_match)
 
         fetch_cap = max(limit * 3, 200)
-        cursor = (
-            db["leads"]
+        raw_leads = (
+            await db["leads"]
             .find({"$or": or_branches})
             .sort("created_at", -1)
             .limit(fetch_cap)
+            .to_list(fetch_cap)
         )
-        raw_leads = await cursor.to_list(fetch_cap)
 
         seen_urls: Set[str] = set()
         seen_phones: Set[str] = set()
@@ -163,7 +416,7 @@ class SearchCacheReuseService:
             url = (lead.get("google_maps_url") or "").strip()
             phone_digits = (lead.get("phone_digits") or "").strip()
             domain = (lead.get("normalized_domain") or "").strip().lower()
-            fp = (lead.get("fingerprint") or "").strip()
+            lead_fp = (lead.get("fingerprint") or "").strip()
 
             if url and url in seen_urls:
                 continue
@@ -171,7 +424,7 @@ class SearchCacheReuseService:
                 continue
             if domain and domain in seen_domains:
                 continue
-            if fp and fp in seen_fps:
+            if lead_fp and lead_fp in seen_fps:
                 continue
 
             if url:
@@ -180,14 +433,49 @@ class SearchCacheReuseService:
                 seen_phones.add(phone_digits)
             if domain:
                 seen_domains.add(domain)
-            if fp:
-                seen_fps.add(fp)
+            if lead_fp:
+                seen_fps.add(lead_fp)
 
             candidates.append(lead)
             if len(candidates) >= limit:
                 break
 
-        return candidates, primary_source_job_id
+        # Backfill `search_cache` for legacy data so future queries hit O(1) index
+        if candidates:
+            try:
+                ttl_days = get_cache_ttl_days()
+                await db["search_cache"].update_one(
+                    {"search_fingerprint": fp},
+                    {
+                        "$set": {
+                            "search_fingerprint": fp,
+                            "keyword": _clean_text(keyword),
+                            "normalized_keyword": normalize_for_fingerprint(keyword),
+                            "area": _clean_text(area),
+                            "city": _clean_text(city),
+                            "state": _clean_text(state),
+                            "country": _clean_text(country),
+                            "provider": provider or "Google Maps",
+                            "target_cap": target_cap or "ALL",
+                            "source_job_id": primary_source_job_id or candidates[0].get("source_job_id"),
+                            "lead_ids": [str(c["_id"]) for c in candidates if c.get("_id")],
+                            "leads_count": len(candidates),
+                            "target_limit": limit,
+                            "status": "COMPLETED" if len(candidates) >= limit else "PARTIALLY_COMPLETED",
+                            "is_complete": len(candidates) >= limit,
+                            "updated_at": now,
+                            "expires_at": now + timedelta(days=ttl_days),
+                            "last_reused_at": now,
+                        },
+                        "$inc": {"reuse_count": 1},
+                        "$setOnInsert": {"created_at": now},
+                    },
+                    upsert=True,
+                )
+            except Exception:
+                pass
+
+        return candidates, primary_source_job_id, False
 
     async def try_reuse_existing_results(
         self,
@@ -203,16 +491,10 @@ class SearchCacheReuseService:
         target_cap: str = "ALL",
     ) -> Dict[str, Any]:
         """
-        Checks if existing leads match the exact keyword and location.
-        If found, clones up to `limit` leads into the new job for `user_id`.
-
-        Returns:
-            {
-                "cache_hit": bool,
-                "full_hit": bool,      # True when cloned_count >= limit (no scraping needed)
-                "cloned_count": int,
-                "source_job_id": Optional[str],
-            }
+        Checks if existing leads match the normalized keyword and location.
+        If found (and fresh), clones up to `limit` leads into the new job for `user_id`.
+        If another concurrent request is currently scraping this exact fingerprint,
+        waits briefly for it to complete before deciding.
         """
         db = get_db()
         if db is None:
@@ -227,8 +509,42 @@ class SearchCacheReuseService:
         if not clean_kw:
             return {"cache_hit": False, "full_hit": False, "cloned_count": 0, "source_job_id": None}
 
+        search_fp = build_search_fingerprint(
+            keyword=clean_kw,
+            area=clean_area,
+            city=clean_city,
+            state=clean_state,
+            country=clean_country,
+            provider=provider,
+            target_cap=target_cap,
+        )
+
+        # If another worker is currently scraping this exact fingerprint, wait briefly
+        # (up to 10s) to see if it finishes so we can reuse instead of duplicate scraping.
         try:
-            candidates, source_job_id = await self._fetch_candidate_leads(
+            existing_entry = await db["search_cache"].find_one(
+                {"search_fingerprint": search_fp},
+                {"in_flight_job_id": 1, "in_flight_at": 1, "status": 1},
+            )
+            if (
+                existing_entry
+                and existing_entry.get("in_flight_job_id")
+                and existing_entry["in_flight_job_id"] != job_id
+                and existing_entry.get("status") not in ("COMPLETED", "PARTIALLY_COMPLETED")
+            ):
+                for _ in range(5):
+                    await asyncio.sleep(2)
+                    refreshed = await db["search_cache"].find_one(
+                        {"search_fingerprint": search_fp},
+                        {"status": 1, "in_flight_job_id": 1},
+                    )
+                    if refreshed and refreshed.get("status") in ("COMPLETED", "PARTIALLY_COMPLETED"):
+                        break
+        except Exception:
+            pass
+
+        try:
+            candidates, source_job_id, _ = await self._fetch_candidate_leads(
                 db=db,
                 keyword=clean_kw,
                 area=clean_area,
@@ -237,6 +553,7 @@ class SearchCacheReuseService:
                 country=clean_country,
                 target_cap=target_cap,
                 limit=limit,
+                provider=provider,
             )
         except Exception as exc:
             logger.warning(f"[CACHE_REUSE] Lookup failed for '{clean_kw}': {exc}")
@@ -280,6 +597,11 @@ class SearchCacheReuseService:
                         existing_user_phones.add(row["phone_digits"])
                     if row.get("fingerprint"):
                         existing_user_fps.add(row["fingerprint"])
+
+        def _base_fp(src: Dict[str, Any]) -> str:
+            return src.get("fingerprint") or hashlib.sha256(
+                f"{src.get('name', '')}|{src.get('address', '')}|{src.get('phone_digits', '')}".lower().encode("utf-8")
+            ).hexdigest()
 
         def _build_cloned_doc(src: Dict[str, Any], fp_value: str) -> Dict[str, Any]:
             return {
@@ -328,11 +650,6 @@ class SearchCacheReuseService:
                 "updated_at": now,
             }
 
-        def _base_fp(src: Dict[str, Any]) -> str:
-            return src.get("fingerprint") or hashlib.sha256(
-                f"{src.get('name', '')}|{src.get('address', '')}|{src.get('phone_digits', '')}".lower().encode("utf-8")
-            ).hexdigest()
-
         docs_to_insert: List[Dict[str, Any]] = []
         for src in candidates:
             scoped_fp = _user_scoped_fingerprint(_base_fp(src), user_id)
@@ -364,7 +681,6 @@ class SearchCacheReuseService:
         except BulkWriteError as bwe:
             inserted_count = int(bwe.details.get("nInserted", 0) or 0)
         except DuplicateKeyError:
-            # Fallback one-by-one insert if unique index collision occurs
             for doc in docs_to_insert:
                 try:
                     await db["leads"].insert_one(doc)
@@ -383,6 +699,7 @@ class SearchCacheReuseService:
             {
                 "$set": {
                     "cache_hit": True,
+                    "search_fingerprint": search_fp,
                     "cached_from_job_id": source_job_id,
                     "updated_at": now,
                 }
@@ -404,7 +721,6 @@ class SearchCacheReuseService:
                 target_reached=True,
                 source_exhausted=False,
             )
-            # Bill credits consistently for delivered leads
             from .service import SearchService
             await SearchService()._bill_saved_leads(job_id, user_id, inserted_count, keyword=clean_kw)
             logger.info(f"[CACHE_REUSE] Full instant cache hit for job={job_id}: {inserted_count}/{limit} leads.")
@@ -425,4 +741,5 @@ class SearchCacheReuseService:
             "full_hit": full_hit,
             "cloned_count": inserted_count,
             "source_job_id": source_job_id,
+            "search_fingerprint": search_fp,
         }

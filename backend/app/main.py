@@ -202,6 +202,10 @@ async def _startup_recovery(db):
         # Mark stale worker nodes as OFFLINE
         await db["worker_nodes"].update_many({}, {"$set": {"status": "OFFLINE"}})
 
+        # Recover interrupted search jobs (auto-resume enabled jobs resume seamlessly)
+        from app.services.search_engine.service import recover_interrupted_search_jobs
+        await recover_interrupted_search_jobs(db)
+
     except Exception as e:
         logger.error(f"Startup recovery error: {e}")
 

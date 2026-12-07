@@ -121,6 +121,65 @@ class SearchService:
                 saved=counters['saved'], limit=limit
             )
 
+    async def _claim_job_worker(self, job_id: str, worker_id: str) -> bool:
+        """Atomically claims a job for this worker so duplicate/concurrent workers cannot overlap."""
+        try:
+            from bson import ObjectId
+            from datetime import datetime, timezone
+            from app.db.database import get_db
+            db = get_db()
+            if db is None:
+                return True
+            lookup = ObjectId(job_id) if ObjectId.is_valid(str(job_id)) else job_id
+            res = await db["search_jobs"].find_one_and_update(
+                {
+                    "_id": lookup,
+                    "$or": [
+                        {"active_worker_id": {"$in": [None, ""]}},
+                        {"active_worker_id": {"$exists": False}},
+                        {"active_worker_id": worker_id},
+                    ],
+                },
+                {"$set": {"active_worker_id": worker_id, "worker_claimed_at": datetime.now(timezone.utc)}},
+            )
+            return res is not None
+        except Exception:
+            return True
+
+    async def _release_job_worker(self, job_id: str, worker_id: str) -> None:
+        """Releases the worker lock held on this job."""
+        try:
+            from bson import ObjectId
+            from app.db.database import get_db
+            db = get_db()
+            if db is None:
+                return
+            lookup = ObjectId(job_id) if ObjectId.is_valid(str(job_id)) else job_id
+            await db["search_jobs"].update_one(
+                {"_id": lookup, "active_worker_id": worker_id},
+                {"$set": {"active_worker_id": None}},
+            )
+        except Exception:
+            pass
+
+    async def _set_target_state(self, job_id: str, query_text: str, state: str) -> None:
+        """Persists per-target status (PENDING, PROCESSING, COMPLETED, FAILED, RETRYING)."""
+        try:
+            import hashlib
+            from bson import ObjectId
+            from app.db.database import get_db
+            db = get_db()
+            if db is None:
+                return
+            q_key = hashlib.md5(query_text.encode("utf-8")).hexdigest()[:12]
+            lookup = ObjectId(job_id) if ObjectId.is_valid(str(job_id)) else job_id
+            await db["search_jobs"].update_one(
+                {"_id": lookup},
+                {"$set": {f"target_states.{q_key}": {"query": query_text, "status": state}}},
+            )
+        except Exception:
+            pass
+
     async def _get_completed_queries(self, job_id: str) -> set:
         """Loads queries already completed in previous attempts of this job."""
         try:
@@ -220,24 +279,32 @@ class SearchService:
                 allow_from_terminal=True,
             )
 
-            await search_queue.enqueue(
-                self.execute_job,
-                job_id=job_id,
-                keyword=keyword,
-                area=area,
-                city=city,
-                state=state,
-                country=country,
-                limit=limit,
-                provider=provider,
-                user_id=user_id,
-                exhaustive=True,
-                grid_size=grid_size,
-                target_cap=target_cap,
-                auto_resume=True,
-                resume_attempt=next_attempt,
-            )
-            logger.info(f"[AUTO_RESUME] {msg}")
+            backoff_seconds = min(15, 3 * next_attempt)
+
+            async def _delayed_enqueue():
+                await asyncio.sleep(backoff_seconds)
+                if stop_registry.is_stopped(job_id):
+                    return
+                await search_queue.enqueue(
+                    self.execute_job,
+                    job_id=job_id,
+                    keyword=keyword,
+                    area=area,
+                    city=city,
+                    state=state,
+                    country=country,
+                    limit=limit,
+                    provider=provider,
+                    user_id=user_id,
+                    exhaustive=True,
+                    grid_size=grid_size,
+                    target_cap=target_cap,
+                    auto_resume=True,
+                    resume_attempt=next_attempt,
+                )
+
+            asyncio.create_task(_delayed_enqueue())
+            logger.info(f"[AUTO_RESUME] {msg} (backoff={backoff_seconds}s)")
             return True
         except Exception as exc:
             logger.warning(f"[AUTO_RESUME] Failed to schedule auto-resume for job {job_id}: {exc}")
@@ -275,6 +342,21 @@ class SearchService:
 
         It NEVER completes prematurely after just 60 leads.
         """
+        import uuid
+        from .cache_reuse import SearchCacheReuseService, build_search_fingerprint
+
+        worker_id = f"worker-{uuid.uuid4().hex[:10]}"
+        if not await self._claim_job_worker(job_id, worker_id):
+            logger.warning(f"[SERVICE] Job {job_id} is already claimed by another active worker; skipping duplicate execution.")
+            return
+
+        cache_service = SearchCacheReuseService()
+        search_fp = build_search_fingerprint(
+            keyword=keyword, area=area, city=city, state=state, country=country,
+            provider=provider or "Google Maps", target_cap=target_cap,
+        )
+        await cache_service.acquire_inflight_lock(search_fp, job_id)
+
         stop_registry.register(job_id)
         engine = None
         requested_provider = provider or "Google Maps"
@@ -381,6 +463,7 @@ class SearchService:
                         break
 
                 nav_message = f"Query {query_idx}/{total_queries}: {search_query} (Collected {counters['saved']}/{limit})"
+                await self._set_target_state(job_id, search_query, "PROCESSING")
                 await self.progress.update_status(job_id, "RUNNING", stage="OPENING_GOOGLE_MAPS", message=nav_message)
                 logger.info(f"[TARGET] Query {query_idx}/{total_queries}: {search_query} | Current Progress: {counters['saved']}/{limit}")
 
@@ -388,6 +471,7 @@ class SearchService:
                     await engine.navigate_to_maps(search_query)
                 except Exception as e:
                     logger.warning(f"Failed to navigate to Google Maps and load the results feed for '{search_query}': {e}")
+                    await self._set_target_state(job_id, search_query, "FAILED")
                     continue
 
                 self._raise_if_stopped(job_id)
@@ -515,6 +599,7 @@ class SearchService:
                 if target_reached or saturated_early:
                     break
 
+                await self._set_target_state(job_id, search_query, "COMPLETED")
                 await self._mark_query_completed(job_id, search_query)
 
                 if counters['saved'] > query_saved_before:
@@ -599,6 +684,20 @@ class SearchService:
                 source_exhausted=source_exhausted,
             )
             await self._bill_saved_leads(job_id, user_id, counters['saved'], keyword=keyword)
+            if counters['saved'] > 0:
+                await cache_service.save_to_cache(
+                    job_id=job_id,
+                    keyword=keyword,
+                    area=area,
+                    city=city,
+                    state=state,
+                    country=country,
+                    provider=requested_provider,
+                    target_cap=target_cap,
+                    status=final_status,
+                    target_limit=limit,
+                    source_exhausted=source_exhausted,
+                )
 
             await search_ws_manager.broadcast_stats(job_id, {
                 "status": final_status,
@@ -726,4 +825,99 @@ class SearchService:
         finally:
             if engine:
                 await engine.close()
+            await cache_service.release_inflight_lock(search_fp, job_id)
+            await self._release_job_worker(job_id, worker_id)
             stop_registry.unregister(job_id)
+
+
+async def recover_interrupted_search_jobs(db: Any) -> None:
+    """
+    Startup recovery for search_jobs interrupted by a server restart.
+    - Clears stale worker locks.
+    - Re-enqueues jobs with `auto_resume=True` (or `QUEUED`) so they continue
+      without repeating `completed_queries`.
+    - Transitions non-auto-resume interrupted `RUNNING` jobs to `PARTIALLY_COMPLETED`
+      (if leads were saved) or `FAILED` so they do not stay stuck forever.
+    """
+    if db is None:
+        return
+    try:
+        from datetime import datetime, timezone
+        from .queue import search_queue
+
+        stuck_jobs = await db["search_jobs"].find(
+            {"status": {"$in": ["RUNNING", "QUEUED"]}}
+        ).to_list(length=100)
+
+        if not stuck_jobs:
+            return
+
+        service = SearchService()
+        now = datetime.now(timezone.utc)
+        resumed_count = 0
+        finalized_count = 0
+
+        for job in stuck_jobs:
+            job_id = str(job["_id"])
+            await db["search_jobs"].update_one(
+                {"_id": job["_id"]},
+                {"$set": {"active_worker_id": None, "updated_at": now}},
+            )
+
+            should_resume = bool(job.get("auto_resume")) or job.get("status") == "QUEUED"
+            attempts = int(job.get("auto_resume_attempts", 0) or 0)
+            max_attempts = int(job.get("max_auto_resume_attempts", 3) or 3)
+
+            if should_resume and attempts <= max_attempts:
+                await db["search_jobs"].update_one(
+                    {"_id": job["_id"]},
+                    {
+                        "$set": {
+                            "status": "QUEUED",
+                            "current_stage": "STARTUP_RECOVERY",
+                            "current_step": "Server restarted — automatically resuming search...",
+                            "updated_at": now,
+                        }
+                    },
+                )
+                await search_queue.enqueue(
+                    service.execute_job,
+                    job_id=job_id,
+                    keyword=job.get("keyword", ""),
+                    area=job.get("area", ""),
+                    city=job.get("city", ""),
+                    state=job.get("state", ""),
+                    country=job.get("country", ""),
+                    limit=int(job.get("limit") or 50),
+                    provider=job.get("requested_provider") or job.get("provider") or "Google Maps",
+                    user_id=job.get("user_id"),
+                    exhaustive=bool(job.get("exhaustive") or attempts > 0),
+                    grid_size=int(job.get("grid_size", 3) or 3),
+                    target_cap=str(job.get("target_cap") or "ALL"),
+                    auto_resume=bool(job.get("auto_resume", False)),
+                    resume_attempt=max(1, attempts),
+                )
+                resumed_count += 1
+            else:
+                saved = await db["leads"].count_documents({"source_job_id": job_id})
+                new_status = "PARTIALLY_COMPLETED" if saved > 0 else "FAILED"
+                await db["search_jobs"].update_one(
+                    {"_id": job["_id"]},
+                    {
+                        "$set": {
+                            "status": new_status,
+                            "current_step": "Interrupted by server restart — click Resume Search to continue.",
+                            "completed_leads": saved,
+                            "actual_collected": saved,
+                            "completed_at": now,
+                            "updated_at": now,
+                        }
+                    },
+                )
+                finalized_count += 1
+
+        logger.info(
+            f"[STARTUP_RECOVERY] Search jobs: resumed={resumed_count}, finalized={finalized_count}"
+        )
+    except Exception as exc:
+        logger.error(f"[STARTUP_RECOVERY] Failed to recover search jobs: {exc}")

@@ -1273,6 +1273,11 @@ export default function SearchHistoryPage() {
                                 {sourceMeta.providerLabel}
                               </span>
                             )}
+                            {!isMerged && job?.cache_hit && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-cyan-50 text-cyan-700 border border-cyan-200/80">
+                                Instant Cache
+                              </span>
+                            )}
                             {!isMerged && job?.campaign_name && (
                               <Link
                                 href="/dashboard/campaigns"
@@ -1515,6 +1520,11 @@ export default function SearchHistoryPage() {
                             {sourceMeta.providerLabel && sourceMeta.key === 'manual' && (
                               <span className="text-[10px] text-slate-400 capitalize">
                                 {sourceMeta.providerLabel}
+                              </span>
+                            )}
+                            {!isMerged && job?.cache_hit && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9.5px] font-semibold bg-cyan-50 text-cyan-700 border border-cyan-200/80">
+                                Instant Cache
                               </span>
                             )}
                           </div>

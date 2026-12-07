@@ -35,3 +35,4 @@ python-docx
 xlsxwriter
 pyautogui
 pyperclip
+langcodes[data]

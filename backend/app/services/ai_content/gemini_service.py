@@ -594,40 +594,50 @@ class GeminiBrowserService:
         ).strip()
         return cleaned or user_query.strip()
 
-    _LANGUAGE_CODES: Dict[str, str] = {
-        "gujarati": "gu", "gujrati": "gu", "ગુજરાતી": "gu",
-        "hindi": "hi", "हिन्दी": "hi", "हिंदी": "hi",
-        "marathi": "mr", "मराठी": "mr",
-        "tamil": "ta", "தமிழ்": "ta",
-        "telugu": "te", "తెలుగు": "te",
-        "kannada": "kn", "ಕನ್ನಡ": "kn",
-        "bengali": "bn", "bangla": "bn", "বাংলা": "bn",
-        "punjabi": "pa", "ਪੰਜਾਬੀ": "pa",
-        "malayalam": "ml", "മലയാളം": "ml",
-        "urdu": "ur", "اردو": "ur",
-        "spanish": "es", "español": "es",
-        "french": "fr", "français": "fr",
-        "german": "de", "deutsch": "de",
-        "arabic": "ar", "العربية": "ar",
-        "portuguese": "pt", "português": "pt",
-        "italian": "it", "italiano": "it",
-        "japanese": "ja", "日本語": "ja",
-        "korean": "ko", "한국어": "ko",
-        "chinese": "zh-CN", "mandarin": "zh-CN",
-        "russian": "ru", "русский": "ru",
-        "turkish": "tr", "türkçe": "tr",
-        "indonesian": "id", "dutch": "nl", "english": "en",
-    }
-
     @classmethod
     def _detect_requested_language(cls, user_query: str) -> Optional[str]:
-        """Detects if the user requested output/translation in a specific language."""
-        q = (user_query or "").strip().lower()
+        """
+        Dynamically detects a requested target language from the prompt using
+        CLDR/ISO-639 lookup (`langcodes` + `locale.locale_alias` fallback) with
+        zero hardcoded language lists.
+        """
+        q = (user_query or "").strip()
         if not q:
             return None
-        for lang_name, code in cls._LANGUAGE_CODES.items():
-            if re.search(rf"(?:^|\b|\s){re.escape(lang_name)}(?:\b|\s|$)", q):
-                return code
+
+        candidates = []
+        # Match explicit language contexts: "in Gujarati", "to Hindi", "into Spanish", "Gujarati me", "Marathi language"
+        for m in re.finditer(r"(?:\bin|\binto|\bto)\s+([A-Za-z\u0080-\uFFFF]{4,})", q, flags=re.IGNORECASE):
+            candidates.append(m.group(1))
+        for m in re.finditer(r"([A-Za-z\u0080-\uFFFF]{4,})\s+(?:language|me|mai|mein|version|script)\b", q, flags=re.IGNORECASE):
+            candidates.append(m.group(1))
+
+        # Also check last word if user just typed e.g. "Gujarati" or "ગુજરાતી"
+        tokens = re.findall(r"[A-Za-z\u0080-\uFFFF]{4,}", q)
+        if len(tokens) == 1:
+            candidates.append(tokens[0])
+
+        if not candidates:
+            return None
+
+        import locale
+        for raw_cand in candidates:
+            cand = raw_cand.strip()
+            # 1. Dynamic lookup via langcodes (CLDR database of all world languages)
+            try:
+                import langcodes
+                lang_obj = langcodes.find(cand)
+                code = (lang_obj.language or "").strip()
+                if len(code) == 2 and code.isalpha():
+                    return code
+            except Exception:
+                pass
+
+            # 2. Stdlib locale_alias fallback
+            alias = locale.locale_alias.get(cand.lower())
+            if alias and len(alias) >= 2 and alias[:2].isalpha():
+                return alias[:2].lower()
+
         return None
 
     async def _translate_text(self, text: str, target_lang: str) -> str:

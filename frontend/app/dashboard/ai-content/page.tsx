@@ -47,7 +47,7 @@ async function runContentJob(
   let lastPollErr: unknown = null;
 
   while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await new Promise((resolve) => setTimeout(resolve, 500));
     try {
       const statusRes = await api.get<{
         job_id: string;

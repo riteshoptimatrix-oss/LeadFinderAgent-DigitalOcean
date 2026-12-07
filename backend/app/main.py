@@ -273,6 +273,17 @@ async def lifespan(app: FastAPI):
         wa_ai_cloud_worker = WAAICloudWorker(db)
         supervisor.register("wa_ai_cloud_queue", wa_ai_cloud_worker, factory=lambda d=db: WAAICloudWorker(d))
 
+        # Pre-warm Playwright browser for AI Content Generator in background
+        async def _prewarm_ai_content_browser():
+            try:
+                from app.services.ai_content.gemini_service import gemini_service
+                await gemini_service.start_session(headless=True)
+                logger.info("[STARTUP] AI Content Playwright browser pre-warmed.")
+            except Exception as exc:
+                logger.warning(f"[STARTUP] AI Content browser pre-warm skipped: {exc}")
+
+        asyncio.create_task(_prewarm_ai_content_browser())
+
         email_ai_worker = EmailAIQueueWorker(db)
         supervisor.register("email_ai_queue", email_ai_worker, factory=lambda d=db: EmailAIQueueWorker(d))
 

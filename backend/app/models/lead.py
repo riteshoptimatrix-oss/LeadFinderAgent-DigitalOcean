@@ -139,6 +139,9 @@ def _phone_digits(value: Any) -> Optional[str]:
     s = str(value).strip()
     if not s or s.lower() in _PLACEHOLDER_VALUES:
         return None
+    from app.services.phone_resolution_service import is_plausible_phone_string
+    if not is_plausible_phone_string(s):
+        return None
     digits = re.sub(r"[^\d]", "", s)
     if not digits:
         return None

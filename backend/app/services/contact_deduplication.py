@@ -152,6 +152,10 @@ def normalize_phone(value: Any, default_country: Any = None) -> Optional[str]:
     if not raw:
         return None
 
+    from app.services.phone_resolution_service import is_plausible_phone_string
+    if not is_plausible_phone_string(raw):
+        return None
+
     clean = _PHONE_CLEAN_RE.sub("", raw)
     if not clean:
         return None

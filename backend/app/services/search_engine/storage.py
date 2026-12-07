@@ -70,9 +70,10 @@ def _collect_phones(data: dict):
             raw.extend(_extract_phone_values(v))
     seen = set()
     unique = []
+    from app.services.phone_resolution_service import is_plausible_phone_string
     for v in raw:
         s = str(v).strip()
-        if not s or s.lower() in _PHONE_PLACEHOLDERS:
+        if not s or s.lower() in _PHONE_PLACEHOLDERS or not is_plausible_phone_string(s):
             continue
         digits = re.sub(r"\D", "", s)
         if not digits:
@@ -305,8 +306,10 @@ class Storage:
                 "normalized_domain": normalized_domain,
                 "phone": phone,
                 "phones": phones,
-                "phone_number": data.get("phone"),
-                "phone_digits": data.get("phone_digits") or phone_digits,
+                "phone_number": phone,
+                "phone_digits": phone_digits,
+                "phone_status": "VALID" if phone else "Phone Missing",
+                "phone_verified_by_system": bool(phone),
                 "address": address,
                 "state": state,
                 "city": city,
@@ -362,6 +365,11 @@ class Storage:
             insert_res = await db["leads"].insert_one(lead_doc)
             if not getattr(insert_res, "acknowledged", False):
                 return "ERROR"
+
+            if not phone and data.get("website"):
+                import asyncio
+                from app.services.phone_resolution_service import schedule_phone_resolution_for_lead
+                asyncio.create_task(schedule_phone_resolution_for_lead(insert_res.inserted_id))
 
             # Attach persisted identity back onto raw_data so downstream WS broadcasts match DB records
             raw_data["_id"] = str(insert_res.inserted_id)

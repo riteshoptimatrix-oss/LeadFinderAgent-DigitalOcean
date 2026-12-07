@@ -284,6 +284,21 @@ async def lifespan(app: FastAPI):
 
         asyncio.create_task(_prewarm_ai_content_browser())
 
+        # Background phone validation & website discovery for existing leads
+        async def _background_phone_resolution_loop():
+            await asyncio.sleep(5)
+            from app.services.phone_resolution_service import phone_resolution_service
+            while True:
+                try:
+                    await phone_resolution_service.process_existing_leads_batch(
+                        db, batch_size=50, max_batches=5, concurrency=5
+                    )
+                except Exception as exc:
+                    logger.warning(f"[PHONE_RESOLUTION] Background batch error: {exc}")
+                await asyncio.sleep(1800)
+
+        asyncio.create_task(_background_phone_resolution_loop())
+
         email_ai_worker = EmailAIQueueWorker(db)
         supervisor.register("email_ai_queue", email_ai_worker, factory=lambda d=db: EmailAIQueueWorker(d))
 

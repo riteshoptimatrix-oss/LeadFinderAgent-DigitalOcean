@@ -1496,6 +1496,23 @@ async def create_lead(
     lead_dict["user_id"] = current_user.id
     lead_dict["created_at"] = datetime.utcnow()
     lead_dict["updated_at"] = datetime.utcnow()
+
+    from app.services.phone_resolution_service import validate_and_clean_phone, schedule_phone_resolution_for_lead
+    raw_phone = lead_dict.get("phone") or lead_dict.get("primary_phone")
+    cleaned_phone = validate_and_clean_phone(raw_phone, default_country=lead_dict.get("country"))
+    if cleaned_phone:
+        lead_dict["phone"] = cleaned_phone
+        lead_dict["primary_phone"] = cleaned_phone
+        lead_dict["phone_digits"] = re.sub(r"\D", "", cleaned_phone)
+        lead_dict["phone_status"] = "VALID"
+        lead_dict["phone_verified_by_system"] = True
+    else:
+        lead_dict["phone"] = None
+        lead_dict["primary_phone"] = None
+        lead_dict["phone_digits"] = None
+        lead_dict["phone_status"] = "Phone Missing"
+        lead_dict["phone_verified_by_system"] = False
+
     if "ai_analysis" not in lead_dict:
         lead_dict["ai_analysis"] = {
             "analysis_status": "not_analyzed",
@@ -1504,8 +1521,29 @@ async def create_lead(
         }
     result = await db["leads"].insert_one(lead_dict)
     lead_dict["_id"] = str(result.inserted_id)
+
+    if not cleaned_phone and lead_dict.get("website"):
+        asyncio.create_task(schedule_phone_resolution_for_lead(result.inserted_id))
+
     resp, _ = build_lead_response(lead_dict, logger=logger)
     return resp
+
+
+@router.post("/resolve-missing-phones")
+async def resolve_missing_phones_batch(
+    batch_size: int = 50,
+    max_batches: int = 3,
+    current_user: UserInDB = Depends(get_current_user),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+):
+    """Triggers automatic phone validation & website discovery for existing leads."""
+    from app.services.phone_resolution_service import phone_resolution_service
+    stats = await phone_resolution_service.process_existing_leads_batch(
+        db,
+        batch_size=max(1, min(200, batch_size)),
+        max_batches=max(1, min(20, max_batches)),
+    )
+    return {"success": True, "stats": stats}
 
 @router.post("/bulk-delete")
 async def bulk_delete(

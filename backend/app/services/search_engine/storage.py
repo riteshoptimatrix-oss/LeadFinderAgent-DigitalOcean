@@ -146,9 +146,11 @@ class Storage:
             
         return normalized
 
-    def _generate_fingerprint(self, data: dict) -> str:
-        """Generates a stable SHA-256 fingerprint based on core identity fields."""
+    def _generate_fingerprint(self, data: dict, user_id: Optional[str] = None) -> str:
+        """Generates a stable user-scoped SHA-256 fingerprint based on core identity fields."""
         core_string = f"{data.get('name', '')}|{data.get('address', '')}|{data.get('phone_digits', '')}".lower()
+        if user_id:
+            core_string = f"{user_id}|{core_string}"
         return hashlib.sha256(core_string.encode('utf-8')).hexdigest()
 
     def classify_business_cap(self, data: dict) -> str:
@@ -198,7 +200,7 @@ class Storage:
             
         try:
             data = self._normalize_data(raw_data)
-            fingerprint = self._generate_fingerprint(data)
+            fingerprint = self._generate_fingerprint(data, user_id=user_id)
 
             # Business Scale / Cap Classification & Filtering
             business_cap = self.classify_business_cap(data)

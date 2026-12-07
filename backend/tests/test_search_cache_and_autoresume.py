@@ -57,6 +57,9 @@ class _InMemoryCollection:
                 if "$nin" in v:
                     if val in v["$nin"]:
                         return False
+                if "$gt" in v:
+                    if val is None or not (val > v["$gt"]):
+                        return False
                 if "$exists" in v:
                     exists = k in doc
                     if exists != v["$exists"]:
@@ -332,6 +335,14 @@ class TestSearchCacheAndAutoResume(unittest.IsolatedAsyncioTestCase):
         doc2 = await db["search_jobs"].find_one({"_id": j2})
         self.assertEqual(doc1["status"], "QUEUED")
         self.assertEqual(doc2["status"], "FAILED")
+
+    def test_user_scoped_storage_fingerprint_prevents_cross_user_duplicates(self):
+        from app.services.search_engine.storage import Storage
+        s = Storage()
+        data = {"name": "Kutch Travels", "address": "Bhuj", "phone_digits": "919876543210"}
+        fp_a = s._generate_fingerprint(data, user_id="user_a")
+        fp_b = s._generate_fingerprint(data, user_id="user_b")
+        self.assertNotEqual(fp_a, fp_b)
 
 
 if __name__ == "__main__":

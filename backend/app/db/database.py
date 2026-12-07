@@ -367,11 +367,14 @@ async def connect_to_mongo():
         await db_instance.db["leads"].create_index([("normalized_name", pymongo.ASCENDING), ("city", pymongo.ASCENDING)], sparse=True)
         await db_instance.db["search_jobs"].create_index([("user_id", pymongo.ASCENDING), ("created_at", pymongo.DESCENDING)])
 
-        # Phase 4 Indexes
+        # Phase 4 Indexes: per-user deduplication uses (user_id, fingerprint), so drop any legacy global unique index on fingerprint
         try:
-            await db_instance.db["leads"].create_index([("fingerprint", pymongo.ASCENDING)], unique=True)
+            idx_info = await db_instance.db["leads"].index_information()
+            if idx_info.get("fingerprint_1", {}).get("unique"):
+                await db_instance.db["leads"].drop_index("fingerprint_1")
+            await db_instance.db["leads"].create_index([("fingerprint", pymongo.ASCENDING)])
         except Exception:
-            pass # ignore unique collision if existing duplicates exist in DB
+            pass
         await db_instance.db["leads"].create_index([("location.address", pymongo.ASCENDING)])
         await db_instance.db["leads"].create_index([("contact.website", pymongo.ASCENDING)])
         await db_instance.db["leads"].create_index([("contact.phone", pymongo.ASCENDING)])

@@ -284,7 +284,10 @@ class SearchCacheReuseService:
         """Find previously completed/partial search jobs matching the exact keyword and location."""
         job_query: Dict[str, Any] = {
             "keyword": _exact_ci_regex(keyword),
-            "status": {"$in": ["COMPLETED", "PARTIALLY_COMPLETED"]},
+            "$or": [
+                {"status": {"$in": ["COMPLETED", "PARTIALLY_COMPLETED"]}},
+                {"status": "STOPPED", "completed_leads": {"$gt": 0}},
+            ],
         }
         if country:
             job_query["country"] = _exact_ci_regex(country)
@@ -295,7 +298,9 @@ class SearchCacheReuseService:
         if area:
             job_query["area"] = _exact_ci_regex(area)
         else:
-            job_query["$or"] = [{"area": {"$in": [None, ""]}}, {"area": {"$exists": False}}]
+            job_query["$and"] = [
+                {"$or": [{"area": {"$in": [None, ""]}}, {"area": {"$exists": False}}]}
+            ]
 
         jobs = (
             await db["search_jobs"]

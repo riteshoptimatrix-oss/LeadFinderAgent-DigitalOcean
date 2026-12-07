@@ -27,8 +27,11 @@ import {
   Layers,
   Sparkles,
   Users,
+  Target,
 } from 'lucide-react';
 import Link from 'next/link';
+
+const DAILY_LEAD_TARGET = 500;
 
 type NormalizedStatusKey =
   | 'COMPLETED'
@@ -297,10 +300,12 @@ export default function SearchHistoryPage() {
     },
     refetchInterval: (query) => {
       const list = (query.state.data as any)?.data || [];
-      return list.some((j: any) => ['RUNNING', 'QUEUED', 'PENDING'].includes(String(j?.status || '').toUpperCase()))
-        ? 5000
-        : false;
+      const hasActive = list.some((j: any) =>
+        ['RUNNING', 'QUEUED', 'PENDING', 'PROCESSING'].includes(String(j?.status || '').toUpperCase())
+      );
+      return hasActive ? 5000 : 15000;
     },
+    refetchOnWindowFocus: true,
   });
 
   // Fetch summary counts from existing endpoint without inventing statistics
@@ -318,6 +323,8 @@ export default function SearchHistoryPage() {
       });
       return res.data;
     },
+    refetchInterval: 15000,
+    refetchOnWindowFocus: true,
   });
 
   const summaryStats = useMemo(() => {
@@ -397,8 +404,6 @@ export default function SearchHistoryPage() {
       const primaryJob = sortedGroupJobs[0];
       const jobIds = sortedGroupJobs.map((j) => getJobId(j)).filter(Boolean);
       const totalCollected = sortedGroupJobs.reduce((sum, j) => sum + getCollectedCount(j), 0);
-      const targets = sortedGroupJobs.map((j) => getTargetCount(j)).filter((t): t is number => t !== null);
-      const totalTarget = targets.length > 0 ? targets.reduce((sum, t) => sum + t, 0) : null;
       const totalDuplicates = sortedGroupJobs.reduce((sum, j) => sum + Number(j?.duplicates_removed || 0), 0);
 
       const firstParsed = parseSafeDate(primaryJob?.started_at || primaryJob?.created_at);
@@ -451,7 +456,6 @@ export default function SearchHistoryPage() {
         searchCount: sortedGroupJobs.length,
         primaryJob,
         totalCollected,
-        totalTarget,
         totalDuplicates,
         statusMeta: combinedStatusMeta,
         sourceMeta: combinedSourceMeta,
@@ -483,6 +487,51 @@ export default function SearchHistoryPage() {
   const jobs = useMemo(() => {
     return mergedDateGroups.slice(page * pageSize, (page + 1) * pageSize);
   }, [mergedDateGroups, page, pageSize]);
+
+  const todayLeadProgress = useMemo(() => {
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate()
+    ).padStart(2, '0')}`;
+
+    const hasFiltersBesidesSource =
+      Boolean(keyword.trim()) ||
+      status !== 'ALL' ||
+      Boolean(campaignId.trim()) ||
+      Boolean(dateFrom) ||
+      Boolean(dateTo);
+
+    // Prefer live WebSocket-updated rawJobs when no extra filters hide today's jobs
+    const sourceJobs: any[] = !hasFiltersBesidesSource
+      ? rawJobs
+      : summaryData?.data || [];
+
+    const collectedToday = sourceJobs.reduce((sum, job) => {
+      const rawTs = job?.started_at || job?.created_at;
+      const parsed = rawTs ? parseSafeDate(rawTs) : null;
+      if (!parsed || Number.isNaN(parsed.getTime())) return sum;
+      const jobKey = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(
+        parsed.getDate()
+      ).padStart(2, '0')}`;
+      return jobKey === todayKey ? sum + getCollectedCount(job) : sum;
+    }, 0);
+
+    const percentage = Math.min(100, Math.round((collectedToday / DAILY_LEAD_TARGET) * 100));
+    const achieved = collectedToday >= DAILY_LEAD_TARGET;
+    const remaining = Math.max(0, DAILY_LEAD_TARGET - collectedToday);
+
+    return {
+      collectedToday,
+      percentage,
+      achieved,
+      remaining,
+      dateLabel: now.toLocaleDateString('en-US', {
+        month: 'short',
+        day: '2-digit',
+        year: 'numeric',
+      }),
+    };
+  }, [rawJobs, summaryData, keyword, status, campaignId, dateFrom, dateTo]);
 
   const activeSelectedDateGroup = useMemo(() => {
     if (!selectedDateGroupKey) return null;
@@ -642,6 +691,8 @@ export default function SearchHistoryPage() {
     status,
     leadSource,
     campaignId,
+    dateFrom,
+    dateTo,
     sortBy,
     sortOrder,
     needsClientSideFilter,
@@ -817,6 +868,94 @@ export default function SearchHistoryPage() {
           </Link>
         </div>
       </div>
+
+      {/* Today's Daily Lead Progress */}
+      <section
+        aria-labelledby="daily-lead-target-heading"
+        className="bg-white border border-slate-200/70 rounded-2xl p-5 sm:p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)]"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-3.5">
+            <div
+              className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${
+                todayLeadProgress.achieved
+                  ? 'bg-emerald-50 border-emerald-100 text-emerald-600'
+                  : 'bg-blue-50 border-blue-100 text-blue-600'
+              }`}
+            >
+              {todayLeadProgress.achieved ? (
+                <CheckCircle2 className="w-5 h-5" />
+              ) : (
+                <Target className="w-5 h-5" />
+              )}
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2
+                  id="daily-lead-target-heading"
+                  className="text-sm font-bold text-slate-900"
+                >
+                  Today&apos;s Daily Lead Target
+                </h2>
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600">
+                  {todayLeadProgress.dateLabel}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {todayLeadProgress.achieved
+                  ? 'Daily goal of 500 leads has been achieved.'
+                  : `${todayLeadProgress.remaining} more ${
+                      todayLeadProgress.remaining === 1 ? 'lead' : 'leads'
+                    } needed to reach today's 500-lead goal.`}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between sm:justify-end gap-3">
+            <div className="text-left sm:text-right tabular-nums">
+              <span className="text-2xl sm:text-3xl font-bold text-slate-900">
+                {todayLeadProgress.collectedToday}
+              </span>
+              <span className="text-sm sm:text-base font-medium text-slate-500">
+                {' '}
+                / {DAILY_LEAD_TARGET} Leads
+              </span>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border shrink-0 ${
+                todayLeadProgress.achieved
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                  : 'bg-blue-50 text-blue-700 border-blue-200/80'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  todayLeadProgress.achieved ? 'bg-emerald-500' : 'bg-blue-500'
+                }`}
+              />
+              {todayLeadProgress.achieved
+                ? 'Target Achieved'
+                : `${todayLeadProgress.percentage}%`}
+            </span>
+          </div>
+        </div>
+
+        <div
+          role="progressbar"
+          aria-valuenow={Math.min(todayLeadProgress.collectedToday, DAILY_LEAD_TARGET)}
+          aria-valuemin={0}
+          aria-valuemax={DAILY_LEAD_TARGET}
+          aria-label="Today's daily lead generation progress"
+          className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden mt-4"
+        >
+          <div
+            className={`h-full rounded-full transition-all duration-500 ${
+              todayLeadProgress.achieved ? 'bg-emerald-500' : 'bg-blue-600'
+            }`}
+            style={{ width: `${todayLeadProgress.percentage}%` }}
+          />
+        </div>
+      </section>
 
       {/* Summary KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -1124,7 +1263,7 @@ export default function SearchHistoryPage() {
               <table className="w-full text-left text-sm text-slate-600">
                 <thead className="text-[11px] font-bold text-slate-400 uppercase tracking-wider bg-slate-50/70 border-b border-slate-100">
                   <tr>
-                    <th className="w-12 px-5 py-3.5">
+                    <th scope="col" className="w-12 px-5 py-3.5">
                       <button
                         type="button"
                         onClick={handleSelectAll}
@@ -1139,32 +1278,36 @@ export default function SearchHistoryPage() {
                       </button>
                     </th>
                     <th
+                      scope="col"
                       className="min-w-[210px] px-4 py-3.5 cursor-pointer hover:text-slate-700"
                       onClick={() => handleSort('keyword')}
                     >
                       Search Name {sortBy === 'keyword' && (sortOrder === 1 ? '↑' : '↓')}
                     </th>
-                    <th className="min-w-[180px] px-4 py-3.5">Keyword / Location</th>
-                    <th className="w-40 px-4 py-3.5">Source</th>
+                    <th scope="col" className="min-w-[180px] px-4 py-3.5">Keyword / Location</th>
+                    <th scope="col" className="w-40 px-4 py-3.5">Source</th>
                     <th
+                      scope="col"
                       className="w-36 px-4 py-3.5 cursor-pointer hover:text-slate-700"
                       onClick={() => handleSort('status')}
                     >
                       Status {sortBy === 'status' && (sortOrder === 1 ? '↑' : '↓')}
                     </th>
                     <th
-                      className="w-36 px-4 py-3.5 cursor-pointer hover:text-slate-700"
+                      scope="col"
+                      className="w-44 px-4 py-3.5 cursor-pointer hover:text-slate-700"
                       onClick={() => handleSort('total_leads')}
                     >
-                      Collected / Target {sortBy === 'total_leads' && (sortOrder === 1 ? '↑' : '↓')}
+                      Daily Progress {sortBy === 'total_leads' && (sortOrder === 1 ? '↑' : '↓')}
                     </th>
                     <th
+                      scope="col"
                       className="min-w-[175px] px-4 py-3.5 cursor-pointer hover:text-slate-700"
                       onClick={() => handleSort('started_at')}
                     >
                       Started At {sortBy === 'started_at' && (sortOrder === 1 ? '↑' : '↓')}
                     </th>
-                    <th className="w-32 px-5 py-3.5 text-right">Actions</th>
+                    <th scope="col" className="w-32 px-5 py-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1179,7 +1322,6 @@ export default function SearchHistoryPage() {
                     const statusMeta = group.statusMeta;
                     const sourceMeta = group.sourceMeta;
                     const collected = group.totalCollected;
-                    const target = group.totalTarget;
                     const totalDuplicates = group.totalDuplicates;
                     const startedAt = isMerged
                       ? group.dateLabel
@@ -1303,30 +1445,34 @@ export default function SearchHistoryPage() {
                         <td className="px-4 py-4 whitespace-nowrap align-middle tabular-nums">
                           <div className="text-[13px]">
                             <span className="font-bold text-slate-900">{collected}</span>
-                            <span className="text-slate-400"> / {target ?? '—'}</span>
+                            <span className="text-slate-500"> / {DAILY_LEAD_TARGET} Leads</span>
                             {totalDuplicates > 0 && (
                               <span className="text-[10px] text-amber-600 ml-1.5 font-medium">
                                 ({totalDuplicates} dups)
                               </span>
                             )}
                           </div>
-                          {target !== null && target > 0 && (
-                            <div className="w-24 h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1.5">
-                              <div
-                                className={`h-full rounded-full transition-all ${statusMeta.key === 'COMPLETED'
-                                    ? 'bg-emerald-500'
-                                    : statusMeta.key === 'PARTIAL'
-                                      ? 'bg-amber-500'
-                                      : statusMeta.key === 'FAILED'
-                                        ? 'bg-rose-500'
-                                        : 'bg-blue-500'
-                                  }`}
-                                style={{
-                                  width: `${Math.min(100, Math.round((collected / target) * 100))}%`,
-                                }}
-                              />
-                            </div>
-                          )}
+                          <div
+                            role="progressbar"
+                            aria-valuenow={Math.min(collected, DAILY_LEAD_TARGET)}
+                            aria-valuemin={0}
+                            aria-valuemax={DAILY_LEAD_TARGET}
+                            aria-label={`${collected} of ${DAILY_LEAD_TARGET} daily leads generated`}
+                            className="w-28 h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1.5"
+                          >
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                collected >= DAILY_LEAD_TARGET
+                                  ? 'bg-emerald-500'
+                                  : statusMeta.key === 'FAILED'
+                                    ? 'bg-rose-500'
+                                    : 'bg-blue-500'
+                              }`}
+                              style={{
+                                width: `${Math.min(100, Math.round((collected / DAILY_LEAD_TARGET) * 100))}%`,
+                              }}
+                            />
+                          </div>
                         </td>
 
                         <td className="px-4 py-4 whitespace-nowrap align-middle">
@@ -1443,7 +1589,6 @@ export default function SearchHistoryPage() {
                 const statusMeta = group.statusMeta;
                 const sourceMeta = group.sourceMeta;
                 const collected = group.totalCollected;
-                const target = group.totalTarget;
                 const totalDuplicates = group.totalDuplicates;
                 const startedAt = isMerged
                   ? group.dateLabel
@@ -1541,16 +1686,39 @@ export default function SearchHistoryPage() {
 
                     <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50/80 rounded-xl p-3 border border-slate-100">
                       <div className="col-span-2">
-                        <span className="text-slate-400 block">Collected / Target</span>
-                        <span className="font-bold text-slate-900 tabular-nums">
-                          {collected}
-                        </span>
-                        <span className="text-slate-400 tabular-nums"> / {target ?? '—'}</span>
-                        {totalDuplicates > 0 && (
-                          <span className="text-[10px] text-amber-600 ml-1.5 font-medium">
-                            ({totalDuplicates} dups)
+                        <span className="text-slate-400 block">Daily Progress</span>
+                        <div className="mt-0.5 flex items-baseline gap-1.5 flex-wrap">
+                          <span className="font-bold text-slate-900 tabular-nums">
+                            {collected}
                           </span>
-                        )}
+                          <span className="text-slate-500 tabular-nums">/ {DAILY_LEAD_TARGET} Leads</span>
+                          {totalDuplicates > 0 && (
+                            <span className="text-[10px] text-amber-600 font-medium">
+                              ({totalDuplicates} dups)
+                            </span>
+                          )}
+                        </div>
+                        <div
+                          role="progressbar"
+                          aria-valuenow={Math.min(collected, DAILY_LEAD_TARGET)}
+                          aria-valuemin={0}
+                          aria-valuemax={DAILY_LEAD_TARGET}
+                          aria-label={`${collected} of ${DAILY_LEAD_TARGET} daily leads generated`}
+                          className="w-full h-1.5 bg-slate-200/80 rounded-full overflow-hidden mt-2"
+                        >
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              collected >= DAILY_LEAD_TARGET
+                                ? 'bg-emerald-500'
+                                : statusMeta.key === 'FAILED'
+                                  ? 'bg-rose-500'
+                                  : 'bg-blue-500'
+                            }`}
+                            style={{
+                              width: `${Math.min(100, Math.round((collected / DAILY_LEAD_TARGET) * 100))}%`,
+                            }}
+                          />
+                        </div>
                       </div>
                       <div className="col-span-2 pt-1 border-t border-slate-200/60">
                         <span className="text-slate-400">Date: </span>
@@ -1650,7 +1818,7 @@ export default function SearchHistoryPage() {
           onClick={() => setSelectedDateGroupKey(null)}
           role="dialog"
           aria-modal="true"
-          aria-label={`Search records for ${activeSelectedDateGroup.dateLabel}`}
+          aria-labelledby="date-group-modal-title"
         >
           <div
             className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden"
@@ -1659,11 +1827,11 @@ export default function SearchHistoryPage() {
             <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between gap-4">
               <div>
                 <div className="flex items-center gap-2.5 flex-wrap">
-                  <h2 className="text-base font-bold text-slate-900">
+                  <h2 id="date-group-modal-title" className="text-base font-bold text-slate-900">
                     {activeSelectedDateGroup.dateLabel} — Individual Searches ({activeSelectedDateGroup.searchCount})
                   </h2>
                   <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 tabular-nums">
-                    {activeSelectedDateGroup.totalCollected} / {activeSelectedDateGroup.totalTarget ?? '—'}
+                    {activeSelectedDateGroup.totalCollected} / {DAILY_LEAD_TARGET} Leads
                     {activeSelectedDateGroup.totalDuplicates > 0 && ` (${activeSelectedDateGroup.totalDuplicates} dups)`}
                   </span>
                 </div>
@@ -1689,7 +1857,6 @@ export default function SearchHistoryPage() {
                 const statusMeta = getNormalizedStatus(job);
                 const sourceMeta = getLeadSourceMeta(job);
                 const collected = getCollectedCount(job);
-                const target = getTargetCount(job);
                 const startedAt = formatTimestamp(job?.started_at || job?.created_at);
                 const completedAt = formatTimestamp(job?.completed_at);
 
@@ -1729,8 +1896,8 @@ export default function SearchHistoryPage() {
 
                       <div className="flex items-center gap-4 text-xs text-slate-500 flex-wrap tabular-nums">
                         <span>
-                          <strong className="text-slate-900">{collected}</strong>
-                          <span className="text-slate-400"> / {target ?? '—'}</span>
+                          <strong className="text-slate-900">{collected}</strong>{' '}
+                          <span className="text-slate-500">{collected === 1 ? 'lead' : 'leads'}</span>
                           {Number(job?.duplicates_removed || 0) > 0 && (
                             <span className="text-amber-600 ml-1.5 font-medium">
                               ({job.duplicates_removed} dups)

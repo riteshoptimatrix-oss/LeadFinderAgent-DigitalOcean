@@ -1130,6 +1130,16 @@ export default function JobProgressPage() {
             </span>
           </div>
 
+          {job.auto_resume && (
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50/70 border border-emerald-200/70 text-emerald-700 font-medium">
+              <RefreshCw className={`w-3.5 h-3.5 text-emerald-600 ${!isTerminalStatus && job.current_stage === 'AUTO_RESUMING' ? 'animate-spin' : ''}`} />
+              <span>
+                Auto-Resume: <strong>ON</strong>
+                {(job.auto_resume_attempts ?? 0) > 0 ? ` (Attempt ${job.auto_resume_attempts}/${job.max_auto_resume_attempts ?? 3})` : ''}
+              </span>
+            </div>
+          )}
+
           {leadsPerMin && (
             <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50/70 border border-blue-200/60 text-blue-700 font-medium ml-auto">
               <Zap className="w-3.5 h-3.5 text-blue-600" />

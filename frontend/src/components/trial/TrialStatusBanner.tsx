@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Sparkles, Calendar, ShieldCheck } from 'lucide-react';
 import api from '@/src/lib/axios';
 import { isWorkspaceAdminRole } from '@/src/components/admin/userMeta';
+import { useCredits } from '@/src/hooks/useCredits';
 
 function getTimeParts(totalSeconds: number) {
   const clamped = Math.max(0, totalSeconds);
@@ -31,6 +32,11 @@ function formatExpirationDate(value?: string | null): string {
 
 export default function TrialStatusBanner() {
   const queryClient = useQueryClient();
+  const {
+    availableCredits,
+    totalAllocatedCredits,
+    isUnlimited,
+  } = useCredits();
 
   const { data: userProfile } = useQuery({
     queryKey: ['userProfile'],
@@ -43,6 +49,8 @@ export default function TrialStatusBanner() {
       }
     },
     refetchOnWindowFocus: true,
+    refetchInterval: 5_000,
+    staleTime: 3_000,
   });
 
   const isAdmin = isWorkspaceAdminRole(
@@ -93,7 +101,12 @@ export default function TrialStatusBanner() {
     }
     return 7 * 86400;
   })();
-  const remainingPct = Math.max(0, Math.min(100, Math.round((remainingSeconds / totalTrialSeconds) * 100)));
+  const timeRemainingPct = Math.max(0, Math.min(100, Math.round((remainingSeconds / totalTrialSeconds) * 100)));
+  const hasCreditQuota = !isUnlimited && totalAllocatedCredits > 0;
+  const creditRemainingPct = hasCreditQuota
+    ? Math.max(0, Math.min(100, Math.round((availableCredits / totalAllocatedCredits) * 100)))
+    : timeRemainingPct;
+  const remainingPct = hasCreditQuota ? creditRemainingPct : timeRemainingPct;
 
   const cardTheme = isUrgent
     ? 'bg-gradient-to-r from-rose-50 via-white to-amber-50/70 border-rose-200/90'
@@ -166,7 +179,9 @@ export default function TrialStatusBanner() {
                 </span>
                 <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${pillTheme}`}>
                   <ShieldCheck className="w-3 h-3" />
-                  Full Access · {remainingPct}% left
+                  {hasCreditQuota
+                    ? `Credits · ${availableCredits}/${totalAllocatedCredits} (${remainingPct}% left)`
+                    : `Full Access · ${remainingPct}% left`}
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-0.5 truncate">{subtitle}</p>

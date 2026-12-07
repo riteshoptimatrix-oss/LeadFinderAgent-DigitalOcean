@@ -4,6 +4,7 @@ from .progress import Progress
 from .queue import search_queue
 from .ws import search_ws_manager
 from .stop import stop_registry, TERMINAL_STATES
+from .cache_reuse import SearchCacheReuseService
 
 class SearchEngineAPI:
     """
@@ -13,6 +14,7 @@ class SearchEngineAPI:
     def __init__(self):
         self.progress = Progress()
         self.service = SearchService()
+        self.cache_reuse = SearchCacheReuseService()
 
     async def execute_search(self, query: Dict[str, Any], user_id: str = None) -> Dict[str, Any]:
         """
@@ -28,6 +30,7 @@ class SearchEngineAPI:
         exhaustive = bool(query.get("exhaustive", False))
         grid_size = int(query.get("grid_size", 3) or 3)
         target_cap = str(query.get("target_cap") or "ALL")
+        auto_resume = bool(query.get("auto_resume", False))
         
         if not keyword:
             raise ValueError("Keyword is required")
@@ -37,8 +40,32 @@ class SearchEngineAPI:
             keyword, area, city, state, country, limit,
             provider=provider, user_id=user_id,
             exhaustive=exhaustive, grid_size=grid_size,
-            target_cap=target_cap
+            target_cap=target_cap,
+            auto_resume=auto_resume,
         )
+
+        # Check backend cache reuse: if existing leads match keyword + location,
+        # clone them into this user's job for instant display in Search & Search Campaign.
+        cache_res = await self.cache_reuse.try_reuse_existing_results(
+            job_id=job_id,
+            keyword=keyword,
+            area=area,
+            city=city,
+            state=state,
+            country=country,
+            limit=int(limit or 50),
+            provider=provider,
+            user_id=user_id,
+            target_cap=target_cap,
+        )
+        if cache_res.get("full_hit"):
+            return {
+                "status": "success",
+                "message": "Instant results loaded from existing database",
+                "job_id": job_id,
+                "cache_hit": True,
+                "leads_count": cache_res.get("cloned_count", 0),
+            }
         
         # Enqueue background task
         await search_queue.enqueue(
@@ -54,13 +81,16 @@ class SearchEngineAPI:
             user_id=user_id,
             exhaustive=exhaustive,
             grid_size=grid_size,
-            target_cap=target_cap
+            target_cap=target_cap,
+            auto_resume=auto_resume,
         )
         
         return {
             "status": "success", 
             "message": "Search job created and queued",
-            "job_id": job_id
+            "job_id": job_id,
+            "cache_hit": bool(cache_res.get("cache_hit", False)),
+            "leads_count": cache_res.get("cloned_count", 0),
         }
 
     async def get_status(self, job_id: str) -> Dict[str, Any]:
@@ -192,7 +222,9 @@ class SearchEngineAPI:
             user_id=user_id or job.get("user_id"),
             exhaustive=exhaustive,
             grid_size=grid_size,
-            target_cap=target_cap
+            target_cap=target_cap,
+            auto_resume=bool(job.get("auto_resume", False)),
+            resume_attempt=int(job.get("auto_resume_attempts", 0) or 0) + 1,
         )
 
         return {

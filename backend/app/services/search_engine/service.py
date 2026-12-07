@@ -121,6 +121,128 @@ class SearchService:
                 saved=counters['saved'], limit=limit
             )
 
+    async def _get_completed_queries(self, job_id: str) -> set:
+        """Loads queries already completed in previous attempts of this job."""
+        try:
+            from bson import ObjectId
+            from app.db.database import get_db
+            db = get_db()
+            if db is None:
+                return set()
+            doc = await db["search_jobs"].find_one(
+                {"_id": ObjectId(job_id) if ObjectId.is_valid(str(job_id)) else job_id},
+                {"completed_queries": 1},
+            )
+            return set(doc.get("completed_queries") or []) if doc else set()
+        except Exception:
+            return set()
+
+    async def _mark_query_completed(self, job_id: str, query_text: str) -> None:
+        """Persists a completed query so resume/auto-resume skips already-exhausted queries."""
+        try:
+            from bson import ObjectId
+            from app.db.database import get_db
+            db = get_db()
+            if db is None:
+                return
+            await db["search_jobs"].update_one(
+                {"_id": ObjectId(job_id) if ObjectId.is_valid(str(job_id)) else job_id},
+                {"$addToSet": {"completed_queries": query_text}},
+            )
+        except Exception:
+            pass
+
+    async def _try_auto_resume(
+        self,
+        job_id: str,
+        keyword: str,
+        area: str,
+        city: str,
+        state: str,
+        country: str,
+        limit: int,
+        provider: str,
+        user_id: Optional[str],
+        exhaustive: bool,
+        grid_size: int,
+        target_cap: str,
+        auto_resume: bool,
+        resume_attempt: int,
+        current_saved: int,
+        reason: str = "",
+    ) -> bool:
+        """
+        Automatically re-enqueues a search job when Auto-Resume is enabled and the
+        target lead count has not yet been reached.
+        """
+        if not auto_resume or stop_registry.is_stopped(job_id) or current_saved >= limit:
+            return False
+
+        try:
+            from bson import ObjectId
+            from app.db.database import get_db
+            from .queue import search_queue
+
+            db = get_db()
+            max_attempts = 3
+            if db is not None:
+                job_doc = await db["search_jobs"].find_one(
+                    {"_id": ObjectId(job_id) if ObjectId.is_valid(str(job_id)) else job_id},
+                    {"max_auto_resume_attempts": 1, "auto_resume": 1},
+                ) or {}
+                if job_doc.get("auto_resume") is False:
+                    return False
+                max_attempts = int(job_doc.get("max_auto_resume_attempts") or 3)
+
+            next_attempt = resume_attempt + 1
+            if next_attempt > max_attempts:
+                logger.info(f"[AUTO_RESUME] Job {job_id} reached max auto-resume attempts ({max_attempts}).")
+                return False
+
+            remaining = max(0, limit - current_saved)
+            msg = (
+                f"Auto-Resuming search (Attempt {next_attempt}/{max_attempts}) — "
+                f"collected {current_saved}/{limit} leads, {remaining} remaining"
+                + (f" ({reason})" if reason else "")
+            )
+
+            if db is not None:
+                await db["search_jobs"].update_one(
+                    {"_id": ObjectId(job_id) if ObjectId.is_valid(str(job_id)) else job_id},
+                    {"$set": {"auto_resume_attempts": next_attempt, "source_exhausted": False}},
+                )
+
+            await self.progress.update_status(
+                job_id,
+                "QUEUED",
+                stage="AUTO_RESUMING",
+                message=msg,
+                allow_from_terminal=True,
+            )
+
+            await search_queue.enqueue(
+                self.execute_job,
+                job_id=job_id,
+                keyword=keyword,
+                area=area,
+                city=city,
+                state=state,
+                country=country,
+                limit=limit,
+                provider=provider,
+                user_id=user_id,
+                exhaustive=True,
+                grid_size=grid_size,
+                target_cap=target_cap,
+                auto_resume=True,
+                resume_attempt=next_attempt,
+            )
+            logger.info(f"[AUTO_RESUME] {msg}")
+            return True
+        except Exception as exc:
+            logger.warning(f"[AUTO_RESUME] Failed to schedule auto-resume for job {job_id}: {exc}")
+            return False
+
     async def execute_job(
         self,
         job_id: str,
@@ -137,6 +259,8 @@ class SearchService:
         target_cap: str = "ALL",
         max_consecutive_zero_queries: Optional[int] = None,
         max_consecutive_skipped: Optional[int] = None,
+        auto_resume: bool = False,
+        resume_attempt: int = 0,
     ):
         """
         Executes a background search job using the Playwright engine.
@@ -199,18 +323,24 @@ class SearchService:
 
             from .query_expander import QueryExpander
 
-            query_plan = QueryExpander.generate_query_plan(
+            full_query_plan = QueryExpander.generate_query_plan(
                 keyword=keyword,
                 area=area,
                 city=city,
                 state=state,
                 country=country,
                 target_limit=limit,
-                exhaustive=exhaustive,
+                exhaustive=bool(exhaustive or resume_attempt > 0),
             )
 
+            completed_queries = await self._get_completed_queries(job_id) if resume_attempt > 0 else set()
+            query_plan = [q for q in full_query_plan if q not in completed_queries]
+
             total_queries = len(query_plan)
-            logger.info(f"[SERVICE] Generated {total_queries} queries for target limit {limit} leads.")
+            logger.info(
+                f"[SERVICE] Generated {len(full_query_plan)} queries ({total_queries} remaining after "
+                f"skipping {len(completed_queries)} completed) for target limit {limit} leads."
+            )
 
             initial_saved = await self._count_saved_leads(job_id)
             counters = {
@@ -385,6 +515,8 @@ class SearchService:
                 if target_reached or saturated_early:
                     break
 
+                await self._mark_query_completed(job_id, search_query)
+
                 if counters['saved'] > query_saved_before:
                     consecutive_zero_queries = 0
                 else:
@@ -410,6 +542,28 @@ class SearchService:
             await self._broadcast_and_update_progress(job_id, counters, limit, force=True)
 
             location_label = ", ".join(p for p in [area, city, state, country] if p) or "specified location"
+            if not target_reached and counters['saved'] < limit and (total_queries > 0 or resume_attempt == 0):
+                resumed = await self._try_auto_resume(
+                    job_id=job_id,
+                    keyword=keyword,
+                    area=area,
+                    city=city,
+                    state=state,
+                    country=country,
+                    limit=limit,
+                    provider=requested_provider,
+                    user_id=user_id,
+                    exhaustive=exhaustive,
+                    grid_size=grid_size,
+                    target_cap=target_cap,
+                    auto_resume=auto_resume,
+                    resume_attempt=resume_attempt,
+                    current_saved=counters['saved'],
+                    reason="target not yet reached",
+                )
+                if resumed:
+                    return
+
             if target_reached or counters['saved'] >= limit:
                 final_status = "COMPLETED"
                 target_reached = True
@@ -500,6 +654,26 @@ class SearchService:
             err_msg = str(e) or repr(e) or "Scraper execution failed"
             logger.error(f"[SERVICE] Job {job_id} encountered exception: {err_msg}", exc_info=True)
             db_saved = await self._count_saved_leads(job_id)
+            resumed = await self._try_auto_resume(
+                job_id=job_id,
+                keyword=keyword,
+                area=area,
+                city=city,
+                state=state,
+                country=country,
+                limit=limit,
+                provider=requested_provider,
+                user_id=user_id,
+                exhaustive=exhaustive,
+                grid_size=grid_size,
+                target_cap=target_cap,
+                auto_resume=auto_resume,
+                resume_attempt=resume_attempt,
+                current_saved=db_saved,
+                reason=f"recovering from: {err_msg[:80]}",
+            )
+            if resumed:
+                return
             if db_saved > 0:
                 # If we saved leads, do NOT mark as complete failure - mark as PARTIALLY_COMPLETED
                 partial_msg = f"Search halted by transient issue: {err_msg}. Saved {db_saved}/{limit} leads."

@@ -33,7 +33,8 @@ export function useCredits(): CreditSummary {
       }
     },
     refetchOnWindowFocus: true,
-    staleTime: 10_000,
+    refetchInterval: 5_000,
+    staleTime: 3_000,
   });
 
   const accessMode: 'credits' | 'full_access' =

@@ -11,7 +11,7 @@ class Progress:
     Manages job tracking and status updates.
     """
     
-    async def create_job(self, keyword: str, area: str, city: str, state: str, country: str, limit: int, provider: str = "Google Maps", user_id: str = None, exhaustive: bool = False, grid_size: int = 3, target_cap: str = "ALL", campaign_id: str = None, campaign_name: str = None, search_name: str = None) -> str:
+    async def create_job(self, keyword: str, area: str, city: str, state: str, country: str, limit: int, provider: str = "Google Maps", user_id: str = None, exhaustive: bool = False, grid_size: int = 3, target_cap: str = "ALL", campaign_id: str = None, campaign_name: str = None, search_name: str = None, auto_resume: bool = False) -> str:
         """
         Creates a new SearchJob in the database and returns its ID.
         """
@@ -48,6 +48,10 @@ class Progress:
             "exhaustive": bool(exhaustive),
             "grid_size": int(grid_size or 3),
             "target_cap": target_cap,
+            "auto_resume": bool(auto_resume),
+            "auto_resume_attempts": 0,
+            "max_auto_resume_attempts": 3,
+            "completed_queries": [],
             "user_id": user_id,
             "status": "QUEUED",
             "current_step": f"Job queued for {provider or 'Google Maps'}",

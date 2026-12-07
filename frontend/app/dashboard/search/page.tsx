@@ -36,7 +36,8 @@ import {
   Lock,
   BarChart3,
   Info,
-  Clock
+  Clock,
+  RefreshCw
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -54,7 +55,8 @@ const searchSchema = z
     target_cap: z.string().optional(),
     max_leads: z.any().optional(),
     exhaustive: z.boolean().optional(),
-    grid_size: z.any().optional()
+    grid_size: z.any().optional(),
+    auto_resume: z.boolean().optional()
   })
   .superRefine((data, ctx) => {
     if (data.state && !data.country) {
@@ -430,7 +432,8 @@ function SearchPageContent() {
       provider: 'Google Maps',
       target_cap: 'ALL',
       exhaustive: false,
-      grid_size: 3
+      grid_size: 3,
+      auto_resume: true
     }
   });
 
@@ -448,6 +451,7 @@ function SearchPageContent() {
   const watchArea = watch('area');
   const watchTargetCap = watch('target_cap');
   const watchMaxLeads = watch('max_leads');
+  const watchAutoResume = watch('auto_resume');
 
   const [countries, setCountries] = useState<any[]>([]);
   const [states, setStates] = useState<any[]>([]);
@@ -549,7 +553,8 @@ function SearchPageContent() {
         state: stateData?.name || data.state || '',
         city: data.city || '',
         area: data.area || '',
-        exhaustive: !!data.exhaustive
+        exhaustive: !!data.exhaustive,
+        auto_resume: Boolean(data.auto_resume)
       };
 
       if (data.exhaustive) {
@@ -866,6 +871,50 @@ function SearchPageContent() {
                 </div>
               </fieldset>
 
+              {/* Auto-Resume Toggle */}
+              <div className="p-4 rounded-xl border border-slate-200/80 bg-slate-50/50 flex items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                    <RefreshCw className="w-4.5 h-4.5" />
+                  </div>
+                  <div className="space-y-0.5">
+                    <label htmlFor="auto_resume" className="text-[13.5px] font-bold text-slate-900 cursor-pointer flex items-center gap-2">
+                      <span>Auto-Resume Search</span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-600">
+                        RECOMMENDED
+                      </span>
+                    </label>
+                    <p className="text-[11.5px] text-slate-500 leading-snug">
+                      Automatically resumes with expanded queries if the scraper stops early or needs more results to hit your target lead count.
+                    </p>
+                  </div>
+                </div>
+                <Controller
+                  name="auto_resume"
+                  control={control}
+                  render={({ field }) => (
+                    <button
+                      id="auto_resume"
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(field.value)}
+                      disabled={searchMutation.isPending}
+                      onClick={() => field.onChange(!field.value)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/20 disabled:opacity-50 ${
+                        field.value ? 'bg-blue-600' : 'bg-slate-300'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                          field.value ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  )}
+                />
+              </div>
+
               {searchMutation.isError && (
                 <div
                   role="alert"
@@ -1017,6 +1066,24 @@ function SearchPageContent() {
                     </dd>
                     <dd className="text-[11px] text-slate-500 font-medium">
                       Up to {effectiveLeadLimit} extracted leads
+                    </dd>
+                  </div>
+                </div>
+              </div>
+
+              <div className="py-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-cyan-50 text-cyan-600 flex items-center justify-center shrink-0">
+                    <RefreshCw className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-medium text-slate-400">Auto-Resume</dt>
+                    <dd className="text-[13.5px] font-bold text-slate-900">
+                      {watchAutoResume ? (
+                        <span className="text-emerald-600">Enabled (Target Completion)</span>
+                      ) : (
+                        <span className="text-slate-500 font-semibold">Disabled</span>
+                      )}
                     </dd>
                   </div>
                 </div>

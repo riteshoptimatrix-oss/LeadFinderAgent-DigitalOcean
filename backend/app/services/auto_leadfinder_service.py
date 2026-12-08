@@ -2642,8 +2642,17 @@ async def _run_single_user_pipeline_locked(
                 "localities_processed": localities_processed,
             }
 
-        completion_state = _get_run_completion_state(total_collected, target_for_this_run)
-        total_today_final = daily_collected_before_run + total_collected
+        live_today_final = await _count_today_leads(
+            db=db,
+            clean_email=clean_email,
+            user_id=user_id,
+            today_midnight_utc=today_midnight_utc,
+        )
+        total_today_final = max(daily_collected_before_run + total_collected, live_today_final)
+        effective_collected_for_state = (
+            target_for_this_run if (daily_limit > 0 and total_today_final >= daily_limit) else total_collected
+        )
+        completion_state = _get_run_completion_state(effective_collected_for_state, target_for_this_run)
         end_utc = datetime.now(timezone.utc)
         await db["auto_leadfinder_runs"].update_one(
             {"_id": run_id},
@@ -3219,7 +3228,11 @@ async def cancel_campaign_run(campaign_id: str, user_email: Optional[str] = None
 
 
 async def resume_interrupted_auto_leadfinder_runs(db=None) -> int:
-    """Resume any Auto LeadFinder runs that were RUNNING when the server restarted."""
+    """
+    Resume any Auto LeadFinder runs that were RUNNING when the server restarted,
+    as well as any PARTIALLY_COMPLETED runs from today whose daily target (e.g. 500)
+    is still incomplete.
+    """
     if db is None:
         db = get_raw_database()
     if db is None:
@@ -3227,11 +3240,13 @@ async def resume_interrupted_auto_leadfinder_runs(db=None) -> int:
 
     interrupted = await db["auto_leadfinder_runs"].find({"status": "RUNNING"}).to_list(length=50)
     resumed = 0
+    resumed_emails: set[str] = set()
     for run_doc in interrupted:
         em = str(run_doc.get("user_email") or "").strip().lower()
         if not em:
             continue
         resumed += 1
+        resumed_emails.add(em)
         logger.info(f"[AUTO_LEADFINDER] Resuming interrupted campaign {run_doc['_id']} for {em} after server restart.")
         asyncio.create_task(
             run_auto_leadfinder_pipeline(
@@ -3240,4 +3255,59 @@ async def resume_interrupted_auto_leadfinder_runs(db=None) -> int:
                 run_id=run_doc["_id"],
             )
         )
+
+    # Also auto-resume today's PARTIALLY_COMPLETED runs that fell short of daily_limit
+    try:
+        active_settings = await db["auto_leadfinder_settings"].find({"is_active": True}).to_list(length=100)
+        for s_doc in active_settings:
+            em = str(s_doc.get("user_email") or "").strip().lower()
+            if not em or em in resumed_emails:
+                continue
+            is_kutch = em == TARGET_USER_EMAIL.lower()
+            if not is_kutch and not s_doc.get("is_configured", False):
+                continue
+
+            user_tz_name = s_doc.get("timezone") or "Asia/Kolkata"
+            user_tz = _resolve_timezone(user_tz_name)
+            today_str = datetime.now(user_tz).strftime("%Y-%m-%d")
+            skipped_dates = set(s_doc.get("skipped_schedule_dates") or [])
+            if today_str in skipped_dates:
+                continue
+
+            daily_limit = max(int(s_doc.get("daily_limit") or 500), 1)
+            today_midnight_utc = get_today_midnight_utc(
+                tz_name=user_tz_name,
+                reset_time=s_doc.get("daily_reset_time") or "00:00",
+            )
+            user_obj = await get_target_user(user_email=em, db=db)
+            uid = str(user_obj["_id"]) if user_obj else None
+            today_count = await _count_today_leads(db, em, uid, today_midnight_utc)
+            if today_count >= daily_limit:
+                continue
+
+            partial_run = await db["auto_leadfinder_runs"].find_one(
+                {
+                    "user_email": {"$regex": f"^{re.escape(em)}$", "$options": "i"},
+                    "run_date": today_str,
+                    "status": "PARTIALLY_COMPLETED",
+                },
+                sort=[("started_at", -1)],
+            )
+            if partial_run:
+                resumed += 1
+                resumed_emails.add(em)
+                logger.info(
+                    f"[AUTO_LEADFINDER] Auto-resuming today's PARTIALLY_COMPLETED campaign "
+                    f"{partial_run['_id']} for {em} ({today_count}/{daily_limit} leads collected today)."
+                )
+                asyncio.create_task(
+                    run_auto_leadfinder_pipeline(
+                        trigger_type="RESUMED_PARTIAL_TODAY",
+                        target_user_email=em,
+                        run_id=partial_run["_id"],
+                    )
+                )
+    except Exception as partial_resume_err:
+        logger.warning(f"[AUTO_LEADFINDER] Partial-run startup resume check warning: {partial_resume_err}")
+
     return resumed

@@ -1618,8 +1618,8 @@ async def _run_single_user_pipeline_locked(
     daily_reset_time = settings.get("daily_reset_time") or "00:00"
     sched_time = settings.get("schedule_time") or "00:00"
     area_batch_limit = max(int(settings.get("area_batch_limit") or 100), 10)
-    area_retry_attempts = max(int(settings.get("area_retry_attempts") if settings.get("area_retry_attempts") is not None else 2), 0)
-    area_retry_delay_seconds = max(int(settings.get("area_retry_delay_seconds") if settings.get("area_retry_delay_seconds") is not None else 5), 0)
+    area_retry_attempts = max(int(settings.get("area_retry_attempts") if settings.get("area_retry_attempts") is not None else 1), 0)
+    area_retry_delay_seconds = max(int(settings.get("area_retry_delay_seconds") if settings.get("area_retry_delay_seconds") is not None else 2), 0)
     area_execution_delay_seconds = max(int(settings.get("area_execution_delay_seconds") or 0), 0)
     max_areas_per_run = settings.get("max_areas_per_run")
     start_locality_idx = settings.get("current_locality_index", 0)
@@ -2217,7 +2217,7 @@ async def _run_single_user_pipeline_locked(
                 batch_succeeded = False
                 last_err_msg: Optional[str] = None
 
-                effective_grid_size = 1 if batch_limit <= 50 else 2
+                effective_grid_size = 1
                 for attempt in range(area_retry_attempts + 1):
                     if await _check_cancelled():
                         was_stopped = True
@@ -2269,7 +2269,7 @@ async def _run_single_user_pipeline_locked(
                             limit=batch_limit,
                             provider="Auto LeadFinder",
                             user_id=user_id or "system",
-                            exhaustive=True,
+                            exhaustive=False,
                             grid_size=effective_grid_size,
                             target_cap="ALL",
                             campaign_id=str(run_id),
@@ -2304,11 +2304,11 @@ async def _run_single_user_pipeline_locked(
                                 limit=batch_limit,
                                 provider="Auto LeadFinder",
                                 user_id=user_id or "system",
-                                exhaustive=True,
+                                exhaustive=False,
                                 grid_size=effective_grid_size,
                                 target_cap="ALL",
                                 max_consecutive_zero_queries=2,
-                                max_consecutive_skipped=35,
+                                max_consecutive_skipped=15,
                             ),
                             timeout=remaining_area_seconds,
                         )

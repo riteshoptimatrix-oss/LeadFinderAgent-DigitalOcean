@@ -3288,8 +3288,13 @@ async def resume_interrupted_auto_leadfinder_runs(db=None) -> int:
             partial_run = await db["auto_leadfinder_runs"].find_one(
                 {
                     "user_email": {"$regex": f"^{re.escape(em)}$", "$options": "i"},
-                    "run_date": today_str,
-                    "status": "PARTIALLY_COMPLETED",
+                    "$or": [
+                        {"run_date": today_str},
+                        {"started_at": {"$gte": today_midnight_utc}},
+                    ],
+                    "status": {"$in": ["PARTIALLY_COMPLETED", "COMPLETED"]},
+                    "target_reached": {"$ne": True},
+                    "total_collected": {"$lt": daily_limit},
                 },
                 sort=[("started_at", -1)],
             )

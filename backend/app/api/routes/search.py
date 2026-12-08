@@ -220,11 +220,56 @@ async def get_search_history(
                         "campaign_target_reached": bool(r.get("target_reached", False)),
                     }
         
+        # Enrich with authoritative lead counts from `leads` collection so Search History
+        # always matches actual saved leads (even if a job was cancelled/timed out before final flush)
+        job_ids_all = [str(j.get("_id")) for j in serialized_jobs if j.get("_id")]
+        lead_counts_by_job: Dict[str, int] = {}
+        if job_ids_all:
+            try:
+                agg_cursor = db["leads"].aggregate([
+                    {"$match": {"source_job_id": {"$in": job_ids_all}}},
+                    {"$group": {"_id": "$source_job_id", "count": {"$sum": 1}}},
+                ])
+                agg_rows = await agg_cursor.to_list(length=len(job_ids_all))
+                for row in agg_rows:
+                    if row.get("_id"):
+                        lead_counts_by_job[str(row["_id"])] = int(row.get("count") or 0)
+            except Exception:
+                pass
+
+        # Compute authoritative today's Auto LeadFinder count matching Auto LeadFinder KPI card
+        today_auto_leads_collected: Optional[int] = None
+        try:
+            from app.services.auto_leadfinder_service import (
+                TARGET_USER_EMAIL,
+                _count_today_leads,
+                get_or_create_settings,
+                get_today_midnight_utc,
+            )
+            user_email_val = (getattr(current_user, "email", None) or TARGET_USER_EMAIL).strip().lower()
+            user_id_val = str(getattr(current_user, "id", "") or "") or None
+            alf_settings = await get_or_create_settings(user_email=user_email_val, db=db)
+            today_mid = get_today_midnight_utc(
+                tz_name=alf_settings.get("timezone") or "Asia/Kolkata",
+                reset_time=alf_settings.get("daily_reset_time") or "00:00",
+            )
+            today_auto_leads_collected = await _count_today_leads(
+                db=db,
+                clean_email=user_email_val,
+                user_id=user_id_val,
+                today_midnight_utc=today_mid,
+            )
+        except Exception:
+            today_auto_leads_collected = None
+
         # Ensure total_leads and lead_source are populated consistently
         for job in serialized_jobs:
-            job["job_id"] = str(job.get("_id"))
-            if "total_leads" not in job:
-                job["total_leads"] = job.get("completed_leads", job.get("accepted_leads", 0))
+            jid_str = str(job.get("_id"))
+            job["job_id"] = jid_str
+            base_count = int(job.get("actual_collected") or job.get("completed_leads") or job.get("total_leads") or 0)
+            auth_count = max(base_count, lead_counts_by_job.get(jid_str, 0))
+            job["actual_collected"] = auth_count
+            job["total_leads"] = auth_count
             is_auto = (
                 str(job.get("provider") or "").strip().lower() == "auto leadfinder"
                 or str(job.get("requested_provider") or "").strip().lower() == "auto leadfinder"
@@ -240,6 +285,7 @@ async def get_search_history(
         return {
             "data": serialized_jobs,
             "total": total_count,
+            "today_auto_leads_collected": today_auto_leads_collected,
             "source_counts": {
                 "all": all_user_count,
                 "manual": manual_count,

@@ -399,6 +399,17 @@ export default function SearchHistoryPage() {
       groupsMap.get(dateKey)!.push(job);
     });
 
+    const nowLocal = new Date();
+    const todayDateKey = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(
+      nowLocal.getDate()
+    ).padStart(2, '0')}`;
+    const authTodayAutoCount =
+      typeof data?.today_auto_leads_collected === 'number'
+        ? data.today_auto_leads_collected
+        : typeof summaryData?.today_auto_leads_collected === 'number'
+          ? summaryData.today_auto_leads_collected
+          : null;
+
     const groups = Array.from(groupsMap.entries()).map(([dateKey, groupJobs]) => {
       const sortedGroupJobs = [...groupJobs].sort((a, b) => {
         const ta = parseSafeDate(a?.started_at || a?.created_at)?.getTime() || 0;
@@ -408,7 +419,7 @@ export default function SearchHistoryPage() {
 
       const primaryJob = sortedGroupJobs[0];
       const jobIds = sortedGroupJobs.map((j) => getJobId(j)).filter(Boolean);
-      const totalCollected = sortedGroupJobs.reduce((sum, j) => sum + getCollectedCount(j), 0);
+      const rawGroupCollected = sortedGroupJobs.reduce((sum, j) => sum + getCollectedCount(j), 0);
       const totalDuplicates = sortedGroupJobs.reduce((sum, j) => sum + Number(j?.duplicates_removed || 0), 0);
 
       const firstParsed = parseSafeDate(primaryJob?.started_at || primaryJob?.created_at);
@@ -419,6 +430,10 @@ export default function SearchHistoryPage() {
       const sourceMetas = sortedGroupJobs.map((j) => getLeadSourceMeta(j));
       const hasAuto = sourceMetas.some((s) => s.key === 'auto');
       const hasManual = sourceMetas.some((s) => s.key === 'manual');
+      const totalCollected =
+        dateKey === todayDateKey && hasAuto && !hasManual && authTodayAutoCount !== null
+          ? Math.max(rawGroupCollected, authTodayAutoCount)
+          : rawGroupCollected;
       const combinedSourceMeta =
         hasAuto && hasManual
           ? {
@@ -487,7 +502,7 @@ export default function SearchHistoryPage() {
     });
 
     return groups;
-  }, [filteredJobs, sortBy, sortOrder]);
+  }, [filteredJobs, sortBy, sortOrder, data?.today_auto_leads_collected, summaryData?.today_auto_leads_collected]);
 
   const total = mergedDateGroups.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -513,7 +528,7 @@ export default function SearchHistoryPage() {
       ? rawJobs
       : summaryData?.data || [];
 
-    const collectedToday = sourceJobs.reduce((sum, job) => {
+    const sumTodayFromJobs = sourceJobs.reduce((sum, job) => {
       const rawTs = job?.started_at || job?.created_at;
       const parsed = rawTs ? parseSafeDate(rawTs) : null;
       if (!parsed || Number.isNaN(parsed.getTime())) return sum;
@@ -522,6 +537,16 @@ export default function SearchHistoryPage() {
       ).padStart(2, '0')}`;
       return jobKey === todayKey ? sum + getCollectedCount(job) : sum;
     }, 0);
+
+    const authToday =
+      leadSource !== 'manual' && !hasFiltersBesidesSource
+        ? (typeof data?.today_auto_leads_collected === 'number'
+            ? data.today_auto_leads_collected
+            : typeof summaryData?.today_auto_leads_collected === 'number'
+              ? summaryData.today_auto_leads_collected
+              : null)
+        : null;
+    const collectedToday = authToday !== null ? Math.max(sumTodayFromJobs, authToday) : sumTodayFromJobs;
 
     const percentage = Math.min(100, Math.round((collectedToday / DAILY_LEAD_TARGET) * 100));
     const achieved = collectedToday >= DAILY_LEAD_TARGET;
@@ -538,7 +563,7 @@ export default function SearchHistoryPage() {
         year: 'numeric',
       }),
     };
-  }, [rawJobs, summaryData, keyword, status, campaignId, dateFrom, dateTo]);
+  }, [rawJobs, data?.today_auto_leads_collected, summaryData, leadSource, keyword, status, campaignId, dateFrom, dateTo]);
 
   const activeSelectedDateGroup = useMemo(() => {
     if (!selectedDateGroupKey) return null;

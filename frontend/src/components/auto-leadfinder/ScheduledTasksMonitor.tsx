@@ -156,7 +156,9 @@ export default function ScheduledTasksMonitor({
   // Calculate live counters with complete status coverage (including Cancelled / Paused)
   const scheduledCount = schedules.filter((s) => s.status === 'SCHEDULED').length;
   const runningCount = schedules.filter((s) => s.status === 'RUNNING').length;
-  const completedCount = schedules.filter((s) => s.status === 'COMPLETED').length;
+  const completedCount = schedules.filter(
+    (s) => s.status === 'COMPLETED' || s.status === 'PARTIALLY_COMPLETED'
+  ).length;
   const failedCount = schedules.filter((s) => s.status === 'FAILED').length;
   const cancelledCount = schedules.filter(
     (s) => s.status === 'CANCELLED' || s.status === 'DISABLED' || s.status === 'PAUSED'
@@ -165,6 +167,10 @@ export default function ScheduledTasksMonitor({
   const filteredSchedules = schedules.filter((item) => {
     if (filterStatus === 'CANCELLED') {
       if (!(item.status === 'CANCELLED' || item.status === 'DISABLED' || item.status === 'PAUSED')) {
+        return false;
+      }
+    } else if (filterStatus === 'COMPLETED') {
+      if (item.status !== 'COMPLETED' && item.status !== 'PARTIALLY_COMPLETED') {
         return false;
       }
     } else if (filterStatus !== 'ALL' && item.status !== filterStatus) {
@@ -336,6 +342,13 @@ export default function ScheduledTasksMonitor({
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
             <span>Completed</span>
+          </span>
+        );
+      case 'PARTIALLY_COMPLETED':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+            <span>Partial Results</span>
           </span>
         );
       case 'FAILED':
@@ -932,9 +945,11 @@ export default function ScheduledTasksMonitor({
                       const pillCls =
                         locStatus === 'FAILED'
                           ? 'bg-rose-50 text-rose-700 border-rose-200'
-                          : locStatus === 'ZERO_LEADS'
-                            ? 'bg-slate-100 text-slate-500 border-slate-200'
-                            : 'bg-blue-50/70 text-blue-700 border-blue-200/80';
+                          : locStatus === 'PARTIAL'
+                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                            : locStatus === 'ZERO_LEADS'
+                              ? 'bg-slate-100 text-slate-500 border-slate-200'
+                              : 'bg-blue-50/70 text-blue-700 border-blue-200/80';
                       return (
                         <span
                           key={`${locName}-${idx}`}

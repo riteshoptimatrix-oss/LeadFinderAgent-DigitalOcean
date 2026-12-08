@@ -12,6 +12,7 @@ from app.services.auto_leadfinder_service import (
     TARGET_USER_EMAIL,
     KUTCH_LOCALITIES_CATALOG,
     _get_run_completion_state,
+    is_run_stale,
 )
 
 logger = logging.getLogger(__name__)
@@ -738,7 +739,7 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
             run_leads = run.get("total_collected", 0)
             run_target = run.get("target_for_this_run") or run.get("daily_limit_target") or lead_target
             raw_status = (run.get("status") or "").strip().upper()
-            if raw_status in ("SCHEDULED", "RUNNING", "COMPLETED", "FAILED", "CANCELLED", "DISABLED", "PAUSED"):
+            if raw_status in ("SCHEDULED", "RUNNING", "COMPLETED", "PARTIALLY_COMPLETED", "FAILED", "CANCELLED", "DISABLED", "PAUSED"):
                 run_status = raw_status
             else:
                 run_status = _get_run_completion_state(run_leads, run_target)["status"]
@@ -754,11 +755,7 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
             is_active_running = False
 
             if run_status == "RUNNING":
-                run_last_hb = run.get("last_heartbeat") or run_started_utc
-                if run_last_hb.tzinfo is None:
-                    run_last_hb = run_last_hb.replace(tzinfo=timezone.utc)
-                is_stale = (now_utc - run_started_utc) > timedelta(hours=6) or (now_utc - run_last_hb) > timedelta(minutes=30)
-                if is_stale:
+                if is_run_stale(run, now_utc):
                     completion_state = _get_run_completion_state(run_leads, run_target)
                     run_status = completion_state["status"]
                     await db["auto_leadfinder_runs"].update_one(
@@ -857,7 +854,7 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
 
     lead_sched_count = len([s for s in lead_schedules if s.get("status") == "SCHEDULED"])
     lead_run_count = len([s for s in lead_schedules if s.get("status") == "RUNNING"])
-    lead_comp_count = len([s for s in lead_schedules if s.get("status") == "COMPLETED"])
+    lead_comp_count = len([s for s in lead_schedules if s.get("status") in ("COMPLETED", "PARTIALLY_COMPLETED")])
     lead_fail_count = len([s for s in lead_schedules if s.get("status") == "FAILED"])
     lead_cancel_count = len([s for s in lead_schedules if s.get("status") in ("CANCELLED", "DISABLED", "PAUSED")])
 

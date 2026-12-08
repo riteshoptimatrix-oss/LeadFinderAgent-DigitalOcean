@@ -692,3 +692,123 @@ def test_bidirectional_stop_from_search_job_halts_auto_leadfinder_pipeline():
         assert settings_doc["completed_areas"] == []
 
     asyncio.run(_run())
+
+
+def test_area_timeout_marks_partial_and_continues_to_next_area():
+    """When an area exceeds the timeout without finishing, it is marked PARTIAL and the next area runs."""
+    async def _run():
+        areas = [
+            {"name": "Slow Area", "city": "Bhuj"},
+            {"name": "Fast Area", "city": "Bhuj"},
+        ]
+        settings_doc = {
+            "user_email": "test@example.com",
+            "is_configured": True,
+            "is_active": True,
+            "daily_limit": 100,
+            "city": "Bhuj",
+            "state": "Gujarat",
+            "country": "India",
+            "keyword": "Travel Agency",
+            "industry_keywords": ["Travel Agency"],
+            "discovered_areas": areas,
+            "current_area_index": 0,
+            "area_batch_limit": 100,
+            "area_retry_attempts": 1,
+            "area_retry_delay_seconds": 0,
+            "area_timeout_minutes": 1,
+        }
+        yields = {"Slow Area": 0, "Fast Area": 100}
+        mock_db, job_to_area, _ = _make_mock_db(settings_doc, already_today=0, yields_by_area=yields)
+
+        executed_areas = []
+
+        async def fake_create_job(**kwargs):
+            jid = f"job-{kwargs['area']}-{len(job_to_area)}"
+            job_to_area[jid] = kwargs["area"]
+            return jid
+
+        async def fake_execute_job(**kwargs):
+            executed_areas.append(kwargs["area"])
+            if kwargs["area"] == "Slow Area":
+                raise asyncio.TimeoutError()
+
+        with patch("app.services.auto_leadfinder_service.get_or_create_settings", AsyncMock(return_value=settings_doc)), \
+             patch("app.services.auto_leadfinder_service.get_target_user", AsyncMock(return_value={"_id": "uid-1", "email": "test@example.com", "auto_leadfinder_access": True, "role": "USER"})), \
+             patch("app.services.credit_pricing_service.validate_credits_for_feature", AsyncMock(return_value=None)), \
+             patch("app.services.credit_pricing_service.consume_credits_for_feature", AsyncMock(return_value=None)), \
+             patch("app.services.auto_leadfinder_service.Progress") as MockProgress, \
+             patch("app.services.auto_leadfinder_service._execute_job_with_heartbeat", side_effect=fake_execute_job):
+            MockProgress.return_value.create_job = AsyncMock(side_effect=fake_create_job)
+            MockProgress.return_value.get_job = AsyncMock(return_value={"duplicates": 0})
+
+            res = await _run_single_user_pipeline_locked("test@example.com", "SCHEDULED", mock_db)
+
+        assert executed_areas == ["Slow Area", "Fast Area"]
+        assert res["status"] == "success"
+        assert res["total_collected"] == 100
+        assert res["localities_processed"][0]["status"] == "PARTIAL"
+        assert "timeout" in (res["localities_processed"][0]["failure_reason"] or "").lower()
+        assert res["localities_processed"][1]["status"] == "COMPLETED"
+
+    asyncio.run(_run())
+
+
+def test_cooldown_rotation_continues_to_reach_500_leads():
+    """If primary areas finish before 500 leads, pipeline rotates into cooldown areas not searched today."""
+    async def _run():
+        areas = [
+            {"name": "Primary Area", "city": "Bhuj"},
+            {"name": "Cooldown Area", "city": "Bhuj"},
+        ]
+        settings_doc = {
+            "user_email": "test@example.com",
+            "is_configured": True,
+            "is_active": True,
+            "daily_limit": 500,
+            "city": "Bhuj",
+            "state": "Gujarat",
+            "country": "India",
+            "keyword": "Travel Agency",
+            "industry_keywords": ["Travel Agency"],
+            "discovered_areas": areas,
+            "completed_areas": [
+                {"name": "Cooldown Area", "city": "Bhuj", "completed_at": (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()}
+            ],
+            "current_area_index": 0,
+            "area_batch_limit": 300,
+            "area_retry_attempts": 0,
+            "area_retry_delay_seconds": 0,
+            "area_cooldown_days": 7,
+        }
+        yields = {"Primary Area": 250, "Cooldown Area": 250}
+        mock_db, job_to_area, _ = _make_mock_db(settings_doc, already_today=0, yields_by_area=yields)
+
+        executed_areas = []
+
+        async def fake_create_job(**kwargs):
+            jid = f"job-{kwargs['area']}-{len(job_to_area)}"
+            job_to_area[jid] = kwargs["area"]
+            return jid
+
+        async def fake_execute_job(**kwargs):
+            executed_areas.append(kwargs["area"])
+
+        with patch("app.services.auto_leadfinder_service.get_or_create_settings", AsyncMock(return_value=settings_doc)), \
+             patch("app.services.auto_leadfinder_service.get_target_user", AsyncMock(return_value={"_id": "uid-1", "email": "test@example.com", "auto_leadfinder_access": True, "role": "USER"})), \
+             patch("app.services.credit_pricing_service.validate_credits_for_feature", AsyncMock(return_value=None)), \
+             patch("app.services.credit_pricing_service.consume_credits_for_feature", AsyncMock(return_value=None)), \
+             patch("app.services.auto_leadfinder_service.Progress") as MockProgress, \
+             patch("app.services.auto_leadfinder_service._execute_job_with_heartbeat", side_effect=fake_execute_job):
+            MockProgress.return_value.create_job = AsyncMock(side_effect=fake_create_job)
+            MockProgress.return_value.get_job = AsyncMock(return_value={"duplicates": 0})
+
+            res = await _run_single_user_pipeline_locked("test@example.com", "SCHEDULED", mock_db)
+
+        assert "Primary Area" in executed_areas
+        assert "Cooldown Area" in executed_areas
+        assert res["status"] == "success"
+        assert res["total_collected"] == 500
+        assert res["remaining_leads"] == 0
+
+    asyncio.run(_run())

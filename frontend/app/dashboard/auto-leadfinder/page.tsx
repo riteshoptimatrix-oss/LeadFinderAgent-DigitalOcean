@@ -184,7 +184,7 @@ export default function AutoLeadFinderPage() {
 
   // Local state for unified configuration form
   const [isActive, setIsActive] = useState<boolean>(true);
-  const [dailyLimit, setDailyLimit] = useState<number>(100);
+  const [dailyLimit, setDailyLimit] = useState<number>(500);
   const [keywordInput, setKeywordInput] = useState<string>('');
   const [country, setCountry] = useState<string>('India');
   const [countryCode, setCountryCode] = useState<string>('IN');
@@ -853,7 +853,7 @@ export default function AutoLeadFinderPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {areaRows.slice(0, 30).map((row: any, rIdx: number) => {
+                      {areaRows.map((row: any, rIdx: number) => {
                         const initialSt = String(row.status || 'Pending');
                         const initialLow = initialSt.toLowerCase();
                         const rawSt =

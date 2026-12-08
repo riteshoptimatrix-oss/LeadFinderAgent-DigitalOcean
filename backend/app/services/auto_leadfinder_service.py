@@ -269,6 +269,7 @@ def get_next_scheduled_run_ist(
 
 STALE_RUN_MAX_RUNTIME = timedelta(hours=6)
 STALE_RUN_HEARTBEAT_TIMEOUT = timedelta(minutes=30)
+DEFAULT_AREA_TIMEOUT_MINUTES = 45
 
 
 def is_run_stale(run_doc: Dict[str, Any], now_utc: Optional[datetime] = None) -> bool:
@@ -667,7 +668,7 @@ async def delete_user_schedules(user_email: str, db = None) -> Dict[str, Any]:
     running_docs = await db["auto_leadfinder_runs"].find({"$or": del_filters, "status": "RUNNING"}).to_list(length=50)
     if running_docs:
         from app.services.search_engine.stop import stop_registry
-        from app.services.search_api import search_api
+        from app.services.search_engine.api import search_api
         for rdoc in running_docs:
             _stopped_runs.add(str(rdoc["_id"]))
             if rdoc.get("active_job_id"):
@@ -1385,9 +1386,20 @@ async def _reserve_daily_lead_budget(
             upsert=True,
         )
 
-        # Ensure unique_leads_reserved is at least current_generated
+        # Ensure unique_leads_reserved is synced with actual generated leads when no stale reservation should block
         doc = await coll.find_one({"user_email": clean_email, "date": run_date})
         reserved_now = int((doc or {}).get("unique_leads_reserved") or (doc or {}).get("unique_leads_generated") or 0)
+        if reserved_now != current_generated:
+            await coll.update_one(
+                {"user_email": clean_email, "date": run_date},
+                {"$set": {
+                    "unique_leads_generated": current_generated,
+                    "unique_leads_reserved": current_generated,
+                    "remaining_leads": max(daily_target - current_generated, 0),
+                    "updated_at": now_utc,
+                }},
+            )
+            reserved_now = current_generated
         effective_used = max(reserved_now, current_generated)
         grant = min(requested, max(daily_target - effective_used, 0))
         if grant <= 0:
@@ -1993,33 +2005,46 @@ async def _run_single_user_pipeline_locked(
         default_country=target_country or "India",
         completed_area_keys=completed_area_keys,
     )
-    # Auto-rotation: if all areas were searched within cooldown_days in previous days,
-    # rotate cleanly while still skipping areas already searched today.
+    # Build rotation candidates (all areas not yet searched today) so that if primary
+    # cooldown-filtered areas finish before reaching daily_limit (e.g. 500), we continue
+    # rotating through remaining areas instead of stopping short.
+    today_area_keys = await _get_completed_area_keys(
+        db,
+        clean_email,
+        settings=None,
+        default_city=target_city,
+        cooldown_days=0,
+        since_utc=today_midnight_utc,
+    )
+    rotation_candidates = _build_ordered_area_queue(
+        discovered_areas=discovered_areas,
+        start_area_idx=start_area_idx,
+        fallback_areas=fallback_areas,
+        default_city=target_city,
+        default_state=target_state or "Gujarat",
+        default_country=target_country or "India",
+        completed_area_keys=today_area_keys,
+    )
     if not area_queue:
-        today_area_keys = await _get_completed_area_keys(
-            db,
-            clean_email,
-            settings=None,
-            default_city=target_city,
-            cooldown_days=0,
-            since_utc=today_midnight_utc,
-        )
-        area_queue = _build_ordered_area_queue(
-            discovered_areas=discovered_areas,
-            start_area_idx=start_area_idx,
-            fallback_areas=fallback_areas,
-            default_city=target_city,
-            default_state=target_state or "Gujarat",
-            default_country=target_country or "India",
-            completed_area_keys=today_area_keys,
-        )
+        area_queue = rotation_candidates
+        rotation_extras: List[Dict[str, Any]] = []
         if area_queue:
             logger.info(
                 f"[AUTO_LEADFINDER] [{clean_email}] All areas were within {area_cooldown_days}d cooldown; "
                 f"auto-rotating {len(area_queue)} areas not yet searched today."
             )
+    else:
+        primary_keys = {
+            (str(a.get("name") or "").strip().casefold(), str(a.get("city") or target_city).strip().casefold())
+            for a in area_queue
+        }
+        rotation_extras = [
+            a for a in rotation_candidates
+            if (str(a.get("name") or "").strip().casefold(), str(a.get("city") or target_city).strip().casefold()) not in primary_keys
+        ]
     if max_areas_per_run and int(max_areas_per_run) > 0:
         area_queue = area_queue[:int(max_areas_per_run)]
+        rotation_extras = []
 
     discovered_index_map = {
         (str(a.get("name", "")).casefold(), str(a.get("city") or target_city).casefold()): idx
@@ -2092,7 +2117,11 @@ async def _run_single_user_pipeline_locked(
                 return True
             return False
 
-        for q_idx, area_item in enumerate(area_queue):
+        area_timeout_minutes = max(int(settings.get("area_timeout_minutes") or DEFAULT_AREA_TIMEOUT_MINUTES), 1)
+        area_timeout_seconds = area_timeout_minutes * 60
+        q_idx = 0
+        while q_idx < len(area_queue):
+            area_item = area_queue[q_idx]
             if await _check_cancelled():
                 if not was_paused:
                     was_stopped = True
@@ -2138,7 +2167,11 @@ async def _run_single_user_pipeline_locked(
                 if area_item.get("maps_query")
                 else format_clean_location(area_name, area_city, area_district, area_state, area_country)
             )
-            next_area_item = area_queue[q_idx + 1] if (q_idx + 1) < total_queue_len else None
+            next_area_item = (
+                area_queue[q_idx + 1]
+                if (q_idx + 1) < len(area_queue)
+                else (rotation_extras[0] if rotation_extras else None)
+            )
             next_area_name = next_area_item["name"] if next_area_item else None
 
             area_saved = 0
@@ -2146,6 +2179,8 @@ async def _run_single_user_pipeline_locked(
             area_job_ids: List[str] = []
             area_failure_reason: Optional[str] = None
             area_had_error = False
+            area_timed_out = False
+            area_deadline = asyncio.get_running_loop().time() + area_timeout_seconds
 
             for keyword in active_keywords:
                 if await _check_cancelled():
@@ -2187,6 +2222,42 @@ async def _run_single_user_pipeline_locked(
                     if await _check_cancelled():
                         was_stopped = True
                         break
+                    remaining_area_seconds = area_deadline - asyncio.get_running_loop().time()
+                    if remaining_area_seconds <= 1:
+                        area_timed_out = True
+                        area_failure_reason = (
+                            f"Area exceeded {area_timeout_minutes}m timeout; "
+                            "marked as partially completed and continuing to next area."
+                        )
+                        batch_succeeded = True
+                        break
+                    job_id: Optional[str] = None
+                    auto_update_fields: Dict[str, Any] = {
+                        "is_auto_lead": True,
+                        "source": "auto_leadfinder",
+                        "requested_provider": "Auto LeadFinder",
+                        "campaign_id": str(run_id),
+                        "campaign_name": campaign_name,
+                        "assigned_to": user_id,
+                        "assigned_user_email": clean_email,
+                        "user_id": user_id,
+                        "visibility": default_visibility,
+                        "assigned_at": datetime.now(timezone.utc),
+                        "assigned_by": "AUTO_LEADFINDER",
+                        "auto_scraped_area": area_name,
+                        "auto_scraped_locality": area_name,
+                        "auto_scraped_pincode": area_pin,
+                        "auto_scraped_city": area_city,
+                        "auto_scraped_district": area_district,
+                        "auto_scraped_state": area_state,
+                        "auto_scraped_country": area_country,
+                        "auto_scraped_zone": area_zone,
+                        "auto_scraped_query": maps_query,
+                        "auto_scraped_at": datetime.now(timezone.utc),
+                    }
+                    if kw_clean:
+                        auto_update_fields["search_keyword"] = kw_clean
+                        auto_update_fields["category"] = kw_category
                     try:
                         search_name = f"Auto LeadFinder · {area_name} ({kw_clean or keyword})"
                         job_id = await progress_service.create_job(
@@ -2219,52 +2290,28 @@ async def _run_single_user_pipeline_locked(
                             }},
                         )
 
-                        await _execute_job_with_heartbeat(
-                            db=db,
-                            run_id=run_id,
-                            search_service=search_service,
-                            job_id=job_id,
-                            keyword=kw_clean or keyword,
-                            area=area_name,
-                            city=area_city,
-                            state=area_state,
-                            country=area_country,
-                            limit=batch_limit,
-                            provider="Auto LeadFinder",
-                            user_id=user_id or "system",
-                            exhaustive=True,
-                            grid_size=effective_grid_size,
-                            target_cap="ALL",
-                            max_consecutive_zero_queries=2,
-                            max_consecutive_skipped=35,
+                        await asyncio.wait_for(
+                            _execute_job_with_heartbeat(
+                                db=db,
+                                run_id=run_id,
+                                search_service=search_service,
+                                job_id=job_id,
+                                keyword=kw_clean or keyword,
+                                area=area_name,
+                                city=area_city,
+                                state=area_state,
+                                country=area_country,
+                                limit=batch_limit,
+                                provider="Auto LeadFinder",
+                                user_id=user_id or "system",
+                                exhaustive=True,
+                                grid_size=effective_grid_size,
+                                target_cap="ALL",
+                                max_consecutive_zero_queries=2,
+                                max_consecutive_skipped=35,
+                            ),
+                            timeout=remaining_area_seconds,
                         )
-
-                        auto_update_fields: Dict[str, Any] = {
-                            "is_auto_lead": True,
-                            "source": "auto_leadfinder",
-                            "requested_provider": "Auto LeadFinder",
-                            "campaign_id": str(run_id),
-                            "campaign_name": campaign_name,
-                            "assigned_to": user_id,
-                            "assigned_user_email": clean_email,
-                            "user_id": user_id,
-                            "visibility": default_visibility,
-                            "assigned_at": datetime.now(timezone.utc),
-                            "assigned_by": "AUTO_LEADFINDER",
-                            "auto_scraped_area": area_name,
-                            "auto_scraped_locality": area_name,
-                            "auto_scraped_pincode": area_pin,
-                            "auto_scraped_city": area_city,
-                            "auto_scraped_district": area_district,
-                            "auto_scraped_state": area_state,
-                            "auto_scraped_country": area_country,
-                            "auto_scraped_zone": area_zone,
-                            "auto_scraped_query": maps_query,
-                            "auto_scraped_at": datetime.now(timezone.utc),
-                        }
-                        if kw_clean:
-                            auto_update_fields["search_keyword"] = kw_clean
-                            auto_update_fields["category"] = kw_category
 
                         await db["leads"].update_many(
                             {"source_job_id": job_id},
@@ -2285,6 +2332,52 @@ async def _run_single_user_pipeline_locked(
                         if job_status_upper in ("STOPPED", "CANCELLED") or await _check_cancelled():
                             was_stopped = True
                         break
+                    except asyncio.TimeoutError:
+                        area_timed_out = True
+                        area_failure_reason = (
+                            f"Area exceeded {area_timeout_minutes}m timeout; "
+                            "marked as partially completed and continuing to next area."
+                        )
+                        logger.warning(
+                            f"[AUTO_LEADFINDER] [{clean_email}] Area '{area_name}' ({area_city}) "
+                            f"timed out after {area_timeout_minutes} minutes. Marking as PARTIAL and moving to next area."
+                        )
+                        if job_id:
+                            try:
+                                from app.services.search_engine.stop import stop_registry
+                                stop_registry.stop(job_id)
+                            except Exception:
+                                pass
+                            try:
+                                await db["leads"].update_many(
+                                    {"source_job_id": job_id},
+                                    {"$set": auto_update_fields},
+                                )
+                                newly_saved = await db["leads"].count_documents({"source_job_id": job_id})
+                                job_progress = await progress_service.get_job(job_id)
+                                job_duplicates = job_progress.get("duplicates", 0) if job_progress else 0
+                                area_saved += newly_saved
+                                area_dups += job_duplicates
+                                total_collected += newly_saved
+                                total_duplicates += job_duplicates
+                                await db["search_jobs"].update_one(
+                                    {"_id": ObjectId(job_id) if ObjectId.is_valid(job_id) else job_id},
+                                    {"$set": {
+                                        "status": "PARTIALLY_COMPLETED",
+                                        "source_exhausted": True,
+                                        "target_reached": False,
+                                        "completed_at": datetime.now(timezone.utc),
+                                        "updated_at": datetime.now(timezone.utc),
+                                        "message": (
+                                            f"Timed out after {area_timeout_minutes}m; "
+                                            f"saved {newly_saved} leads and moved to next area."
+                                        ),
+                                    }},
+                                )
+                            except Exception as timeout_cleanup_err:
+                                logger.debug(f"[AUTO_LEADFINDER] Timeout cleanup warning for {job_id}: {timeout_cleanup_err}")
+                        batch_succeeded = True
+                        break
                     except Exception as exec_err:
                         last_err_msg = str(exec_err)
                         logger.warning(
@@ -2297,6 +2390,8 @@ async def _run_single_user_pipeline_locked(
                 if was_stopped or await _check_cancelled():
                     was_stopped = True
                     break
+                if area_timed_out:
+                    break
                 if not batch_succeeded:
                     area_had_error = True
                     area_failure_reason = last_err_msg or "Area batch execution failed"
@@ -2305,7 +2400,10 @@ async def _run_single_user_pipeline_locked(
             remaining_after_area = max(target_for_this_run - total_collected, 0)
             total_today_now = daily_collected_before_run + total_collected
 
-            if area_had_error and area_saved == 0:
+            if area_timed_out:
+                area_status = "PARTIAL"
+                queue_display_status = "Partially Completed"
+            elif area_had_error and area_saved == 0:
                 area_status = "FAILED"
                 queue_display_status = "Failed"
             elif area_saved == 0:
@@ -2402,8 +2500,48 @@ async def _run_single_user_pipeline_locked(
                     was_stopped = True
                 break
 
-            if remaining_after_area > 0 and next_area_item and area_execution_delay_seconds > 0:
+            # If primary cooldown-filtered queue finished before reaching 500 leads,
+            # automatically rotate into remaining areas not yet searched today.
+            if (q_idx + 1) >= len(area_queue) and remaining_after_area > 0 and rotation_extras:
+                logger.info(
+                    f"[AUTO_LEADFINDER] [{clean_email}] Primary queue finished with "
+                    f"{total_today_now}/{daily_limit} leads ({remaining_after_area} remaining). "
+                    f"Rotating {len(rotation_extras)} additional areas not yet searched today."
+                )
+                base_idx = len(area_queue_items)
+                for r_idx, r_area in enumerate(rotation_extras):
+                    area_queue.append(r_area)
+                    area_queue_items.append({
+                        "area_id": f"{run_id}:{base_idx + r_idx}",
+                        "area": r_area["name"],
+                        "locality": r_area["name"],
+                        "city": r_area.get("city") or target_city,
+                        "pincode": r_area.get("pincode", ""),
+                        "priority": base_idx + r_idx + 1,
+                        "status": "Pending",
+                        "leads_collected": 0,
+                        "duplicates": 0,
+                        "search_job_ids": [],
+                        "started_at": None,
+                        "completed_at": None,
+                        "failure_reason": None,
+                    })
+                total_queue_len = len(area_queue)
+                next_rotated_name = rotation_extras[0]["name"]
+                rotation_extras = []
+                await db["auto_leadfinder_runs"].update_one(
+                    {"_id": run_id},
+                    {"$set": {
+                        "area_queue_items": area_queue_items,
+                        "areas_scheduled": len(area_queue_items),
+                        "next_area": next_rotated_name,
+                    }},
+                )
+
+            if remaining_after_area > 0 and (q_idx + 1) < len(area_queue) and area_execution_delay_seconds > 0:
                 await asyncio.sleep(area_execution_delay_seconds)
+
+            q_idx += 1
 
         if was_paused:
             await db["auto_leadfinder_runs"].update_one(

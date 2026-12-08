@@ -2119,9 +2119,11 @@ async def _run_single_user_pipeline_locked(
 
         area_timeout_minutes = max(int(settings.get("area_timeout_minutes") or DEFAULT_AREA_TIMEOUT_MINUTES), 1)
         area_timeout_seconds = area_timeout_minutes * 60
+        deep_pass_triggered = False
         q_idx = 0
         while q_idx < len(area_queue):
             area_item = area_queue[q_idx]
+            area_exhaustive = bool(area_item.get("_exhaustive", False))
             if await _check_cancelled():
                 if not was_paused:
                     was_stopped = True
@@ -2269,7 +2271,7 @@ async def _run_single_user_pipeline_locked(
                             limit=batch_limit,
                             provider="Auto LeadFinder",
                             user_id=user_id or "system",
-                            exhaustive=False,
+                            exhaustive=area_exhaustive,
                             grid_size=effective_grid_size,
                             target_cap="ALL",
                             campaign_id=str(run_id),
@@ -2304,11 +2306,11 @@ async def _run_single_user_pipeline_locked(
                                 limit=batch_limit,
                                 provider="Auto LeadFinder",
                                 user_id=user_id or "system",
-                                exhaustive=False,
+                                exhaustive=area_exhaustive,
                                 grid_size=effective_grid_size,
                                 target_cap="ALL",
                                 max_consecutive_zero_queries=2,
-                                max_consecutive_skipped=15,
+                                max_consecutive_skipped=25 if area_exhaustive else 15,
                             ),
                             timeout=remaining_area_seconds,
                         )
@@ -2537,6 +2539,64 @@ async def _run_single_user_pipeline_locked(
                         "next_area": next_rotated_name,
                     }},
                 )
+            elif (
+                (q_idx + 1) >= len(area_queue)
+                and remaining_after_area > 0
+                and not rotation_extras
+                and not deep_pass_triggered
+                and not (max_areas_per_run and int(max_areas_per_run) > 0)
+            ):
+                deep_pass_triggered = True
+                yield_by_key = {
+                    (str(loc.get("area") or loc.get("locality") or "").casefold(), str(loc.get("city") or target_city).casefold()): int(loc.get("leads_collected") or 0)
+                    for loc in localities_processed
+                }
+                deep_candidates = sorted(
+                    area_queue,
+                    key=lambda a: yield_by_key.get(
+                        (str(a.get("name") or "").casefold(), str(a.get("city") or target_city).casefold()), 0
+                    ),
+                    reverse=True,
+                )
+                # Prioritize areas that yielded leads; fallback to top 10 if none yielded
+                productive = [
+                    a for a in deep_candidates
+                    if yield_by_key.get((str(a.get("name") or "").casefold(), str(a.get("city") or target_city).casefold()), 0) > 0
+                ]
+                deep_pass_areas = [{**a, "_exhaustive": True} for a in (productive or deep_candidates[:10])]
+                if deep_pass_areas:
+                    logger.info(
+                        f"[AUTO_LEADFINDER] [{clean_email}] All {len(area_queue)} areas completed with "
+                        f"{total_today_now}/{daily_limit} leads ({remaining_after_area} remaining). "
+                        f"Starting Pass 2 deep search across {len(deep_pass_areas)} areas to complete {daily_limit} leads."
+                    )
+                    base_idx = len(area_queue_items)
+                    for r_idx, r_area in enumerate(deep_pass_areas):
+                        area_queue.append(r_area)
+                        area_queue_items.append({
+                            "area_id": f"{run_id}:{base_idx + r_idx}",
+                            "area": r_area["name"],
+                            "locality": r_area["name"],
+                            "city": r_area.get("city") or target_city,
+                            "pincode": r_area.get("pincode", ""),
+                            "priority": base_idx + r_idx + 1,
+                            "status": "Pending",
+                            "leads_collected": 0,
+                            "duplicates": 0,
+                            "search_job_ids": [],
+                            "started_at": None,
+                            "completed_at": None,
+                            "failure_reason": None,
+                        })
+                    total_queue_len = len(area_queue)
+                    await db["auto_leadfinder_runs"].update_one(
+                        {"_id": run_id},
+                        {"$set": {
+                            "area_queue_items": area_queue_items,
+                            "areas_scheduled": len(area_queue_items),
+                            "next_area": deep_pass_areas[0]["name"],
+                        }},
+                    )
 
             if remaining_after_area > 0 and (q_idx + 1) < len(area_queue) and area_execution_delay_seconds > 0:
                 await asyncio.sleep(area_execution_delay_seconds)

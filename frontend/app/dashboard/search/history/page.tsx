@@ -262,8 +262,13 @@ export default function SearchHistoryPage() {
         return [];
       }
     },
+    refetchInterval: 5000,
+    refetchOnWindowFocus: true,
   });
   const campaignOptions: any[] = campaignsData || [];
+  const hasRunningCampaign = campaignOptions.some(
+    (c: any) => String(c?.raw_status || c?.status || '').toUpperCase() === 'RUNNING'
+  );
 
   // Fetch batch of search jobs so same-date records merge accurately without splitting across pages
   const { data, isLoading } = useQuery({
@@ -303,7 +308,7 @@ export default function SearchHistoryPage() {
       const hasActive = list.some((j: any) =>
         ['RUNNING', 'QUEUED', 'PENDING', 'PROCESSING'].includes(String(j?.status || '').toUpperCase())
       );
-      return hasActive ? 5000 : 15000;
+      return hasActive || hasRunningCampaign ? 3000 : 5000;
     },
     refetchOnWindowFocus: true,
   });
@@ -323,7 +328,7 @@ export default function SearchHistoryPage() {
       });
       return res.data;
     },
-    refetchInterval: 15000,
+    refetchInterval: 5000,
     refetchOnWindowFocus: true,
   });
 
@@ -411,22 +416,6 @@ export default function SearchHistoryPage() {
         ? firstParsed.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })
         : 'Unknown Date';
 
-      const statusMetas = sortedGroupJobs.map((j) => getNormalizedStatus(j));
-      let combinedStatusMeta = statusMetas[0];
-      if (sortedGroupJobs.length > 1) {
-        if (statusMetas.some((m) => m.key === 'PROCESSING' || m.key === 'PENDING')) {
-          combinedStatusMeta = statusMetas.find((m) => m.key === 'PROCESSING' || m.key === 'PENDING')!;
-        } else if (statusMetas.every((m) => m.key === 'COMPLETED')) {
-          combinedStatusMeta = statusMetas[0];
-        } else if (statusMetas.every((m) => m.key === 'FAILED')) {
-          combinedStatusMeta = statusMetas[0];
-        } else if (statusMetas.every((m) => m.key === 'CANCELLED')) {
-          combinedStatusMeta = statusMetas[0];
-        } else {
-          combinedStatusMeta = STATUS_META_MAP['PARTIAL'];
-        }
-      }
-
       const sourceMetas = sortedGroupJobs.map((j) => getLeadSourceMeta(j));
       const hasAuto = sourceMetas.some((s) => s.key === 'auto');
       const hasManual = sourceMetas.some((s) => s.key === 'manual');
@@ -439,6 +428,24 @@ export default function SearchHistoryPage() {
               providerLabel: 'Multiple Sources',
             }
           : sourceMetas[0];
+
+      const statusMetas = sortedGroupJobs.map((j) => getNormalizedStatus(j));
+      let combinedStatusMeta = statusMetas[0];
+      if (sortedGroupJobs.length > 1) {
+        if (statusMetas.some((m) => m.key === 'PROCESSING' || m.key === 'PENDING')) {
+          combinedStatusMeta = statusMetas.find((m) => m.key === 'PROCESSING' || m.key === 'PENDING')!;
+        } else if (hasAuto && !hasManual && totalCollected >= DAILY_LEAD_TARGET) {
+          combinedStatusMeta = STATUS_META_MAP.COMPLETED;
+        } else if (statusMetas.every((m) => m.key === 'COMPLETED')) {
+          combinedStatusMeta = statusMetas[0];
+        } else if (statusMetas.every((m) => m.key === 'FAILED')) {
+          combinedStatusMeta = statusMetas[0];
+        } else if (statusMetas.every((m) => m.key === 'CANCELLED')) {
+          combinedStatusMeta = statusMetas[0];
+        } else {
+          combinedStatusMeta = STATUS_META_MAP['PARTIAL'];
+        }
+      }
 
       const uniqueKeywords = Array.from(
         new Set(sortedGroupJobs.map((j) => String(j?.keyword || '').trim()).filter(Boolean))

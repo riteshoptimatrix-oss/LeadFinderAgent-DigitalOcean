@@ -790,9 +790,11 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
             else:
                 lead_schedules.append(run_item)
 
-        # Emit individual COMPLETED entries for all already-performed areas so they remain
-        # visible under Completed (and are never re-scheduled when pausing/re-enabling automation)
+        # Emit individual COMPLETED entries for areas currently in completed_areas so they remain
+        # visible under Completed (and are never re-scheduled when pausing/re-enabling automation),
+        # while respecting Reset Completed (which clears completed_areas).
         if not schedules_cleared:
+            emitted_completed_keys: set[tuple[str, str]] = set()
             for c_entry in (auto_settings.get("completed_areas") or []):
                 if isinstance(c_entry, dict):
                     c_name = str(c_entry.get("name") or c_entry.get("locality") or "").strip()
@@ -805,20 +807,21 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                 if not c_name:
                     continue
                 c_key = (c_name.casefold(), c_city.casefold())
-                if c_key not in completed_area_details:
-                    completed_area_details[c_key] = {
-                        "name": c_name,
-                        "city": c_city,
-                        "pincode": "",
-                        "leads_collected": 0,
-                        "completed_at": schedule_created_str,
-                        "maps_query": format_clean_location(c_name, c_city, target_district, target_state, target_country),
-                        "active_job_id": None,
-                    }
+                if c_key in emitted_completed_keys:
+                    continue
+                emitted_completed_keys.add(c_key)
 
-            for (c_name_low, c_city_low), c_info in completed_area_details.items():
+                c_info = completed_area_details.get(c_key) or {
+                    "name": c_name,
+                    "city": c_city,
+                    "pincode": "",
+                    "leads_collected": 0,
+                    "completed_at": schedule_created_str,
+                    "maps_query": format_clean_location(c_name, c_city, target_district, target_state, target_country),
+                    "active_job_id": None,
+                }
                 c_leads = int(c_info.get("leads_collected") or 0)
-                c_id = f"completed_area_{re.sub(r'[^a-z0-9]+', '_', c_name_low).strip('_')}_{re.sub(r'[^a-z0-9]+', '_', c_city_low).strip('_')}"
+                c_id = f"completed_area_{re.sub(r'[^a-z0-9]+', '_', c_key[0]).strip('_')}_{re.sub(r'[^a-z0-9]+', '_', c_key[1]).strip('_')}"
                 c_time_raw = c_info.get("completed_at") or schedule_created_str
                 if isinstance(c_time_raw, datetime):
                     c_time_dt = c_time_raw.replace(tzinfo=timezone.utc) if c_time_raw.tzinfo is None else c_time_raw

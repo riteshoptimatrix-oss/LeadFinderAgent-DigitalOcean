@@ -206,7 +206,9 @@ export default function ScheduledTasksMonitor({
   ];
 
   const isSelectable = (item: ScheduledTaskItem) =>
-    item.id !== 'unconfigured_user_notice' && item.id !== 'disabled_automation_notice';
+    item.id !== 'unconfigured_user_notice' &&
+    item.id !== 'disabled_automation_notice' &&
+    !item.id.startsWith('completed_area_');
 
   const selectableFiltered = filteredSchedules.filter(isSelectable);
   const allFilteredSelected =

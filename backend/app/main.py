@@ -261,19 +261,30 @@ async def lifespan(app: FastAPI):
         except Exception as trial_err:
             logger.error(f"Startup trial expiration check error: {trial_err}")
 
-        campaign_worker = CampaignQueueWorker(db, batch_size=10, concurrency=5)
-        supervisor.register("campaign_queue", campaign_worker, factory=lambda d=db: CampaignQueueWorker(d, batch_size=10, concurrency=5))
+        # Start shared Playwright Chromium browser and leak-prevention watchdog
+        try:
+            from app.core.browser import start_browser, start_browser_watchdog
+            await start_browser()
+            start_browser_watchdog()
+        except Exception as browser_err:
+            logger.error(f"Startup shared browser initialization error: {browser_err}")
 
-        email_worker_instance.start()
-        supervisor.register("email", email_worker_instance)
+        if app_settings.ENABLE_LEGACY_WORKERS:
+            campaign_worker = CampaignQueueWorker(db, batch_size=10, concurrency=5)
+            supervisor.register("campaign_queue", campaign_worker, factory=lambda d=db: CampaignQueueWorker(d, batch_size=10, concurrency=5))
 
-        wa_worker = EnhancedWAQueueWorker(db, batch_size=10, concurrency=5, message_delay=2.0)
-        supervisor.register("wa_queue", wa_worker, factory=lambda d=db: EnhancedWAQueueWorker(d, batch_size=10, concurrency=5, message_delay=2.0))
+            email_worker_instance.start()
+            supervisor.register("email", email_worker_instance)
 
-        wa_ai_cloud_worker = WAAICloudWorker(db)
-        supervisor.register("wa_ai_cloud_queue", wa_ai_cloud_worker, factory=lambda d=db: WAAICloudWorker(d))
+            wa_worker = EnhancedWAQueueWorker(db, batch_size=10, concurrency=5, message_delay=2.0)
+            supervisor.register("wa_queue", wa_worker, factory=lambda d=db: EnhancedWAQueueWorker(d, batch_size=10, concurrency=5, message_delay=2.0))
 
-        # Pre-warm Playwright browser for AI Content Generator in background
+            wa_ai_cloud_worker = WAAICloudWorker(db)
+            supervisor.register("wa_ai_cloud_queue", wa_ai_cloud_worker, factory=lambda d=db: WAAICloudWorker(d))
+        else:
+            logger.info("[STARTUP] Legacy campaign/email/WA workers disabled (ENABLE_LEGACY_WORKERS=false).")
+
+        # Pre-warm Playwright browser for AI Content Generator only when explicitly enabled
         async def _prewarm_ai_content_browser():
             try:
                 from app.services.ai_content.gemini_service import gemini_service
@@ -282,7 +293,10 @@ async def lifespan(app: FastAPI):
             except Exception as exc:
                 logger.warning(f"[STARTUP] AI Content browser pre-warm skipped: {exc}")
 
-        asyncio.create_task(_prewarm_ai_content_browser())
+        if app_settings.PREWARM_AI_BROWSER:
+            asyncio.create_task(_prewarm_ai_content_browser())
+        else:
+            logger.info("[STARTUP] AI Content browser pre-warm disabled (PREWARM_AI_BROWSER=false; will launch on demand).")
 
         # Background phone validation & website discovery for existing leads
         async def _background_phone_resolution_loop():
@@ -310,11 +324,15 @@ async def lifespan(app: FastAPI):
 
 
 
-        advanced_analysis_worker = AdvancedAnalysisWorker(db)
-        supervisor.register("advanced_analysis", advanced_analysis_worker, factory=lambda d=db: AdvancedAnalysisWorker(d))
+        if app_settings.ENABLE_LEGACY_WORKERS:
+            advanced_analysis_worker = AdvancedAnalysisWorker(db)
+            supervisor.register("advanced_analysis", advanced_analysis_worker, factory=lambda d=db: AdvancedAnalysisWorker(d))
 
-        auto_report_worker = AutoReportWorker(db, check_interval=30)
-        supervisor.register("auto_report", auto_report_worker, factory=lambda d=db: AutoReportWorker(d, check_interval=30))
+        if app_settings.ENABLE_AUTO_REPORT_WORKER:
+            auto_report_worker = AutoReportWorker(db, check_interval=30)
+            supervisor.register("auto_report", auto_report_worker, factory=lambda d=db: AutoReportWorker(d, check_interval=30))
+        else:
+            logger.info("[STARTUP] AutoReportWorker disabled (ENABLE_AUTO_REPORT_WORKER=false; reports generate on demand).")
 
         crm_automation_worker = CRMAutomationWorker(db, check_interval=60)
         supervisor.register("crm_automation", crm_automation_worker, factory=lambda d=db: CRMAutomationWorker(d, check_interval=60))
@@ -503,7 +521,12 @@ async def lifespan(app: FastAPI):
         from app.services.ai_content.gemini_service import gemini_service
         await gemini_service.close()
     except Exception as e:
-        logger.warning(f"Error closing browser service: {e}")
+        logger.warning(f"Error closing AI content browser service: {e}")
+    try:
+        from app.core.browser import close_browser
+        await close_browser()
+    except Exception as e:
+        logger.warning(f"Error closing shared Playwright browser: {e}")
     await supervisor.stop_all(timeout=30)
     scheduler.shutdown()
     await close_mongo_connection()

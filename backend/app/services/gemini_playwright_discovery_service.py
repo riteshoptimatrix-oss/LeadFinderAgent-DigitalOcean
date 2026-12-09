@@ -230,22 +230,32 @@ class GeminiPlaywrightDiscoveryService:
         Execute the Playwright browser session against https://gemini.google.com
         and return Gemini's raw generated text response.
         """
+        from app.core.browser import acquire_browser_slot, get_browser
         headless = os.getenv("GEMINI_PLAYWRIGHT_HEADLESS", "true").strip().lower() != "false"
         timeout_seconds = int(os.getenv("GEMINI_PLAYWRIGHT_TIMEOUT_SECONDS", "150"))
 
-        browser = None
-        context = None
-        async with async_playwright() as p:
+        async with acquire_browser_slot():
+            browser = None
+            own_browser = False
+            context = None
+            page = None
+            playwright_ctx = None
             try:
-                browser = await p.chromium.launch(
-                    headless=headless,
-                    args=[
-                        "--no-sandbox",
-                        "--disable-dev-shm-usage",
-                        "--disable-gpu",
-                        "--disable-blink-features=AutomationControlled",
-                    ],
-                )
+                if headless:
+                    browser = await get_browser()
+                else:
+                    playwright_ctx = await async_playwright().start()
+                    browser = await playwright_ctx.chromium.launch(
+                        headless=False,
+                        args=[
+                            "--no-sandbox",
+                            "--disable-dev-shm-usage",
+                            "--disable-gpu",
+                            "--disable-blink-features=AutomationControlled",
+                        ],
+                    )
+                    own_browser = True
+
                 context = await browser.new_context(
                     viewport={"width": 1280, "height": 900},
                     locale="en-US",
@@ -258,7 +268,7 @@ class GeminiPlaywrightDiscoveryService:
                 page = await context.new_page()
 
                 logger.info(f"[GEMINI_PLAYWRIGHT] Navigating to {GEMINI_URL}")
-                await page.goto(GEMINI_URL, wait_until="domcontentloaded", timeout=45000)
+                await page.goto(GEMINI_URL, wait_until="domcontentloaded", timeout=30000)
                 await page.wait_for_timeout(2500)
 
                 gate_error = await self._check_for_gate(page)
@@ -376,14 +386,24 @@ class GeminiPlaywrightDiscoveryService:
                     f"Timed out after {timeout_seconds}s waiting for OptiAI response."
                 )
             finally:
+                if page:
+                    try:
+                        await page.close()
+                    except Exception:
+                        pass
                 if context:
                     try:
                         await context.close()
                     except Exception:
                         pass
-                if browser:
+                if own_browser and browser:
                     try:
                         await browser.close()
+                    except Exception:
+                        pass
+                if playwright_ctx:
+                    try:
+                        await playwright_ctx.stop()
                     except Exception:
                         pass
 

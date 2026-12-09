@@ -38,6 +38,19 @@ class Settings(BaseSettings):
     # Request Limits
     MAX_REQUEST_SIZE_MB: int = 10
 
+    # Browser & Worker Resource Controls
+    BROWSER_MAX_CONCURRENCY: int = 3
+    BROWSER_PAGE_TIMEOUT_MS: int = 30000
+    BROWSER_WATCHDOG_INTERVAL_SECONDS: int = 300
+    BROWSER_MAX_CHILD_PROCESSES: int = 15
+    PREWARM_AI_BROWSER: bool = False
+    ENABLE_AUTO_REPORT_WORKER: bool = False
+    ENABLE_LEGACY_WORKERS: bool = False
+    SCREENSHOT_RETENTION_DAYS: int = 7
+    REPORT_RETENTION_DAYS: int = 14
+    UIUX_SCREENSHOT_FORMAT: str = "jpeg"
+    UIUX_SCREENSHOT_QUALITY: int = 80
+
     # Environment
     ENVIRONMENT: str = "development"
     FRONTEND_BASE_URL: str = "http://localhost:3000"

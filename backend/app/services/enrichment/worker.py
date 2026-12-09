@@ -78,7 +78,7 @@ class EnrichmentQueueWorker:
                     )
                 
                 if not job:
-                    await asyncio.sleep(2)
+                    await asyncio.sleep(10)
                     continue
                     
                 async with self._semaphore:

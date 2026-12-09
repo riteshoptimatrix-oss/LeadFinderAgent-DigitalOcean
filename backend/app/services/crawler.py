@@ -5,15 +5,17 @@ import socket
 from urllib.parse import urljoin, urlparse, urlunparse
 from typing import Dict, Any, Set
 
-from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeout
+from playwright.async_api import TimeoutError as PlaywrightTimeout, Error as PlaywrightError
 from bs4 import BeautifulSoup
 import httpx
+from app.core.browser import new_browser_context
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
 class WebsiteCrawler:
-    def __init__(self, timeout: int = 15000, max_pages: int = 50, max_depth: int = 3):
-        self.timeout = timeout
+    def __init__(self, timeout: int = 30000, max_pages: int = 50, max_depth: int = 3):
+        self.timeout = timeout or int(settings.BROWSER_PAGE_TIMEOUT_MS)
         self.max_pages = max_pages
         self.max_depth = max_depth
 
@@ -241,22 +243,11 @@ class WebsiteCrawler:
             "start_time": time.time()
         }
         
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(
-                headless=True,
-                args=[
-                    '--no-sandbox',
-                    '--disable-dev-shm-usage',
-                    '--disable-gpu',
-                    '--js-flags=--max-old-space-size=512'
-                ]
-            )
-            context = await browser.new_context(
-                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
-                ignore_https_errors=True,
-                viewport={"width": 1920, "height": 1080}
-            )
-            
+        async with new_browser_context(
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
+            ignore_https_errors=True,
+            viewport={"width": 1920, "height": 1080}
+        ) as context:
             while queue and metrics["pages_crawled"] < self.max_pages:
                 current_url, depth = queue.pop(0)
                 
@@ -313,8 +304,6 @@ class WebsiteCrawler:
                         "current_depth": depth,
                         "queue_size": len(queue)
                     })
-                        
-            await browser.close()
             
         metrics["crawl_time_seconds"] = time.time() - metrics["start_time"]
         

@@ -133,7 +133,13 @@ class CrawlEngine:
                 seen_seed.add(sm_url)
                 queue.append((sm_url, 0))
 
-        context = await browser_manager.create_context()
+        from app.core.browser import shared_browser_manager
+        await shared_browser_manager.semaphore.acquire()
+        try:
+            context = await browser_manager.create_context()
+        except Exception:
+            shared_browser_manager.semaphore.release()
+            raise
 
         try:
             # Concurrent crawl workers (Phase 9 — concurrent crawling)
@@ -215,7 +221,10 @@ class CrawlEngine:
         except Exception as e:
             logger.error(f"Error crawling {start_url}: {repr(e)}")
         finally:
-            await browser_manager.close_context(context)
+            try:
+                await browser_manager.close_context(context)
+            finally:
+                shared_browser_manager.semaphore.release()
 
         await session_collection.update_one(
             {"_id": session_dict["_id"]},

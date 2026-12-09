@@ -3,7 +3,9 @@ import asyncio
 import os
 import uuid
 from typing import List
-from playwright.async_api import async_playwright
+from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
+from app.core.browser import new_browser_context
+from app.core.config import settings
 
 from app.models.ui_ux_analysis import (
     UiUxAnalysisResultCreate, UIUXScorecard, VisualIssue, ScreenshotRecord
@@ -29,31 +31,28 @@ class UiUxAnalysisService:
 
     async def _capture_screenshots_internal(self, url: str, on_update=None) -> List[ScreenshotRecord]:
         screenshots = []
-        
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(
-                headless=True,
-                args=[
-                    '--no-sandbox',
-                    '--disable-dev-shm-usage',
-                    '--disable-gpu',
-                    '--js-flags=--max-old-space-size=512'
-                ]
+        img_format = (settings.UIUX_SCREENSHOT_FORMAT or "jpeg").lower()
+        if img_format not in ("jpeg", "png"):
+            img_format = "jpeg"
+        ext = "jpg" if img_format == "jpeg" else "png"
+        page_timeout = int(settings.BROWSER_PAGE_TIMEOUT_MS or 30000)
+
+        for device, size in self.viewports.items():
+            if on_update:
+                await on_update("Taking Screenshots", url, {"current_stage": f"Capturing {device} Viewport"})
+
+            user_agent = (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                if device == "Desktop"
+                else "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1"
             )
-            
-            for device, size in self.viewports.items():
-                if on_update:
-                    await on_update("Taking Screenshots", url, {"current_stage": f"Capturing {device} Viewport"})
-                    
-                context = await browser.new_context(
-                    viewport=size,
-                    user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" if device == "Desktop" else "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1"
-                )
-                
-                page = await context.new_page()
+
+            async with new_browser_context(viewport=size, user_agent=user_agent) as context:
+                page = None
                 try:
-                    await page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                    
+                    page = await context.new_page()
+                    await page.goto(url, wait_until="domcontentloaded", timeout=page_timeout)
+
                     # Force lazy loading
                     await page.evaluate("""
                         async () => {
@@ -73,14 +72,18 @@ class UiUxAnalysisService:
                             window.scrollTo(0, 0);
                         }
                     """)
-                    
-                    await asyncio.sleep(1) # wait for animations
-                    
-                    filename = f"{uuid.uuid4()}_{device.lower()}.png"
+
+                    await asyncio.sleep(1)  # wait for animations
+
+                    filename = f"{uuid.uuid4()}_{device.lower()}.{ext}"
                     filepath = os.path.join(self.storage_dir, filename)
-                    
-                    await page.screenshot(path=filepath, full_page=True)
-                    
+
+                    screenshot_kwargs = {"path": filepath, "full_page": True, "type": img_format}
+                    if img_format == "jpeg":
+                        screenshot_kwargs["quality"] = int(settings.UIUX_SCREENSHOT_QUALITY or 80)
+
+                    await page.screenshot(**screenshot_kwargs)
+
                     file_size = os.path.getsize(filepath)
                     screenshots.append(ScreenshotRecord(
                         url=url,
@@ -90,13 +93,17 @@ class UiUxAnalysisService:
                         height=size["height"],
                         file_size_bytes=file_size
                     ))
+                except (PlaywrightTimeout, PlaywrightError, TimeoutError) as e:
+                    logger.error(f"Playwright error during {device} screenshot for {url}: {e}")
                 except Exception as e:
-                    logger.error(f"Failed screenshot for {device}: {e}")
+                    logger.error(f"Failed screenshot for {device} on {url}: {e}")
                 finally:
-                    await context.close()
-                    
-            await browser.close()
-            
+                    if page is not None:
+                        try:
+                            await page.close()
+                        except Exception:
+                            pass
+
         return screenshots
 
     async def _evaluate_heuristics(self, html: str, url: str) -> tuple[List[VisualIssue], UIUXScorecard]:

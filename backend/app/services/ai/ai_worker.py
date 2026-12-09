@@ -38,7 +38,7 @@ class AIQueueWorker:
                 ).limit(self.batch_size).to_list(length=None)
 
                 if not items:
-                    await asyncio.sleep(5)
+                    await asyncio.sleep(10)
                     continue
                     
                 # Mark as processing

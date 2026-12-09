@@ -1,36 +1,25 @@
 import asyncio
 import time
 from typing import Dict, Any, Optional
-from playwright.async_api import async_playwright, Browser, BrowserContext, Page, TimeoutError as PlaywrightTimeout
+from playwright.async_api import Browser, BrowserContext, Page, TimeoutError as PlaywrightTimeout
+from app.core.browser import get_browser, acquire_browser_slot
 from app.core.logger import logger
 
 class BrowserManager:
     def __init__(self):
-        self.playwright = None
         self.browser: Optional[Browser] = None
 
     async def start(self):
-        if not self.playwright:
-            self.playwright = await async_playwright().start()
-        if not self.browser:
-            self.browser = await self.playwright.chromium.launch(
-                headless=True,
-                args=['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
-            )
+        self.browser = await get_browser()
 
     async def stop(self):
-        if self.browser:
-            await self.browser.close()
-            self.browser = None
-        if self.playwright:
-            await self.playwright.stop()
-            self.playwright = None
+        # Shared browser lifecycle is managed by app.core.browser
+        self.browser = None
 
     async def create_context(self) -> BrowserContext:
-        if not self.browser:
-            await self.start()
-        
-        context = await self.browser.new_context(
+        browser = await get_browser()
+        self.browser = browser
+        context = await browser.new_context(
             viewport={'width': 1920, 'height': 1080},
             user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
         )

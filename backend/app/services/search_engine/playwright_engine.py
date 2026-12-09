@@ -59,6 +59,8 @@ class PlaywrightEngine:
 
         self._proactor_loop: Optional[asyncio.AbstractEventLoop] = None
         self._proactor_thread: Optional[threading.Thread] = None
+        self._uses_shared_browser: bool = False
+        self._slot_acquired: bool = False
         
     async def start_browser(self):
         """Launches Chromium in headless mode."""
@@ -79,30 +81,45 @@ class PlaywrightEngine:
         return await self._start_browser_internal()
 
     async def _start_browser_internal(self):
-        logger.info("[ENGINE] Starting Playwright Chromium (Turbo Mode: Images & Fonts Disabled)...")
-        self.playwright = await async_playwright().start()
-        self.browser = await self.playwright.chromium.launch(
-            headless=True,
-            args=[
-                "--disable-blink-features=AutomationControlled",
-                "--no-sandbox",
-                "--disable-dev-shm-usage",
-                "--disable-gpu",
-                "--blink-settings=imagesEnabled=false",
-                "--disable-remote-fonts",
-                "--disable-background-networking",
-                "--disable-default-apps",
-                "--disable-extensions",
-                "--disable-sync",
-                "--mute-audio",
-                "--no-first-run",
-                "--js-flags=--max-old-space-size=512",
-                "--disable-breakpad",
-                "--disable-component-update",
-                "--disable-renderer-backgrounding",
-                "--disable-backgrounding-occluded-windows",
-            ]
-        )
+        from app.core.browser import get_browser, shared_browser_manager
+
+        if not self._needs_proactor:
+            await shared_browser_manager.semaphore.acquire()
+            self._slot_acquired = True
+            try:
+                self.browser = await get_browser()
+                self._uses_shared_browser = True
+            except Exception:
+                self._slot_acquired = False
+                shared_browser_manager.semaphore.release()
+                raise
+        else:
+            logger.info("[ENGINE] Starting Playwright Chromium (Proactor Fallback)...")
+            self.playwright = await async_playwright().start()
+            self.browser = await self.playwright.chromium.launch(
+                headless=True,
+                args=[
+                    "--disable-blink-features=AutomationControlled",
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--disable-gpu",
+                    "--blink-settings=imagesEnabled=false",
+                    "--disable-remote-fonts",
+                    "--disable-background-networking",
+                    "--disable-default-apps",
+                    "--disable-extensions",
+                    "--disable-sync",
+                    "--mute-audio",
+                    "--no-first-run",
+                    "--js-flags=--max-old-space-size=512",
+                    "--disable-breakpad",
+                    "--disable-component-update",
+                    "--disable-renderer-backgrounding",
+                    "--disable-backgrounding-occluded-windows",
+                ]
+            )
+            self._uses_shared_browser = False
+
         self.context = await self.browser.new_context(
             viewport={'width': 1280, 'height': 800},
             user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
@@ -172,10 +189,11 @@ class PlaywrightEngine:
             self.context = None
 
         if self.browser:
-            try:
-                await self.browser.close()
-            except Exception:
-                logger.warning("[ENGINE] Browser close raised; attempting to force-stop playwright.", exc_info=True)
+            if not self._uses_shared_browser:
+                try:
+                    await self.browser.close()
+                except Exception:
+                    logger.warning("[ENGINE] Browser close raised; attempting to force-stop playwright.", exc_info=True)
             self.browser = None
 
         if self.playwright:
@@ -184,6 +202,14 @@ class PlaywrightEngine:
             except Exception:
                 logger.warning("[ENGINE] Playwright stop raised.", exc_info=True)
             self.playwright = None
+
+        if self._slot_acquired:
+            self._slot_acquired = False
+            try:
+                from app.core.browser import shared_browser_manager
+                shared_browser_manager.semaphore.release()
+            except Exception:
+                pass
 
         await asyncio.sleep(0.05)
         logger.info("[ENGINE] Browser closed.")

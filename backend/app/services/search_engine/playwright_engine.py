@@ -102,7 +102,7 @@ class PlaywrightEngine:
         async def _block_heavy_resources(route):
             req = route.request
             rtype = req.resource_type
-            if rtype in ("image", "media", "font"):
+            if rtype in ("image", "media", "font", "ping", "csp_report", "manifest"):
                 await route.abort()
                 return
             url_low = req.url.lower()
@@ -111,7 +111,8 @@ class PlaywrightEngine:
                 "googletagmanager.com", "play.google.com/log", "ggpht.com",
                 "lh3.googleusercontent.com", "lh4.googleusercontent.com", "lh5.googleusercontent.com",
                 "streetviewpixels", "photometa", "/maps/vt", "khms",
-                "/maps/preview/log204", "gen_204"
+                "/maps/preview/log204", "gen_204",
+                "fonts.googleapis.com", "fonts.gstatic.com", "ogs.google.com", "csp.withgoogle.com"
             )):
                 await route.abort()
             else:
@@ -767,23 +768,47 @@ class PlaywrightEngine:
                 try:
                     if stop_event.is_set():
                         break
-                    if wp.is_closed():
-                        wp = await self.context.new_page()
 
-                    await wp.goto(target_href, wait_until="commit", timeout=worker_goto_timeout)
-                    try:
-                        await wp.wait_for_selector('h1.DUwDvf, h1, [data-item-id]', timeout=worker_sel_timeout)
-                    except PlaywrightError:
-                        pass
+                    extracted_ok = False
+                    for attempt in range(2):
+                        if stop_event.is_set():
+                            break
+                        if wp.is_closed():
+                            wp = await self.context.new_page()
+                        try:
+                            await wp.goto(target_href, wait_until="commit", timeout=worker_goto_timeout)
+                            try:
+                                await wp.wait_for_selector(
+                                    'h1.DUwDvf, div[role="main"] h1, [data-item-id^="phone:"]',
+                                    timeout=worker_sel_timeout,
+                                )
+                            except PlaywrightError:
+                                pass
 
-                    c_url = wp.url
-                    if extract_data:
-                        extracted = await wp.evaluate(self._JS_EXTRACT_BUSINESS)
-                        if extracted:
-                            await result_queue.put((extracted, c_url))
-                    else:
-                        c_html = await wp.content()
-                        await result_queue.put((c_html, c_url))
+                            c_url = wp.url
+                            if extract_data:
+                                extracted = await wp.evaluate(self._JS_EXTRACT_BUSINESS)
+                                if extracted:
+                                    await result_queue.put((extracted, c_url))
+                            else:
+                                c_html = await wp.content()
+                                await result_queue.put((c_html, c_url))
+                            extracted_ok = True
+                            break
+                        except Exception as nav_err:
+                            # Reset dirty tab after timeout/interrupted navigation so the next URL never collides
+                            try:
+                                if not wp.is_closed():
+                                    await wp.close()
+                            except Exception:
+                                pass
+                            if attempt == 0 and not stop_event.is_set():
+                                try:
+                                    wp = await self.context.new_page()
+                                except Exception:
+                                    break
+                            else:
+                                logger.debug(f"[ENGINE] Worker failed for {target_href}: {nav_err}")
                 except Exception as e:
                     logger.debug(f"[ENGINE] Worker failed for {target_href}: {e}")
                 finally:

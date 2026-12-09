@@ -73,6 +73,14 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    // Render immediately if we already have a hydrated user & token,
+    // while still validating the session in the background.
+    if (useAuthStore.getState().user) {
+      setIsChecking(false);
+      validateSession();
+      return;
+    }
+
     validateSession().finally(() => {
       setIsChecking(false);
     });

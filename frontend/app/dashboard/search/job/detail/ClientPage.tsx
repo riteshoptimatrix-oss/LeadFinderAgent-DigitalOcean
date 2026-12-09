@@ -143,6 +143,7 @@ export default function JobProgressPage() {
   const [showConfigDrawer, setShowConfigDrawer] = useState(false);
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [copiedPhoneId, setCopiedPhoneId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const { data: initialJob, isLoading } = useQuery({
     queryKey: ['searchJob', id],
@@ -695,7 +696,32 @@ export default function JobProgressPage() {
   };
 
   const isTerminalStatus = job && ['COMPLETED', 'PARTIALLY_COMPLETED', 'FAILED', 'CANCELLED', 'TIMEOUT', 'STOPPED'].includes(job.status);
-  const displayDuration = job?.duration_seconds || 0;
+
+  // Tick every second while the job is active so Elapsed Time updates in real time
+  useEffect(() => {
+    if (!job || isTerminalStatus) return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [Boolean(job), Boolean(isTerminalStatus)]);
+
+  const displayDuration = useMemo(() => {
+    const backendDuration = typeof job?.duration_seconds === 'number' ? job.duration_seconds : 0;
+    const startD = parseSafeDate(job?.started_at || job?.created_at);
+    if (isTerminalStatus) {
+      if (backendDuration > 0) return backendDuration;
+      const endD = parseSafeDate(job?.completed_at);
+      if (startD && endD) {
+        return Math.max(0, Math.floor((endD.getTime() - startD.getTime()) / 1000));
+      }
+      return 0;
+    }
+    if (!startD) return backendDuration;
+    const liveElapsed = Math.max(0, Math.floor((nowMs - startD.getTime()) / 1000));
+    return Math.max(backendDuration, liveElapsed);
+  }, [job?.duration_seconds, job?.started_at, job?.created_at, job?.completed_at, isTerminalStatus, nowMs]);
 
   const targetLeads = job?.requested_target ?? job?.limit ?? 100;
   const completedLeads = job?.completed_leads || 0;

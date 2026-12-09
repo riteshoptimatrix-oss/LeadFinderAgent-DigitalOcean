@@ -117,9 +117,15 @@ async def get_search_history(
     ]
 
     try:
+        user_role_upper = str(getattr(current_user, "role", "") or "").strip().upper()
+        is_admin_user = (
+            user_role_upper in ("ADMIN", "SUPER_ADMIN")
+            or getattr(current_user, "is_superuser", False) is True
+            or getattr(current_user, "is_platform_admin", False) is True
+        )
         base_user_query: Dict[str, Any] = (
             {"user_id": str(current_user.id)}
-            if getattr(current_user, "role", "") != "ADMIN"
+            if not is_admin_user
             else {}
         )
 
@@ -139,7 +145,17 @@ async def get_search_history(
                 ]
             })
         if status and status != "ALL":
-            and_clauses.append({"status": status})
+            st_upper = status.strip().upper()
+            if st_upper == "PROCESSING":
+                and_clauses.append({"status": {"$in": ["RUNNING", "PROCESSING"]}})
+            elif st_upper == "PENDING":
+                and_clauses.append({"status": {"$in": ["PENDING", "QUEUED"]}})
+            elif st_upper == "PARTIAL":
+                and_clauses.append({"status": "PARTIALLY_COMPLETED"})
+            elif st_upper == "CANCELLED":
+                and_clauses.append({"status": {"$in": ["CANCELLED", "STOPPED", "TIMEOUT"]}})
+            else:
+                and_clauses.append({"status": st_upper})
 
         if campaign_id and campaign_id.strip():
             and_clauses.append({"campaign_id": campaign_id.strip()})

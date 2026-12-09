@@ -234,6 +234,10 @@ export default function SearchHistoryPage() {
   const [dateTo, setDateTo] = useState('');
 
   useEffect(() => {
+    setPage(0);
+  }, [keyword, status, leadSource, campaignId, dateFrom, dateTo]);
+
+  useEffect(() => {
     if (typeof window !== 'undefined') {
       const sp = new URLSearchParams(window.location.search);
       const cid = sp.get('campaign_id');
@@ -687,6 +691,7 @@ export default function SearchHistoryPage() {
                   updated.status = 'FAILED';
                   changed = true;
                   setTimeout(() => {
+                    queryClient.invalidateQueries({ queryKey: ['searchHistory'] });
                     queryClient.invalidateQueries({ queryKey: ['searchHistorySummary'] });
                   }, 1000);
                 }
@@ -694,6 +699,7 @@ export default function SearchHistoryPage() {
                   updated.status = 'STOPPED';
                   changed = true;
                   setTimeout(() => {
+                    queryClient.invalidateQueries({ queryKey: ['searchHistory'] });
                     queryClient.invalidateQueries({ queryKey: ['searchHistorySummary'] });
                   }, 1000);
                 }

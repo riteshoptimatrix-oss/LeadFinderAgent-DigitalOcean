@@ -211,14 +211,44 @@ export default function ScheduledTasksMonitor({
     !item.id.startsWith('completed_area_');
 
   const selectableFiltered = filteredSchedules.filter(isSelectable);
+  const selectablePage = paginatedSchedules.filter(isSelectable);
   const allFilteredSelected =
     selectableFiltered.length > 0 && selectableFiltered.every((item) => selectedIds.has(item.id));
+  const allPageSelected =
+    selectablePage.length > 0 && selectablePage.every((item) => selectedIds.has(item.id));
+  const lastClickedIndexRef = useRef<number | null>(null);
 
-  const toggleSelect = (id: string) => {
+  const toggleSelect = (id: string, rowIdx?: number, shiftKey?: boolean) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (shiftKey && rowIdx !== undefined && lastClickedIndexRef.current !== null) {
+        const start = Math.min(lastClickedIndexRef.current, rowIdx);
+        const end = Math.max(lastClickedIndexRef.current, rowIdx);
+        for (let i = start; i <= end; i++) {
+          const rowItem = paginatedSchedules[i];
+          if (rowItem && isSelectable(rowItem)) {
+            next.add(rowItem.id);
+          }
+        }
+      } else {
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+      }
+      if (rowIdx !== undefined) {
+        lastClickedIndexRef.current = rowIdx;
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectPage = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        selectablePage.forEach((item) => next.delete(item.id));
+      } else {
+        selectablePage.forEach((item) => next.add(item.id));
+      }
       return next;
     });
   };
@@ -663,12 +693,21 @@ export default function ScheduledTasksMonitor({
         </div>
       </div>
 
-      {/* Selected Schedules Action Banner (Matches Leads Page 1:1) */}
+      {/* Selected Schedules Action Banner */}
       {selectedIds.size > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 bg-blue-50 border border-blue-200 rounded-2xl shadow-xs">
-          <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-blue-800">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-blue-50 border border-blue-200 rounded-2xl shadow-xs">
+          <div className="flex items-center gap-2.5 flex-wrap text-xs font-semibold text-blue-800">
             <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse" />
             <span>{selectedIds.size} schedule{selectedIds.size === 1 ? '' : 's'} selected</span>
+            {!allFilteredSelected && selectableFiltered.length > selectedIds.size && (
+              <button
+                type="button"
+                onClick={toggleSelectAll}
+                className="text-blue-700 underline hover:text-blue-900 font-bold cursor-pointer"
+              >
+                Select all {selectableFiltered.length} matching
+              </button>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -677,7 +716,7 @@ export default function ScheduledTasksMonitor({
               className="px-3.5 py-1.5 bg-white border border-rose-200 hover:bg-rose-50 text-rose-600 rounded-lg text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              <span>Delete Selected</span>
+              <span>Delete Selected ({selectedIds.size})</span>
             </button>
             <button
               type="button"
@@ -721,261 +760,219 @@ export default function ScheduledTasksMonitor({
             </p>
           </div>
         ) : (
-          paginatedSchedules.map((item) => {
-            const isCompleted = item.status === 'COMPLETED';
-            const isRunning = item.status === 'RUNNING';
-
-            const receivedLeads = typeof item.leads_received === 'number' && !isNaN(item.leads_received) && item.leads_received > 0
-              ? item.leads_received
-              : 0;
-            const targetQuota = typeof item.target === 'number' && !isNaN(item.target) && item.target > 0
-              ? item.target
-              : 100;
-
-            const calculatedPercentage = typeof item.progress_percentage === 'number' && !isNaN(item.progress_percentage)
-              ? item.progress_percentage
-              : targetQuota > 0
-                ? Math.round((receivedLeads / targetQuota) * 100)
-                : 0;
-
-            const visualBarWidth = Math.min(100, Math.max(0, calculatedPercentage));
-            const cleanTargetArea = formatCleanLocation(item.area, item.city);
-
-            const itemSelectable = isSelectable(item);
-            const isSelected = selectedIds.has(item.id);
-
-            return (
-              <div
-                key={item.id}
-                className={`bg-white border rounded-2xl p-4 transition-all shadow-2xs hover:shadow-xs ${
-                  isSelected
-                    ? 'border-blue-400 ring-2 ring-blue-500/15 bg-blue-50/20'
-                    : isRunning
-                      ? 'border-blue-300 ring-2 ring-blue-500/10'
-                      : item.is_upcoming
-                        ? 'border-slate-200/80'
-                        : 'border-slate-200/60 bg-slate-50/30'
-                }`}
-              >
-                {/* Header row with Checkbox, Day label, Title & Delete button */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3 mb-3">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    {itemSelectable && (
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onChange={() => toggleSelect(item.id)}
-                        aria-label={`Select ${item.title || item.area_name || 'schedule'}`}
-                        className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer shrink-0"
-                      />
-                    )}
-                    {item.day_label ? (
-                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                        {item.day_label}
-                      </span>
-                    ) : isRunning ? (
-                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200 flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse" />
-                        Active Run
-                      </span>
-                    ) : (
-                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600">
-                        Past Run
-                      </span>
-                    )}
-                    <h4 className="text-sm font-bold text-slate-900">{item.title}</h4>
-                  </div>
-
-                  <div className="flex items-center gap-2 self-end sm:self-center">
-                    <span className="text-xs text-slate-400 font-medium">
-                      {isRunning ? 'Started At: ' : item.is_upcoming ? 'Planned Run: ' : 'Executed At: '}
-                      <strong className="text-slate-700">{item.scheduled_date_time || item.created_at}</strong>
-                    </span>
-                    {!item.is_upcoming && item.active_job_id && (
-                      <Link
-                        href={`/dashboard/search/detail?id=${encodeURIComponent(item.active_job_id)}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 transition-colors"
-                        title="Open live Search Campaign details and logs"
-                      >
-                        <span>{isRunning ? 'Live Campaign' : 'View Campaign'}</span>
-                        <ArrowUpRight className="w-3 h-3" />
-                      </Link>
-                    )}
-                    {!item.is_upcoming && receivedLeads > 0 && (
-                      <Link
-                        href={`/dashboard/leads?is_auto_lead=auto${item.city ? `&city=${encodeURIComponent(item.city)}` : ''}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 transition-colors"
-                        title="View collected leads in Leads directory"
-                      >
-                        <span>View Leads</span>
-                        <ArrowUpRight className="w-3 h-3" />
-                      </Link>
-                    )}
-                    {isRunning && !item.is_upcoming && (
-                      <button
-                        type="button"
-                        disabled={stoppingRunId === item.id}
-                        onClick={() => handleStopRun(item.id)}
-                        title="Stop this running schedule"
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-700 transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        {stoppingRunId === item.id ? (
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                        ) : (
-                          <Square className="w-3 h-3 fill-current" />
-                        )}
-                        <span>{stoppingRunId === item.id ? 'Stopping...' : 'Stop'}</span>
-                      </button>
-                    )}
-                    {itemSelectable && (
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget({ mode: 'single', item })}
-                        title="Delete this schedule"
-                        aria-label={`Delete ${item.title || item.area_name || 'schedule'}`}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* 4 Primary Details Grid */}
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center text-xs">
-                  <div className="md:col-span-3 space-y-1 border-b md:border-b-0 md:border-r border-slate-100 pb-4 md:pb-0 md:pr-4">
-                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-blue-600" />
-                      {isRunning ? 'Execution Status' : item.is_upcoming ? 'Next Execution' : 'Execution Time'}
-                    </span>
-                    <p className="font-bold text-slate-900 text-xs flex items-center gap-1.5">
-                      {isRunning && !item.day_label && (
-                        <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-ping inline-block" />
+          <div className="bg-white border border-slate-200/70 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50/80 border-b border-slate-200/70 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                  <tr>
+                    <th className="w-10 px-3.5 py-2.5 text-center">
+                      {selectablePage.length > 0 && (
+                        <input
+                          type="checkbox"
+                          checked={allPageSelected}
+                          onChange={toggleSelectPage}
+                          aria-label="Select all on this page"
+                          title="Select all on this page (Shift+Click rows for range)"
+                          className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        />
                       )}
-                      {isRunning && !item.day_label ? 'Currently Executing' : item.next_execution_time}
-                    </p>
-                    <span className="text-[11px] text-blue-600 font-semibold block">
-                      {isRunning && !item.day_label ? (item.next_execution_relative || 'Live Scraping Active') : item.next_execution_relative}
-                    </span>
-                  </div>
+                    </th>
+                    <th className="px-3.5 py-2.5">Area &amp; Schedule</th>
+                    <th className="px-3.5 py-2.5 whitespace-nowrap">Execution</th>
+                    <th className="px-3.5 py-2.5 whitespace-nowrap">Status</th>
+                    <th className="px-3.5 py-2.5 whitespace-nowrap">Leads</th>
+                    <th className="px-3.5 py-2.5 text-right whitespace-nowrap">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {paginatedSchedules.map((item, rowIdx) => {
+                    const isCompleted = item.status === 'COMPLETED';
+                    const isRunning = item.status === 'RUNNING';
 
-                  <div className="md:col-span-4 space-y-1 border-b md:border-b-0 md:border-r border-slate-100 pb-4 md:pb-0 md:pr-4">
-                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-                      <MapPin className="w-3.5 h-3.5 text-amber-500" />
-                      Target Area
-                    </span>
-                    <p className="font-bold text-slate-800 text-xs truncate" title={item.area_name || item.city}>
-                      {item.area_name || item.city}
-                      {item.pincode && (
-                        <span className="ml-1.5 px-1.5 py-0.5 rounded-md text-[10px] bg-slate-100 text-slate-700 font-bold">
-                          {item.pincode}
-                        </span>
-                      )}
-                    </p>
-                    <p className="text-[11px] text-slate-400 truncate font-mono" title={cleanTargetArea}>
-                      {cleanTargetArea}
-                    </p>
-                    {(item.current_area || item.next_area) && (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {item.current_area && isRunning && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
-                            Active: {item.current_area}
-                          </span>
-                        )}
-                        {item.next_area && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
-                            Next: {item.next_area}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
+                    const receivedLeads = typeof item.leads_received === 'number' && !isNaN(item.leads_received) && item.leads_received > 0
+                      ? item.leads_received
+                      : 0;
+                    const targetQuota = typeof item.target === 'number' && !isNaN(item.target) && item.target > 0
+                      ? item.target
+                      : 100;
 
-                  <div className="md:col-span-2 space-y-1.5 border-b md:border-b-0 md:border-r border-slate-100 pb-4 md:pb-0 md:pr-4">
-                    <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-                      <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />
-                      Status
-                    </span>
-                    <div className="pt-0.5">
-                      {renderStatusBadge(item.status)}
-                    </div>
-                  </div>
+                    const calculatedPercentage = typeof item.progress_percentage === 'number' && !isNaN(item.progress_percentage)
+                      ? item.progress_percentage
+                      : targetQuota > 0
+                        ? Math.round((receivedLeads / targetQuota) * 100)
+                        : 0;
 
-                  <div className="md:col-span-3 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-                        <Target className="w-3.5 h-3.5 text-emerald-600" />
-                        Leads Received
-                      </span>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
-                        Target: {targetQuota}
-                      </span>
-                    </div>
+                    const visualBarWidth = Math.min(100, Math.max(0, calculatedPercentage));
+                    const cleanTargetArea = formatCleanLocation(item.area, item.city);
 
-                    <div className="flex items-baseline justify-between">
-                      <div className="flex items-baseline gap-1">
-                        <span className={`text-xl font-bold tabular-nums ${isCompleted ? 'text-emerald-600' : isRunning ? 'text-blue-600' : 'text-slate-900'}`}>
-                          {receivedLeads}
-                        </span>
-                        <span className="text-xs font-medium text-slate-400">/ {targetQuota} leads</span>
-                      </div>
-                      <span className={`text-xs font-bold tabular-nums ${calculatedPercentage >= 100 ? 'text-emerald-600' : 'text-slate-500'}`}>
-                        {calculatedPercentage}%
-                      </span>
-                    </div>
+                    const itemSelectable = isSelectable(item);
+                    const isSelected = selectedIds.has(item.id);
 
-                    <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
-                      <div
-                        className={`h-1.5 rounded-full transition-all duration-700 ${
-                          calculatedPercentage >= 100
-                            ? 'bg-emerald-500'
+                    return (
+                      <tr
+                        key={item.id}
+                        className={`transition-colors ${
+                          isSelected
+                            ? 'bg-blue-50/40'
                             : isRunning
-                              ? 'bg-blue-600'
-                              : 'bg-amber-400'
+                              ? 'bg-blue-50/20'
+                              : 'hover:bg-slate-50/70'
                         }`}
-                        style={{ width: `${visualBarWidth}%` }}
-                      />
-                    </div>
-                    {item.status === 'FAILED' && receivedLeads < targetQuota && (
-                      <p className="text-xs font-semibold text-rose-700">
-                        Incomplete: {Math.max(targetQuota - receivedLeads, 0)} more valid unique leads needed.
-                      </p>
-                    )}
-                  </div>
-                </div>
+                      >
+                        <td className="px-3.5 py-3 text-center align-middle">
+                          {itemSelectable ? (
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleSelect(item.id, rowIdx, e.shiftKey);
+                              }}
+                              onChange={() => {}}
+                              aria-label={`Select ${item.title || item.area_name || 'schedule'}`}
+                              className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                            />
+                          ) : (
+                            <span className="text-slate-300">—</span>
+                          )}
+                        </td>
 
-                {item.localities_processed && item.localities_processed.length > 0 && (
-                  <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mr-1">
-                      Areas ({item.localities_processed.length}):
-                    </span>
-                    {item.localities_processed.map((loc, idx) => {
-                      const locName = loc.locality || loc.area || loc.city || `Area ${idx + 1}`;
-                      const locStatus = (loc.status || '').toUpperCase();
-                      const pillCls =
-                        locStatus === 'FAILED'
-                          ? 'bg-rose-50 text-rose-700 border-rose-200'
-                          : locStatus === 'PARTIAL'
-                            ? 'bg-amber-50 text-amber-700 border-amber-200'
-                            : locStatus === 'ZERO_LEADS'
-                              ? 'bg-slate-100 text-slate-500 border-slate-200'
-                              : 'bg-blue-50/70 text-blue-700 border-blue-200/80';
-                      return (
-                        <span
-                          key={`${locName}-${idx}`}
-                          title={loc.failure_reason || `${locName}: ${loc.leads_collected ?? 0} leads`}
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${pillCls}`}
-                        >
-                          <span>{locName}</span>
-                          <span className="font-bold">+{loc.leads_collected ?? 0}</span>
-                        </span>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })
+                        <td className="px-3.5 py-3 max-w-md">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {item.day_label ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap">
+                                {item.day_label}
+                              </span>
+                            ) : isRunning ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 inline-flex items-center gap-1 whitespace-nowrap">
+                                <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse" />
+                                Active
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 whitespace-nowrap">
+                                Past Run
+                              </span>
+                            )}
+                            <span className="font-bold text-slate-900 truncate" title={item.area_name || item.title}>
+                              {item.area_name || item.city || item.title}
+                            </span>
+                            {item.pincode && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-slate-100 text-slate-600 font-semibold">
+                                {item.pincode}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-400 truncate mt-0.5" title={cleanTargetArea || item.title}>
+                            {cleanTargetArea || item.title}
+                          </p>
+                          {(item.current_area || item.next_area) && (
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {item.current_area && isRunning && (
+                                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                                  Active: {item.current_area}
+                                </span>
+                              )}
+                              {item.next_area && (
+                                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                                  Next: {item.next_area}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-3.5 py-3 whitespace-nowrap">
+                          <div className="font-semibold text-slate-800">
+                            {isRunning && !item.day_label ? 'Running Now' : (item.next_execution_time !== '-' ? item.next_execution_time : (item.scheduled_date_time || item.created_at))}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {isRunning && !item.day_label ? (item.next_execution_relative || 'Live') : item.next_execution_relative}
+                          </div>
+                        </td>
+
+                        <td className="px-3.5 py-3 whitespace-nowrap">
+                          {renderStatusBadge(item.status)}
+                        </td>
+
+                        <td className="px-3.5 py-3 min-w-[130px]">
+                          <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                            <span className={`font-bold ${isCompleted ? 'text-emerald-600' : isRunning ? 'text-blue-600' : 'text-slate-800'}`}>
+                              {receivedLeads} <span className="text-slate-400 font-normal">/ {targetQuota}</span>
+                            </span>
+                            <span className="text-[10px] font-semibold text-slate-500">{calculatedPercentage}%</span>
+                          </div>
+                          <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden mt-1">
+                            <div
+                              className={`h-1.5 rounded-full transition-all duration-500 ${
+                                calculatedPercentage >= 100
+                                  ? 'bg-emerald-500'
+                                  : isRunning
+                                    ? 'bg-blue-600'
+                                    : 'bg-amber-400'
+                              }`}
+                              style={{ width: `${visualBarWidth}%` }}
+                            />
+                          </div>
+                        </td>
+
+                        <td className="px-3.5 py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {!item.is_upcoming && item.active_job_id && (
+                              <Link
+                                href={`/dashboard/search/job/detail?id=${encodeURIComponent(item.active_job_id)}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 transition-colors"
+                                title="Open Search Campaign details"
+                              >
+                                <span>{isRunning ? 'Live' : 'Details'}</span>
+                                <ArrowUpRight className="w-3 h-3" />
+                              </Link>
+                            )}
+                            {!item.is_upcoming && receivedLeads > 0 && (
+                              <Link
+                                href={`/dashboard/leads?is_auto_lead=auto${item.city ? `&city=${encodeURIComponent(item.city)}` : ''}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 transition-colors"
+                                title="View collected leads"
+                              >
+                                <span>Leads</span>
+                                <ArrowUpRight className="w-3 h-3" />
+                              </Link>
+                            )}
+                            {isRunning && !item.is_upcoming && (
+                              <button
+                                type="button"
+                                disabled={stoppingRunId === item.id}
+                                onClick={() => handleStopRun(item.id)}
+                                title="Stop this running schedule"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 transition-colors cursor-pointer disabled:opacity-50"
+                              >
+                                {stoppingRunId === item.id ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Square className="w-2.5 h-2.5 fill-current" />
+                                )}
+                                <span>Stop</span>
+                              </button>
+                            )}
+                            {itemSelectable && (
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget({ mode: 'single', item })}
+                                title="Delete this schedule"
+                                aria-label={`Delete ${item.title || item.area_name || 'schedule'}`}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
         )}
       </div>
 

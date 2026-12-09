@@ -2,12 +2,12 @@ from pydantic_settings import BaseSettings
 
 class SearchSettings(BaseSettings):
     # Timeouts
-    BROWSER_TIMEOUT_MS: int = 15000
-    NAVIGATION_TIMEOUT_MS: int = 12000
-    ACTION_TIMEOUT_MS: int = 6000
-    FEED_WAIT_TIMEOUT_MS: int = 6000
-    WORKER_GOTO_TIMEOUT_MS: int = 6000
-    WORKER_SELECTOR_TIMEOUT_MS: int = 2500
+    BROWSER_TIMEOUT_MS: int = 20000
+    NAVIGATION_TIMEOUT_MS: int = 18000
+    ACTION_TIMEOUT_MS: int = 8000
+    FEED_WAIT_TIMEOUT_MS: int = 8000
+    WORKER_GOTO_TIMEOUT_MS: int = 8000
+    WORKER_SELECTOR_TIMEOUT_MS: int = 3500
     
     # Browser Options
     HEADLESS_MODE: bool = True
@@ -15,14 +15,14 @@ class SearchSettings(BaseSettings):
     EXTRACTION_WORKERS: int = 8
     
     # Scroll Configuration
-    SCROLL_SPEED_MS: int = 120
-    MAX_NO_NEW_CARDS: int = 3
+    SCROLL_SPEED_MS: int = 140
+    MAX_NO_NEW_CARDS: int = 4
     # Number of consecutive discovery cycles that return no new unique businesses
     # before the feed is declared genuinely exhausted.
-    MAX_CONSECUTIVE_EMPTY_CYCLES: int = 2
+    MAX_CONSECUTIVE_EMPTY_CYCLES: int = 4
     # Number of consecutive cycles during which the feed scroll position does not
     # move (used as a secondary exhaustion signal).
-    MIN_UNMOVED_CYCLES: int = 1
+    MIN_UNMOVED_CYCLES: int = 2
     
     # Retry Logic
     MAX_RETRIES: int = 2

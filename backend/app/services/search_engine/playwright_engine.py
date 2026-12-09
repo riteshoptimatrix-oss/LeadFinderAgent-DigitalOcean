@@ -272,7 +272,7 @@ class PlaywrightEngine:
             return await asyncio.wrap_future(fut)
         return await self._navigate_to_maps_internal(query)
 
-    @async_retry(retries=1, base_delay=0.5, max_delay=2.0)
+    @async_retry(retries=2, base_delay=0.8, max_delay=3.0)
     async def _navigate_to_maps_internal(self, query: str) -> bool:
         url = f"https://www.google.com/maps/search/{query.replace(' ', '+')}"
         nav_timeout = int(getattr(search_config, "NAVIGATION_TIMEOUT_MS", 20000) or 20000)
@@ -361,7 +361,7 @@ class PlaywrightEngine:
 
         # Fallback: hover + mouse wheel + keyboard End/PageDown
         try:
-            await feed_locator.hover(timeout=350)
+            await feed_locator.hover(timeout=800)
             await self.page.mouse.wheel(0, 5000)
         except PlaywrightError:
             pass
@@ -369,7 +369,7 @@ class PlaywrightEngine:
         try:
             last_card = self.page.locator('div[role="feed"] > div:has(a[href*="/maps/place"])').last
             if await last_card.count() > 0:
-                await last_card.focus(timeout=350)
+                await last_card.focus(timeout=800)
                 await self.page.keyboard.press("End")
                 await self.page.keyboard.press("PageDown")
         except PlaywrightError:
@@ -694,15 +694,6 @@ class PlaywrightEngine:
                         await href_queue.put(href)
                         new_count += 1
 
-                    if len(all_hrefs) == 0:
-                        try:
-                            has_feed = await self.page.locator('div[role="feed"]').count() > 0
-                        except PlaywrightError:
-                            has_feed = False
-                        if not has_feed:
-                            logger.info("[ENGINE] No results feed present for query. Skipping scroll cycles.")
-                            break
-
                     # Check explicit end-of-list marker
                     try:
                         end_visible = await self.page.evaluate(
@@ -740,7 +731,7 @@ class PlaywrightEngine:
                         consecutive_unmoved_cycles = 0
 
                     if consecutive_empty_cycles >= max_empty_cycles or (
-                        consecutive_empty_cycles >= 1 and consecutive_unmoved_cycles >= max_unmoved_cycles
+                        consecutive_empty_cycles >= 3 and consecutive_unmoved_cycles >= max_unmoved_cycles
                     ):
                         logger.info(
                             f"[ENGINE] Feed exhausted after {consecutive_empty_cycles} empty cycles "

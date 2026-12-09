@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeout
+from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from app.db.database import db_instance, get_db
 from app.services.auto_leadfinder_service import format_clean_location
@@ -230,41 +230,20 @@ class GeminiPlaywrightDiscoveryService:
         Execute the Playwright browser session against https://gemini.google.com
         and return Gemini's raw generated text response.
         """
-        from app.core.browser import acquire_browser_slot, get_browser
-        headless = os.getenv("GEMINI_PLAYWRIGHT_HEADLESS", "true").strip().lower() != "false"
+        from app.core.browser import new_browser_context
         timeout_seconds = int(os.getenv("GEMINI_PLAYWRIGHT_TIMEOUT_SECONDS", "150"))
 
-        async with acquire_browser_slot():
-            browser = None
-            own_browser = False
-            context = None
+        async with new_browser_context(
+            viewport={"width": 1280, "height": 900},
+            locale="en-US",
+            user_agent=(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/131.0.0.0 Safari/537.36"
+            ),
+        ) as context:
             page = None
-            playwright_ctx = None
             try:
-                if headless:
-                    browser = await get_browser()
-                else:
-                    playwright_ctx = await async_playwright().start()
-                    browser = await playwright_ctx.chromium.launch(
-                        headless=False,
-                        args=[
-                            "--no-sandbox",
-                            "--disable-dev-shm-usage",
-                            "--disable-gpu",
-                            "--disable-blink-features=AutomationControlled",
-                        ],
-                    )
-                    own_browser = True
-
-                context = await browser.new_context(
-                    viewport={"width": 1280, "height": 900},
-                    locale="en-US",
-                    user_agent=(
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                        "AppleWebKit/537.36 (KHTML, like Gecko) "
-                        "Chrome/131.0.0.0 Safari/537.36"
-                    ),
-                )
                 page = await context.new_page()
 
                 logger.info(f"[GEMINI_PLAYWRIGHT] Navigating to {GEMINI_URL}")
@@ -389,21 +368,6 @@ class GeminiPlaywrightDiscoveryService:
                 if page:
                     try:
                         await page.close()
-                    except Exception:
-                        pass
-                if context:
-                    try:
-                        await context.close()
-                    except Exception:
-                        pass
-                if own_browser and browser:
-                    try:
-                        await browser.close()
-                    except Exception:
-                        pass
-                if playwright_ctx:
-                    try:
-                        await playwright_ctx.stop()
                     except Exception:
                         pass
 

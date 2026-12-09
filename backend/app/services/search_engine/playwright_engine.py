@@ -110,7 +110,7 @@ class PlaywrightEngine:
                 "google-analytics.com", "analytics.google.com", "doubleclick.net",
                 "googletagmanager.com", "play.google.com/log", "ggpht.com",
                 "lh3.googleusercontent.com", "lh4.googleusercontent.com", "lh5.googleusercontent.com",
-                "streetviewpixels", "photometa", "/maps/vt", "khms", "geometry",
+                "streetviewpixels", "photometa", "/maps/vt", "khms",
                 "/maps/preview/log204", "gen_204"
             )):
                 await route.abort()
@@ -232,18 +232,25 @@ class PlaywrightEngine:
             pass
 
     async def _wait_for_feed(self, timeout: float = None) -> bool:
-        """Waits for the results feed to appear using multiple selectors."""
+        """Waits for the results feed or place detail cards to actually hydrate."""
         if "/maps/place/" in self.page.url:
             logger.info("[ENGINE] Direct place detail page loaded.")
             return True
 
         wait_ms = int(timeout * 1000) if timeout is not None else int(getattr(search_config, "FEED_WAIT_TIMEOUT_MS", 8000) or 8000)
+        # Never match generic `div[role="main"]` — Google Maps renders it on the empty
+        # loading shell before `div[role="feed"]` or place links populate, causing
+        # `_scroller_loop` to see 0 cards and exit prematurely.
+        card_selector = 'div[role="feed"] a[href*="/maps/place"], a[href*="/maps/place"], h1.DUwDvf'
+        feed_or_card_selector = f'{card_selector}, div[role="feed"]'
         last_error = None
         try:
-            await self.page.wait_for_selector(
-                'div[role="feed"], a[href*="/maps/place"], h1.DUwDvf, div[role="main"]',
-                timeout=wait_ms
-            )
+            await self.page.wait_for_selector(feed_or_card_selector, timeout=wait_ms)
+            if await self.page.locator(card_selector).count() == 0:
+                try:
+                    await self.page.wait_for_selector(card_selector, timeout=min(4000, wait_ms))
+                except PlaywrightError:
+                    pass
             return True
         except PlaywrightError as e:
             last_error = e
@@ -251,13 +258,18 @@ class PlaywrightEngine:
         # Last resort: reload once and wait again for the feed
         logger.warning("[ENGINE] Feed not found on first load, reloading page and retrying...")
         try:
-            await self.page.reload(wait_until="domcontentloaded", timeout=12000)
+            await self.page.reload(wait_until="commit", timeout=10000)
         except PlaywrightError as e:
             last_error = e
         self._popups_checked = False
-        await self.handle_popups()
         try:
-            await self.page.wait_for_selector('div[role="feed"], a[href*="/maps/place"], h1.DUwDvf', timeout=wait_ms)
+            await self.page.wait_for_selector(feed_or_card_selector, timeout=wait_ms)
+            if await self.page.locator(card_selector).count() == 0:
+                try:
+                    await self.page.wait_for_selector(card_selector, timeout=min(4000, wait_ms))
+                except PlaywrightError:
+                    pass
+            await self.handle_popups()
             return True
         except PlaywrightError as e:
             last_error = e
@@ -279,7 +291,7 @@ class PlaywrightEngine:
         
         logger.info(f"[ENGINE] Navigating to Maps: {url}")
         try:
-            await self.page.goto(url, wait_until="domcontentloaded", timeout=nav_timeout)
+            await self.page.goto(url, wait_until="commit", timeout=min(nav_timeout, 12000))
         except PlaywrightError as e:
             logger.warning(f"[ENGINE] Initial goto timed out, continuing anyway: {e}")
 
@@ -287,13 +299,15 @@ class PlaywrightEngine:
         if "consent.google" in self.page.url:
             await self._accept_consent_page()
             if "consent.google" in self.page.url:
-                await self.page.goto(url, wait_until="domcontentloaded", timeout=nav_timeout)
+                await self.page.goto(url, wait_until="commit", timeout=min(nav_timeout, 12000))
+
+        if not await self._wait_for_feed():
+            await self.handle_popups()
+            await self.check_rate_limits()
+            raise Exception("FEED_NOT_FOUND: The results feed did not load in time.")
 
         await self.handle_popups()
         await self.check_rate_limits()
-
-        if not await self._wait_for_feed():
-            raise Exception("FEED_NOT_FOUND: The results feed did not load in time.")
         logger.info("[ENGINE] Navigation successful, feed container found.")
         return True
                 

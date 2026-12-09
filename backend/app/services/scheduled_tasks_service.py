@@ -585,25 +585,19 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
         else:
             # Case C: Active Configured user (or Kutch Tour Guide) -> Only Uncompleted Areas in Queue
             completed_keys = await _get_completed_area_keys(db, clean_email, settings=auto_settings, default_city=target_city)
-            remaining_areas = [
-                a for a in discovered_areas
-                if (
-                    str(a.get("name") or a.get("locality") or "").strip().casefold(),
-                    str(a.get("city") or target_city).strip().casefold(),
-                ) not in completed_keys
-            ]
-            # Rotate remaining_areas if current_area_idx points within discovered_areas
-            if discovered_areas and remaining_areas:
-                n_all = len(discovered_areas)
-                start_i = current_area_idx % n_all
-                rotated_all = discovered_areas[start_i:] + discovered_areas[:start_i]
-                remaining_areas = [
-                    a for a in rotated_all
+            remaining_areas = sorted(
+                [
+                    a for a in discovered_areas
                     if (
                         str(a.get("name") or a.get("locality") or "").strip().casefold(),
                         str(a.get("city") or target_city).strip().casefold(),
                     ) not in completed_keys
-                ]
+                ],
+                key=lambda a: (
+                    str(a.get("name") or a.get("locality") or "").strip().casefold(),
+                    str(a.get("city") or target_city).strip().casefold(),
+                ),
+            )
 
             for scheduled_slot_idx, area_obj in enumerate(remaining_areas):
                 scheduled_dt_local = next_scheduled_dt + timedelta(days=scheduled_slot_idx)
@@ -795,7 +789,14 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
         # while respecting Reset Completed (which clears completed_areas).
         if not schedules_cleared:
             emitted_completed_keys: set[tuple[str, str]] = set()
-            for c_entry in (auto_settings.get("completed_areas") or []):
+            sorted_completed = sorted(
+                (auto_settings.get("completed_areas") or []),
+                key=lambda e: (
+                    str((e.get("name") or e.get("locality") or "") if isinstance(e, dict) else e).strip().casefold(),
+                    str((e.get("city") or target_city) if isinstance(e, dict) else target_city).strip().casefold(),
+                ),
+            )
+            for c_entry in sorted_completed:
                 if isinstance(c_entry, dict):
                     c_name = str(c_entry.get("name") or c_entry.get("locality") or "").strip()
                     c_city = str(c_entry.get("city") or target_city).strip()

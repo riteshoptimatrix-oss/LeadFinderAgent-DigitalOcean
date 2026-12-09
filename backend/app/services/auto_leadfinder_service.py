@@ -1451,15 +1451,18 @@ def _build_ordered_area_queue(
     default_country: str,
     completed_area_keys: Optional[set] = None,
 ) -> List[Dict[str, Any]]:
-    """Order discovered areas starting from start_area_idx, append fallbacks, and exclude already-completed areas."""
+    """Order discovered areas alphabetically (A-Z), append/merge fallbacks, and exclude already-completed areas."""
     ordered: List[Dict[str, Any]] = []
     if discovered_areas:
-        n = len(discovered_areas)
-        idx = start_area_idx % n
-        ordered.extend(discovered_areas[idx:])
-        ordered.extend(discovered_areas[:idx])
+        ordered.extend(discovered_areas)
     ordered.extend(fallback_areas)
     deduped = _dedupe_area_candidates(ordered, default_city, default_state, default_country)
+    deduped.sort(
+        key=lambda a: (
+            str(a.get("name") or "").strip().casefold(),
+            str(a.get("city") or default_city).strip().casefold(),
+        )
+    )
     if not completed_area_keys:
         return deduped
     return [

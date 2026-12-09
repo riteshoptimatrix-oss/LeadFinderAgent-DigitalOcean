@@ -2321,8 +2321,8 @@ async def _run_single_user_pipeline_locked(
                                 exhaustive=area_exhaustive,
                                 grid_size=effective_grid_size,
                                 target_cap="ALL",
-                                max_consecutive_zero_queries=5,
-                                max_consecutive_skipped=50 if area_exhaustive else 30,
+                                max_consecutive_zero_queries=2,
+                                max_consecutive_skipped=40 if area_exhaustive else 25,
                             ),
                             timeout=remaining_area_seconds,
                         )
@@ -2398,6 +2398,10 @@ async def _run_single_user_pipeline_locked(
                             f"[AUTO_LEADFINDER] [{clean_email}] Area '{area_name}' ({area_city}) attempt "
                             f"{attempt + 1}/{area_retry_attempts + 1} failed: {exec_err}"
                         )
+                        if "RATE_LIMIT_DETECTED" in last_err_msg:
+                            logger.warning(f"[AUTO_LEADFINDER] [{clean_email}] Rate limit detected; cooling down 45s to protect IP.")
+                            await asyncio.sleep(45)
+                            break
                         if attempt < area_retry_attempts and area_retry_delay_seconds > 0:
                             await asyncio.sleep(area_retry_delay_seconds)
 

@@ -733,6 +733,15 @@ class PlaywrightEngine:
                         await href_queue.put(href)
                         new_count += 1
 
+                    if len(all_hrefs) == 0:
+                        try:
+                            has_feed = await self.page.locator('div[role="feed"]').count() > 0
+                        except PlaywrightError:
+                            has_feed = False
+                        if not has_feed:
+                            logger.info("[ENGINE] No results feed present for query. Skipping scroll cycles.")
+                            break
+
                     # Check explicit end-of-list marker
                     try:
                         end_visible = await self.page.evaluate(

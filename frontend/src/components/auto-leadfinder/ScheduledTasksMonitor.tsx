@@ -464,32 +464,6 @@ export default function ScheduledTasksMonitor({
               <RotateCcw className={`w-3.5 h-3.5 ${isRefetching ? 'animate-spin' : ''}`} />
             </button>
 
-            {skippedDatesCount > 0 && (
-              <button
-                type="button"
-                disabled={isRestoring}
-                onClick={() => handleRestoreSchedules({ restore_skipped_dates: true, reset_completed_areas: false })}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 transition-colors cursor-pointer disabled:opacity-50"
-                title="Restore deleted upcoming schedule dates"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Restore Skipped ({skippedDatesCount})</span>
-              </button>
-            )}
-
-            {completedAreasCount > 0 && (
-              <button
-                type="button"
-                disabled={isRestoring}
-                onClick={() => handleRestoreSchedules({ restore_skipped_dates: false, reset_completed_areas: true })}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold bg-slate-50/80 hover:bg-slate-100 border border-slate-200/80 text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
-                title="Allow completed areas to be scheduled again"
-              >
-                <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
-                <span>Reset Completed ({completedAreasCount})</span>
-              </button>
-            )}
-
             <button
               type="button"
               onClick={() => setDeleteTarget({ mode: 'all' })}

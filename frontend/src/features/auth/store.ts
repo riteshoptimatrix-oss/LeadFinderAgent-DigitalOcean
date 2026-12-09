@@ -19,7 +19,12 @@ interface AuthState {
 
 const authStorage = {
   getItem: (name: string) => {
-    return localStorage.getItem(name) || sessionStorage.getItem(name);
+    if (typeof window === 'undefined') return null;
+    try {
+      return localStorage.getItem(name) || sessionStorage.getItem(name);
+    } catch {
+      return null;
+    }
   },
   setItem: (name: string, value: string) => {
     if (localStorage.getItem('remember_me') === 'true') {
@@ -97,6 +102,8 @@ export const useAuthStore = create<AuthState>()(
       onRehydrateStorage: () => (state) => {
         if (state) {
           state.setHasHydrated(true);
+        } else {
+          useAuthStore.getState().setHasHydrated(true);
         }
       },
     }

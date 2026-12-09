@@ -13,7 +13,7 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
 
   const validateSession = useCallback(() => {
     return api
-      .get('/auth/me')
+      .get('/auth/me', { timeout: 8000 })
       .then((res) => {
         const data = res.data || {};
         const realUser = {
@@ -59,6 +59,14 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (hasHydrated) return;
+    const timer = window.setTimeout(() => {
+      useAuthStore.getState().setHasHydrated(true);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [hasHydrated]);
+
+  useEffect(() => {
     if (!hasHydrated) return;
 
     const token =
@@ -96,7 +104,14 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
   }, [validateSession]);
 
   if (isChecking) {
-    return null;
+    return (
+      <div className="min-h-screen w-full flex items-center justify-center bg-slate-50/60">
+        <div className="flex flex-col items-center gap-3 text-slate-500">
+          <div className="w-7 h-7 rounded-full border-2 border-blue-600 border-t-transparent animate-spin" />
+          <span className="text-xs font-medium">Loading workspace...</span>
+        </div>
+      </div>
+    );
   }
 
   if (lockedUser) {

@@ -667,6 +667,7 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
             "user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}
         }).sort("started_at", -1).limit(500)
         has_past_runs = False
+        completed_area_details: Dict[tuple[str, str], Dict[str, Any]] = {}
 
         async for run in runs_cursor:
             has_past_runs = True
@@ -685,6 +686,20 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                     nm = loc_entry.get("locality") or loc_entry.get("name") or loc_entry.get("area")
                     if nm and nm not in area_names:
                         area_names.append(nm)
+                    loc_st = str(loc_entry.get("status") or "").strip().upper()
+                    if nm and loc_st != "FAILED":
+                        loc_city = str(loc_entry.get("city") or run_city or target_city).strip()
+                        c_key = (nm.strip().casefold(), loc_city.casefold())
+                        if c_key not in completed_area_details:
+                            completed_area_details[c_key] = {
+                                "name": nm.strip(),
+                                "city": loc_city,
+                                "pincode": loc_entry.get("pincode", ""),
+                                "leads_collected": int(loc_entry.get("leads_collected") or 0),
+                                "completed_at": loc_entry.get("completed_at") or run_started_str,
+                                "maps_query": loc_entry.get("maps_query") or format_clean_location(nm, loc_city, target_district, target_state, target_country),
+                                "active_job_id": run.get("active_job_id"),
+                            }
                 elif loc_entry:
                     nm = str(loc_entry)
                     if nm not in area_names:
@@ -774,6 +789,66 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                 lead_schedules.insert(0, run_item)
             else:
                 lead_schedules.append(run_item)
+
+        # Emit individual COMPLETED entries for all already-performed areas so they remain
+        # visible under Completed (and are never re-scheduled when pausing/re-enabling automation)
+        if not schedules_cleared:
+            for c_entry in (auto_settings.get("completed_areas") or []):
+                if isinstance(c_entry, dict):
+                    c_name = str(c_entry.get("name") or c_entry.get("locality") or "").strip()
+                    c_city = str(c_entry.get("city") or target_city).strip()
+                elif isinstance(c_entry, str) and c_entry.strip():
+                    c_name = c_entry.strip()
+                    c_city = target_city
+                else:
+                    continue
+                if not c_name:
+                    continue
+                c_key = (c_name.casefold(), c_city.casefold())
+                if c_key not in completed_area_details:
+                    completed_area_details[c_key] = {
+                        "name": c_name,
+                        "city": c_city,
+                        "pincode": "",
+                        "leads_collected": 0,
+                        "completed_at": schedule_created_str,
+                        "maps_query": format_clean_location(c_name, c_city, target_district, target_state, target_country),
+                        "active_job_id": None,
+                    }
+
+            for (c_name_low, c_city_low), c_info in completed_area_details.items():
+                c_leads = int(c_info.get("leads_collected") or 0)
+                c_id = f"completed_area_{re.sub(r'[^a-z0-9]+', '_', c_name_low).strip('_')}_{re.sub(r'[^a-z0-9]+', '_', c_city_low).strip('_')}"
+                c_time_raw = c_info.get("completed_at") or schedule_created_str
+                if isinstance(c_time_raw, datetime):
+                    c_time_dt = c_time_raw.replace(tzinfo=timezone.utc) if c_time_raw.tzinfo is None else c_time_raw
+                    c_time_str = c_time_dt.astimezone(KOLKATA_TZ).strftime("%d %b %Y, %I:%M:%S %p IST")
+                else:
+                    c_time_str = str(c_time_raw)
+                lead_schedules.append({
+                    "id": c_id,
+                    "day_label": "Completed Area",
+                    "title": (
+                        f"Completed Travel Agency Scraping ({c_info['name']})"
+                        if is_kutch
+                        else f"Completed {target_keyword} Scraping ({c_info['name']})"
+                    ),
+                    "scheduled_date_time": c_time_str,
+                    "next_execution_time": "Completed",
+                    "next_execution_relative": "Already Performed",
+                    "area": c_info.get("maps_query") or format_clean_location(c_info["name"], c_info["city"], target_district, target_state, target_country),
+                    "area_name": c_info["name"],
+                    "city": c_info["city"],
+                    "district": target_district,
+                    "pincode": c_info.get("pincode", ""),
+                    "status": "COMPLETED",
+                    "leads_received": c_leads,
+                    "target": lead_target,
+                    "progress_percentage": 100 if c_leads >= lead_target else (round((c_leads / lead_target) * 100) if lead_target > 0 else 100),
+                    "active_job_id": c_info.get("active_job_id"),
+                    "is_upcoming": False,
+                    "created_at": c_time_str,
+                })
 
         # Baseline completed schedule ONLY for Kutch Tour Guide if no runs exist yet and not cleared
         if not has_past_runs and is_kutch and not schedules_cleared:

@@ -16,6 +16,7 @@ import {
   Key,
   Mail,
   MessageSquare,
+  CalendarClock,
 } from 'lucide-react';
 import api from '@/src/lib/axios';
 import { toast } from 'sonner';
@@ -44,6 +45,7 @@ interface UserFormState {
   easyadserver_token: string;
   email_automation_access: boolean;
   whatsapp_automation_access: boolean;
+  cron_leadfinder_access: boolean;
 }
 
 const INITIAL_FORM_STATE: UserFormState = {
@@ -61,6 +63,7 @@ const INITIAL_FORM_STATE: UserFormState = {
   easyadserver_token: '',
   email_automation_access: false,
   whatsapp_automation_access: false,
+  cron_leadfinder_access: false,
 };
 
 function buildInitialFormState(
@@ -85,6 +88,7 @@ function buildInitialFormState(
       easyadserver_token: user.easyadserver_token || '',
       email_automation_access: Boolean(user.email_automation_access),
       whatsapp_automation_access: Boolean(user.whatsapp_automation_access),
+      cron_leadfinder_access: Boolean(user.cron_leadfinder_access),
     };
   }
   return INITIAL_FORM_STATE;
@@ -260,6 +264,7 @@ function UserFormModalContent({
             : null,
           email_automation_access: formData.email_automation_access,
           whatsapp_automation_access: formData.whatsapp_automation_access,
+          cron_leadfinder_access: formData.cron_leadfinder_access,
         };
         if (isPlatformScope && formData.tenant_id.trim()) {
           payload.tenant_id = formData.tenant_id.trim();
@@ -635,6 +640,22 @@ function UserFormModalContent({
               }
               icon={MessageSquare}
               iconToneClass="bg-blue-50 text-blue-600 border-blue-200/70"
+            />
+
+            {/* Cron LeadFinder */}
+            <AccessToggleRow
+              id={`${formId}-cron-leadfinder`}
+              title="Cron LeadFinder"
+              description="Allow access to automatic area-wise Cron LeadFinder."
+              checked={formData.cron_leadfinder_access}
+              onToggle={() =>
+                setFormData({
+                  ...formData,
+                  cron_leadfinder_access: !formData.cron_leadfinder_access,
+                })
+              }
+              icon={CalendarClock}
+              iconToneClass="bg-sky-50 text-sky-600 border-sky-200/70"
             />
           </div>
 

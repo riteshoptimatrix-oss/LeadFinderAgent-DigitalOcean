@@ -235,6 +235,7 @@ async def register_user(
         "easyadserver_access": True if is_trial_active else False,
         "email_automation_access": True if is_trial_active else False,
         "whatsapp_automation_access": True if is_trial_active else False,
+        "cron_leadfinder_access": True if is_trial_active else False,
         **trial_fields,
         **credit_fields,
         "created_at": now_utc,

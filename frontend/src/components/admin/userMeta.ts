@@ -30,6 +30,7 @@ export interface AdminUserRecord {
   easyadserver_token?: string;
   email_automation_access?: boolean;
   whatsapp_automation_access?: boolean;
+  cron_leadfinder_access?: boolean;
   email_provider?: {
     provider_name?: string;
     logo_key?: string;

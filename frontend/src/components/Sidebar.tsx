@@ -104,6 +104,10 @@ export default function Sidebar() {
     isAdmin ||
     Boolean((userProfile as any)?.whatsapp_automation_access ?? (user as any)?.whatsapp_automation_access);
 
+  const hasCronLeadFinderAccess =
+    isAdmin ||
+    Boolean((userProfile as any)?.cron_leadfinder_access ?? (user as any)?.cron_leadfinder_access);
+
   const navGroups: NavGroupConfig[] = [
     {
       title: 'Overview',
@@ -158,7 +162,7 @@ export default function Sidebar() {
     {
       title: 'AI & Automation',
       items: [
-        {
+        ...(hasCronLeadFinderAccess ? [{
           name: 'Cron LeadFinder',
           status: 'Coming Soon',
           href: '/dashboard/cron-leadfinder',
@@ -168,7 +172,7 @@ export default function Sidebar() {
             text: 'text-sky-600',
             border: 'border-sky-100/60'
           }
-        },
+        }] : []),
         {
           name: 'AI Content Generator',
           href: '/dashboard/ai-content',
@@ -294,7 +298,7 @@ export default function Sidebar() {
   const allGroups = useMemo(
     () => (isAdmin ? [...navGroups, adminGroup] : navGroups),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isAdmin, hasEmailAccess, hasWhatsAppAccess]
+    [isAdmin, hasEmailAccess, hasWhatsAppAccess, hasCronLeadFinderAccess]
   );
 
   const allHrefs = useMemo(

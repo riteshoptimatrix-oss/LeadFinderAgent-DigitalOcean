@@ -312,3 +312,19 @@ async def require_whatsapp_automation_access(
             detail="Access to WhatsApp Automation has been disabled by your administrator.",
         )
     return current_user
+
+
+async def require_cron_leadfinder_access(
+    current_user: UserInDB = Depends(get_current_user),
+) -> UserInDB:
+    """Dependency ensuring the user has access to Cron LeadFinder."""
+    user_role = get_role_str(current_user)
+    if is_platform_admin(current_user) or current_user.is_superuser or user_role in ("ADMIN", "OWNER", "SUPER_ADMIN"):
+        return current_user
+
+    if not getattr(current_user, "cron_leadfinder_access", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access to Cron LeadFinder has been disabled by your administrator.",
+        )
+    return current_user

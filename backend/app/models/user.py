@@ -107,6 +107,7 @@ class UserBase(BaseModel):
     # Module Access Permissions (Admin-Controlled User-Wise Access)
     email_automation_access: bool = False
     whatsapp_automation_access: bool = False
+    cron_leadfinder_access: bool = False
 
     # Demo Account Flag
     is_demo: bool = False
@@ -235,6 +236,7 @@ class AdminCreateUserRequest(BaseModel):
     easyadserver_token: Optional[str] = None
     email_automation_access: Optional[bool] = False
     whatsapp_automation_access: Optional[bool] = False
+    cron_leadfinder_access: Optional[bool] = False
 
     @field_validator("role", mode="before")
     @classmethod
@@ -264,6 +266,7 @@ class AdminUpdateUserRequest(BaseModel):
     easyadserver_token: Optional[str] = None
     email_automation_access: Optional[bool] = None
     whatsapp_automation_access: Optional[bool] = None
+    cron_leadfinder_access: Optional[bool] = None
 
     @field_validator("role", mode="before")
     @classmethod

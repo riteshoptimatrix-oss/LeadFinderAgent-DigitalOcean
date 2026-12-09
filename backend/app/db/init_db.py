@@ -73,6 +73,7 @@ async def init_demo_user():
         "easyadserver_access": True,
         "email_automation_access": True,
         "whatsapp_automation_access": True,
+        "cron_leadfinder_access": True,
         "is_active": True,
         "account_status": "Enabled",
         "is_platform_admin": False,

@@ -1,0 +1,658 @@
+'use client';
+
+import { useState, useMemo } from 'react';
+import { Country, State, City } from 'country-state-city';
+import {
+  SlidersHorizontal,
+  X,
+  MapPin,
+  Clock,
+  Check,
+  Pencil,
+  Search,
+  TrendingUp,
+  Building2,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { cn } from '@/src/lib/utils';
+import SearchableSelect from './SearchableSelect';
+
+export interface CronScrapingConfig {
+  countryCode: string;
+  stateCode: string;
+  city: string;
+  keyword: string;
+  dailyLimit: number;
+  hour: string;
+  minute: string;
+  period: 'AM' | 'PM';
+  timezone: string;
+}
+
+export const DEFAULT_CRON_CONFIG: CronScrapingConfig = {
+  countryCode: 'IN',
+  stateCode: 'GJ',
+  city: 'Ahmedabad',
+  keyword: 'IT Company',
+  dailyLimit: 500,
+  hour: '12',
+  minute: '05',
+  period: 'AM',
+  timezone: 'Asia/Kolkata (IST)',
+};
+
+interface SearchScrapingPreferencesProps {
+  config: CronScrapingConfig;
+  onSaveConfig: (next: CronScrapingConfig) => void;
+}
+
+const QUICK_NICHES = [
+  'Real Estate',
+  'IT & Digital Services',
+  'Healthcare',
+  'Restaurants',
+  'Education',
+];
+
+const DAILY_LIMIT_OPTIONS = [100, 200, 300, 500, 1000];
+
+const TIME_PRESETS: Array<{ label: string; hour: string; minute: string; period: 'AM' | 'PM' }> = [
+  { label: '09:00 AM', hour: '09', minute: '00', period: 'AM' },
+  { label: '12:00 PM', hour: '12', minute: '00', period: 'PM' },
+  { label: '06:00 PM', hour: '06', minute: '00', period: 'PM' },
+  { label: '11:00 PM', hour: '11', minute: '00', period: 'PM' },
+];
+
+const TIMEZONES = [
+  'Asia/Kolkata (IST)',
+  'UTC',
+  'America/New_York (EST)',
+  'Europe/London (GMT)',
+  'Asia/Dubai (GST)',
+  'Asia/Singapore (SGT)',
+];
+
+const HOURS = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'));
+const MINUTES = Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, '0'));
+
+export default function SearchScrapingPreferences({
+  config,
+  onSaveConfig,
+}: SearchScrapingPreferencesProps) {
+  const [draft, setDraft] = useState<CronScrapingConfig>(config);
+  const [isEditing, setIsEditing] = useState(true);
+
+  const countries = useMemo(() => Country.getAllCountries(), []);
+  const states = useMemo(
+    () => State.getStatesOfCountry(draft.countryCode),
+    [draft.countryCode]
+  );
+  const cities = useMemo(
+    () =>
+      draft.countryCode && draft.stateCode
+        ? City.getCitiesOfState(draft.countryCode, draft.stateCode)
+        : [],
+    [draft.countryCode, draft.stateCode]
+  );
+
+  const countryOptions = useMemo(
+    () =>
+      countries.map((c) => ({
+        value: c.isoCode,
+        label: c.name,
+        code: c.isoCode,
+        flag: c.flag,
+        flagCode: c.isoCode,
+      })),
+    [countries]
+  );
+
+  const stateOptions = useMemo(
+    () =>
+      states.map((s) => ({
+        value: s.isoCode,
+        label: s.name,
+        code: s.isoCode,
+      })),
+    [states]
+  );
+
+  const cityOptions = useMemo(
+    () =>
+      cities.map((ct) => ({
+        value: ct.name,
+        label: ct.name,
+      })),
+    [cities]
+  );
+
+  const selectedCountry = useMemo(
+    () => countries.find((c) => c.isoCode === draft.countryCode),
+    [countries, draft.countryCode]
+  );
+  const selectedState = useMemo(
+    () => states.find((s) => s.isoCode === draft.stateCode),
+    [states, draft.stateCode]
+  );
+
+  const savedCountry = useMemo(
+    () => countries.find((c) => c.isoCode === config.countryCode),
+    [countries, config.countryCode]
+  );
+  const savedState = useMemo(
+    () =>
+      State.getStatesOfCountry(config.countryCode).find(
+        (s) => s.isoCode === config.stateCode
+      ),
+    [config.countryCode, config.stateCode]
+  );
+  const savedTzAbbr = useMemo(() => {
+    const match = config.timezone.match(/\(([^)]+)\)/);
+    return match ? match[1] : config.timezone;
+  }, [config.timezone]);
+
+  const locationPreview = [
+    draft.city,
+    selectedState?.name,
+    selectedCountry?.name,
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  const handleCountryChange = (countryCode: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      countryCode,
+      stateCode: '',
+      city: '',
+    }));
+  };
+
+  const handleStateChange = (stateCode: string) => {
+    setDraft((prev) => ({
+      ...prev,
+      stateCode,
+      city: '',
+    }));
+  };
+
+  const handleCancel = () => {
+    setDraft(config);
+    setIsEditing(false);
+  };
+
+  const handleSave = () => {
+    if (!draft.countryCode) {
+      toast.error('Please select a Country.');
+      return;
+    }
+    if (states.length > 0 && !draft.stateCode) {
+      toast.error('Please select a State / Province.');
+      return;
+    }
+    if (cities.length > 0 && !draft.city) {
+      toast.error('Please select a City.');
+      return;
+    }
+    if (!draft.keyword.trim()) {
+      toast.error('Please enter an Industry Keyword / Niche.');
+      return;
+    }
+    onSaveConfig(draft);
+    setIsEditing(false);
+    toast.success('Configuration & schedule saved.');
+  };
+
+  const inputClass =
+    'w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 disabled:bg-slate-50 disabled:text-slate-500';
+
+  const dailyLimitOptions = useMemo(
+    () =>
+      DAILY_LIMIT_OPTIONS.map((limit) => ({
+        value: String(limit),
+        label: `${limit} leads / day`,
+      })),
+    []
+  );
+
+  const hourOptions = useMemo(
+    () =>
+      HOURS.map((h) => ({
+        value: h,
+        label: `${h} hr`,
+      })),
+    []
+  );
+
+  const minuteOptions = useMemo(
+    () =>
+      MINUTES.map((m) => ({
+        value: m,
+        label: `${m} min`,
+      })),
+    []
+  );
+
+  const timezoneOptions = useMemo(
+    () =>
+      TIMEZONES.map((tz) => ({
+        value: tz,
+        label: tz,
+      })),
+    []
+  );
+
+  return (
+    <div className="w-full bg-white border border-slate-200/80 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+      {/* Compact Header */}
+      <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-3 rounded-t-2xl">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 shrink-0">
+            <SlidersHorizontal className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 leading-tight">
+              Search &amp; Scraping Preferences
+            </h3>
+            <p className="text-[11.5px] text-slate-500">
+              Target location, niche, daily quota, and schedule.
+            </p>
+          </div>
+        </div>
+
+        {isEditing ? (
+          <button
+            type="button"
+            onClick={handleCancel}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11.5px] font-semibold text-slate-600 transition-colors cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+            <span>Cancel</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setDraft(config);
+              setIsEditing(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-[11.5px] font-semibold text-slate-700 shadow-2xs transition-colors cursor-pointer"
+          >
+            <Pencil className="w-3 h-3 text-blue-600" />
+            <span>Edit Configuration</span>
+          </button>
+        )}
+      </div>
+
+      {/* Saved Summary View vs Edit Form */}
+      {!isEditing ? (
+        <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          {/* Card 1: Target Location */}
+          <div className="border border-slate-200/80 rounded-xl p-3.5 bg-slate-50/30 space-y-1.5">
+            <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-slate-400 tracking-wider uppercase">
+              <MapPin className="w-3.5 h-3.5 text-blue-500" />
+              <span>Target Location</span>
+            </div>
+            <p className="text-sm font-bold text-slate-900 truncate">
+              {config.city || savedState?.name || savedCountry?.name || 'Not set'}
+            </p>
+            <p className="text-[11px] text-slate-500 truncate">
+              {[savedState?.name, savedCountry?.name].filter(Boolean).join(', ') || '—'}
+            </p>
+          </div>
+
+          {/* Card 2: Keyword / Niche */}
+          <div className="border border-slate-200/80 rounded-xl p-3.5 bg-slate-50/30 space-y-1.5">
+            <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-slate-400 tracking-wider uppercase">
+              <Search className="w-3.5 h-3.5 text-blue-500" />
+              <span>Keyword / Niche</span>
+            </div>
+            <p className="text-sm font-bold text-slate-900 truncate">
+              {config.keyword}
+            </p>
+            <p className="text-[11px] text-slate-500">Active search query</p>
+          </div>
+
+          {/* Card 3: Daily Quota */}
+          <div className="border border-slate-200/80 rounded-xl p-3.5 bg-slate-50/30 space-y-1.5">
+            <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-slate-400 tracking-wider uppercase">
+              <TrendingUp className="w-3.5 h-3.5 text-blue-500" />
+              <span>Daily Quota</span>
+            </div>
+            <p className="text-sm font-bold text-slate-900">
+              {config.dailyLimit} leads / day
+            </p>
+            <p className="text-[11px] text-slate-500">Minimum 100 unique leads/run</p>
+          </div>
+
+          {/* Card 4: Schedule Time */}
+          <div className="border border-slate-200/80 rounded-xl p-3.5 bg-slate-50/30 space-y-1.5">
+            <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-slate-400 tracking-wider uppercase">
+              <Clock className="w-3.5 h-3.5 text-blue-500" />
+              <span>Schedule Time</span>
+            </div>
+            <p className="text-sm font-bold text-slate-900">
+              {config.hour}:{config.minute} {config.period} {savedTzAbbr}
+            </p>
+            <p className="text-[11px] text-slate-500">Runs daily in background</p>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* 3-Column Minimal Grid */}
+          <div className="p-4 grid grid-cols-1 lg:grid-cols-3 gap-3.5">
+        {/* 1. Location */}
+        <div className="border border-slate-200/70 rounded-xl p-4 flex flex-col justify-between gap-3 bg-slate-50/30">
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-2 pb-1">
+              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+                1
+              </span>
+              <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                Location
+              </h4>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-600">Country</label>
+              <SearchableSelect
+                disabled={!isEditing}
+                options={countryOptions}
+                value={draft.countryCode}
+                onChange={handleCountryChange}
+                placeholder="Select Country..."
+                searchPlaceholder="Search Country... (Use ↑↓ arrows & Enter)"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-600">
+                State / Province
+              </label>
+              <SearchableSelect
+                disabled={!isEditing || !draft.countryCode || states.length === 0}
+                options={stateOptions}
+                value={draft.stateCode}
+                onChange={handleStateChange}
+                itemIcon={<Building2 className="w-3.5 h-3.5 text-blue-500/80" />}
+                placeholder={
+                  !draft.countryCode
+                    ? 'Select Country first...'
+                    : states.length === 0
+                    ? 'No states available'
+                    : 'Select State...'
+                }
+                searchPlaceholder="Search State... (Use ↑↓ arrows & Enter)"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-600">City</label>
+              <SearchableSelect
+                disabled={
+                  !isEditing ||
+                  !draft.countryCode ||
+                  !draft.stateCode ||
+                  cities.length === 0
+                }
+                options={cityOptions}
+                value={draft.city}
+                onChange={(val) => setDraft((prev) => ({ ...prev, city: val }))}
+                itemIcon={<MapPin className="w-3.5 h-3.5 text-blue-500/80" />}
+                placeholder={
+                  !draft.countryCode
+                    ? 'Select Country first...'
+                    : !draft.stateCode
+                    ? 'Select State first...'
+                    : cities.length === 0
+                    ? 'No cities available'
+                    : 'Select City...'
+                }
+                searchPlaceholder="Search City... (Use ↑↓ arrows & Enter)"
+              />
+            </div>
+          </div>
+
+          <div className="px-3 py-2 rounded-lg bg-blue-50/70 border border-blue-200/70 flex items-center gap-2 text-[11.5px] font-semibold text-blue-600">
+            {selectedCountry?.isoCode ? (
+              <img
+                src={`https://flagcdn.com/w40/${selectedCountry.isoCode.toLowerCase()}.png`}
+                alt={selectedCountry.isoCode}
+                className="w-4 h-3 rounded-[2px] object-cover border border-blue-200/80 shrink-0"
+              />
+            ) : (
+              <MapPin className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span className="truncate">{locationPreview || 'No location selected'}</span>
+          </div>
+        </div>
+
+        {/* 2. Search & Quota */}
+        <div className="border border-slate-200/70 rounded-xl p-4 flex flex-col justify-between gap-3 bg-slate-50/30">
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-2 pb-1">
+              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+                2
+              </span>
+              <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                What to Search
+              </h4>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-600">
+                Industry Keyword / Niche
+              </label>
+              <input
+                type="text"
+                disabled={!isEditing}
+                value={draft.keyword}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, keyword: e.target.value }))
+                }
+                placeholder="e.g. IT Company"
+                className={inputClass}
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-600">
+                Daily Limit (Quota)
+              </label>
+              <SearchableSelect
+                disabled={!isEditing}
+                searchable={false}
+                options={dailyLimitOptions}
+                value={String(draft.dailyLimit)}
+                onChange={(val) =>
+                  setDraft((prev) => ({ ...prev, dailyLimit: Number(val) }))
+                }
+                itemIcon={<TrendingUp className="w-3.5 h-3.5 text-blue-500/80" />}
+              />
+            </div>
+
+            <div className="space-y-1.5 pt-0.5">
+              <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                Quick Niches
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_NICHES.map((niche) => {
+                  const isSelected = draft.keyword.toLowerCase() === niche.toLowerCase();
+                  return (
+                    <button
+                      key={niche}
+                      type="button"
+                      disabled={!isEditing}
+                      onClick={() =>
+                        setDraft((prev) => ({ ...prev, keyword: niche }))
+                      }
+                      className={cn(
+                        'px-2.5 py-1 rounded-full border text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed',
+                        isSelected
+                          ? 'bg-blue-50 border-blue-300 text-blue-700 font-semibold'
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                      )}
+                    >
+                      {niche}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-slate-500">
+            Minimum <span className="font-semibold text-slate-700">100 unique leads</span>{' '}
+            per scheduled run.
+          </p>
+        </div>
+
+        {/* 3. Schedule */}
+        <div className="border border-slate-200/70 rounded-xl p-4 flex flex-col justify-between gap-3 bg-slate-50/30">
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-2 pb-1">
+              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+                3
+              </span>
+              <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                Schedule Time
+              </h4>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-semibold text-slate-600">
+                Daily Execution Time
+              </label>
+              <div className="flex items-center gap-1.5">
+                <div className="flex-1 min-w-0">
+                  <SearchableSelect
+                    disabled={!isEditing}
+                    searchable={false}
+                    options={hourOptions}
+                    value={draft.hour}
+                    onChange={(val) =>
+                      setDraft((prev) => ({ ...prev, hour: val }))
+                    }
+                  />
+                </div>
+                <span className="text-xs font-bold text-slate-400">:</span>
+                <div className="flex-1 min-w-0">
+                  <SearchableSelect
+                    disabled={!isEditing}
+                    searchable={false}
+                    options={minuteOptions}
+                    value={draft.minute}
+                    onChange={(val) =>
+                      setDraft((prev) => ({ ...prev, minute: val }))
+                    }
+                  />
+                </div>
+
+                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shrink-0">
+                  {(['AM', 'PM'] as const).map((p) => {
+                    const active = draft.period === p;
+                    return (
+                      <button
+                        key={p}
+                        type="button"
+                        disabled={!isEditing}
+                        onClick={() => setDraft((prev) => ({ ...prev, period: p }))}
+                        className={cn(
+                          'px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed',
+                          active
+                            ? 'bg-blue-600 text-white'
+                            : 'text-slate-500 hover:text-slate-800'
+                        )}
+                      >
+                        {p}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Compact Presets */}
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {TIME_PRESETS.map((preset) => {
+                  const isActive =
+                    draft.hour === preset.hour &&
+                    draft.minute === preset.minute &&
+                    draft.period === preset.period;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      disabled={!isEditing}
+                      onClick={() =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          hour: preset.hour,
+                          minute: preset.minute,
+                          period: preset.period,
+                        }))
+                      }
+                      className={cn(
+                        'px-2 py-0.5 rounded-md border text-[10.5px] font-medium transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed',
+                        isActive
+                          ? 'bg-blue-50 border-blue-300 text-blue-700 font-semibold'
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                      )}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-600">
+                Timezone
+              </label>
+              <SearchableSelect
+                disabled={!isEditing}
+                options={timezoneOptions}
+                value={draft.timezone}
+                onChange={(val) =>
+                  setDraft((prev) => ({ ...prev, timezone: val }))
+                }
+                searchPlaceholder="Search timezone..."
+              />
+            </div>
+          </div>
+
+          <div className="px-3 py-2 rounded-lg bg-slate-100/80 border border-slate-200/70 flex items-center gap-1.5 text-[11.5px] font-medium text-slate-600">
+            <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            <span>
+              Runs daily at{' '}
+              <strong className="text-slate-800">
+                {draft.hour}:{draft.minute} {draft.period}
+              </strong>
+            </span>
+          </div>
+        </div>
+          </div>
+
+          {/* Compact Footer */}
+          <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/40 flex items-center justify-end gap-2.5 rounded-b-2xl">
+            <button
+              type="button"
+              onClick={handleCancel}
+              className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleSave}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition-all active:scale-[0.98] cursor-pointer"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>Save Configuration</span>
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

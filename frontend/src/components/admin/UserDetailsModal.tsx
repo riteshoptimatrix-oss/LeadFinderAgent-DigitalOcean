@@ -23,6 +23,7 @@ import {
   ShieldCheck,
   AlertCircle,
   RefreshCw,
+  CalendarClock,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -466,6 +467,24 @@ export default function UserDetailsModal({
                       <span className="text-[11px] text-slate-500 block">WhatsApp Automation</span>
                       <span className="font-semibold text-slate-900 truncate block">
                         {user.whatsapp_automation_access ? 'Enabled' : 'Disabled'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl border border-slate-200 bg-white flex items-center gap-3">
+                    <div
+                      className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                        user.cron_leadfinder_access
+                          ? 'bg-sky-50 text-sky-600 border border-sky-200'
+                          : 'bg-slate-100 text-slate-400'
+                      }`}
+                    >
+                      <CalendarClock className="w-4 h-4" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[11px] text-slate-500 block">Cron LeadFinder</span>
+                      <span className="font-semibold text-slate-900 truncate block">
+                        {user.cron_leadfinder_access ? 'Enabled' : 'Disabled'}
                       </span>
                     </div>
                   </div>

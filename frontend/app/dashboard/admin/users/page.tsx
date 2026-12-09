@@ -72,6 +72,7 @@ import {
   Coins,
   Infinity as InfinityIcon,
   Sliders,
+  CalendarClock,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -1281,8 +1282,8 @@ export default function AdminUsersPage() {
                                 </div>
                               </div>
 
-                              {/* Optional subtle Email/WhatsApp badges */}
-                              {(u.email_automation_access || u.whatsapp_automation_access) && (
+                              {/* Optional subtle Email/WhatsApp/Cron LeadFinder badges */}
+                              {(u.email_automation_access || u.whatsapp_automation_access || u.cron_leadfinder_access) && (
                                 <div className="flex items-center gap-1 pt-0.5 flex-wrap">
                                   {u.email_automation_access && (
                                     <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-medium bg-orange-50 text-orange-700 border border-orange-200/80">
@@ -1294,6 +1295,12 @@ export default function AdminUsersPage() {
                                     <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200/80">
                                       <MessageSquare className="w-2.5 h-2.5" aria-hidden="true" />
                                       WhatsApp
+                                    </span>
+                                  )}
+                                  {u.cron_leadfinder_access && (
+                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-medium bg-sky-50 text-sky-700 border border-sky-200/80">
+                                      <CalendarClock className="w-2.5 h-2.5" aria-hidden="true" />
+                                      Cron
                                     </span>
                                   )}
                                 </div>
@@ -1860,6 +1867,7 @@ export default function AdminUsersPage() {
         onSuccess={() => {
           refetchUsers();
           refetchStats();
+          rqClient.invalidateQueries({ queryKey: ['admin-user-details'] });
         }}
       />
 
@@ -1870,6 +1878,7 @@ export default function AdminUsersPage() {
         onSuccess={() => {
           refetchUsers();
           refetchStats();
+          rqClient.invalidateQueries({ queryKey: ['admin-user-details'] });
         }}
       />
     </div>

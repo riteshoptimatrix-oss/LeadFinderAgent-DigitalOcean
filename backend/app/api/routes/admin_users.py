@@ -563,6 +563,7 @@ async def create_user(
         "easyadserver_token": payload.easyadserver_token.strip() if payload.easyadserver_token else None,
         "email_automation_access": bool(payload.email_automation_access) if payload.email_automation_access is not None else is_new_trial_active,
         "whatsapp_automation_access": bool(payload.whatsapp_automation_access) if payload.whatsapp_automation_access is not None else is_new_trial_active,
+        "cron_leadfinder_access": bool(payload.cron_leadfinder_access) if payload.cron_leadfinder_access is not None else is_new_trial_active,
         "email_provider": await build_user_provider_snapshot_async(email_clean),
         **trial_fields,
         **credit_fields,
@@ -745,6 +746,8 @@ async def update_user(
         update_fields["email_automation_access"] = bool(payload.email_automation_access)
     if payload.whatsapp_automation_access is not None:
         update_fields["whatsapp_automation_access"] = bool(payload.whatsapp_automation_access)
+    if payload.cron_leadfinder_access is not None:
+        update_fields["cron_leadfinder_access"] = bool(payload.cron_leadfinder_access)
 
     effective_user_email = (update_fields.get("email") or existing_user.get("email", "")).strip().lower()
 

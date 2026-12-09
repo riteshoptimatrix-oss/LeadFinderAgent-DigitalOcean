@@ -325,6 +325,22 @@ def _dedupe_area_candidates(
     return unique_areas
 
 
+def has_auto_leadfinder_user_access(user: Optional[Dict[str, Any]], clean_email: str) -> bool:
+    """Consistent access check matching API layer (Admin/SuperAdmin/Superuser, explicit access, or default target user)."""
+    is_kutch_target = (clean_email or "").strip().lower() == TARGET_USER_EMAIL.lower()
+    if not user:
+        return is_kutch_target
+    role = (user.get("role") or "").strip().upper()
+    if role in ("ADMIN", "SUPER_ADMIN") or user.get("is_superuser") is True or user.get("is_platform_admin") is True:
+        return True
+    access_flag = user.get("auto_leadfinder_access")
+    if access_flag is True:
+        return True
+    if is_kutch_target and access_flag is not False:
+        return True
+    return False
+
+
 async def get_target_user(user_email: Optional[str] = None, db = None) -> Optional[Dict[str, Any]]:
     """Look up user from database by email (defaults to TARGET_USER_EMAIL)."""
     if db is None:
@@ -441,7 +457,7 @@ async def get_or_create_settings(user_email: Optional[str] = None, db = None) ->
 
     if is_kutch_target:
         needs_sync["is_configured"] = True
-        if settings.get("industry_keywords") != ["Travel Agency"] or settings.get("keyword") != "Travel Agency":
+        if not settings.get("keyword") and not settings.get("industry_keywords"):
             needs_sync["industry_keywords"] = ["Travel Agency"]
             needs_sync["keyword"] = "Travel Agency"
     else:
@@ -617,21 +633,24 @@ async def update_settings(payload: Dict[str, Any], user_email: Optional[str] = N
     if "default_visibility" in payload and payload["default_visibility"]:
         update_data["default_visibility"] = str(payload["default_visibility"]).strip().lower()
 
-    # Dynamic keywords & niche handling: user-defined for all accounts
-    if "keyword" in payload and payload["keyword"]:
+    # Dynamic keywords & niche handling: preserve multi-keyword list when provided
+    cleaned_kws = (
+        [str(k).strip() for k in payload["industry_keywords"] if str(k).strip()]
+        if ("industry_keywords" in payload and isinstance(payload["industry_keywords"], list))
+        else []
+    )
+    if cleaned_kws:
+        update_data["industry_keywords"] = cleaned_kws
+        update_data["keyword"] = cleaned_kws[0]
+    elif "keyword" in payload and payload["keyword"]:
         kw = str(payload["keyword"]).strip()
         if kw:
             update_data["industry_keywords"] = [kw]
             update_data["keyword"] = kw
-    elif "industry_keywords" in payload and isinstance(payload["industry_keywords"], list):
-        cleaned_kws = [str(k).strip() for k in payload["industry_keywords"] if str(k).strip()]
-        if cleaned_kws:
-            update_data["industry_keywords"] = cleaned_kws
-            update_data["keyword"] = cleaned_kws[0]
 
-        # Auto-mark as configured if city and keyword are present
-        if update_data.get("city") and (update_data.get("keyword") or update_data.get("industry_keywords")):
-            update_data["is_configured"] = True
+    # Auto-mark as configured if city and keyword are present
+    if update_data.get("city") and (update_data.get("keyword") or update_data.get("industry_keywords")):
+        update_data["is_configured"] = True
 
     await db["auto_leadfinder_settings"].update_one(
         {"user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}},
@@ -1067,11 +1086,7 @@ async def get_kpi_stats(user_email: Optional[str] = None, db = None) -> Dict[str
 
     user_display_name = user.get("full_name") or clean_email if user else clean_email
 
-    user_access = True
-    if user:
-        user_role = (user.get("role") or "").strip().upper()
-        if user_role != "ADMIN":
-            user_access = bool(user.get("auto_leadfinder_access", False))
+    user_access = has_auto_leadfinder_user_access(user, clean_email)
 
     effective_is_active = bool(settings.get("is_active", True)) and user_access
     easyadserver_access = bool(user.get("easyadserver_access", False)) if user else False
@@ -1201,6 +1216,8 @@ async def get_kpi_stats(user_email: Optional[str] = None, db = None) -> Dict[str
         "duplicates_excluded_today": duplicates_excluded_today,
         "area_execution_rows": display_area_rows,
         "is_running": is_running,
+        "active_run_id": str(active_run["_id"]) if (is_running and active_run) else None,
+        "current_area": (active_run or {}).get("current_area") if is_running else None,
         "next_run_ist": next_run_ist.strftime("%Y-%m-%d %I:%M %p %Z"),
         "last_run": last_run_data,
         "updated_at": settings.get("updated_at")
@@ -1221,13 +1238,6 @@ async def get_run_history(user_email: Optional[str] = None, limit: int = 20, ski
     cursor = db["auto_leadfinder_runs"].find(filter_q).sort("started_at", -1).skip(skip).limit(limit)
     runs = []
     async for run in cursor:
-        if run.get("status") == "FAILED" and (run.get("total_collected") or 0) > 0:
-            run["status"] = "COMPLETED"
-            run["error_message"] = None
-            await db["auto_leadfinder_runs"].update_one(
-                {"_id": run["_id"]},
-                {"$set": {"status": "COMPLETED", "error_message": None}}
-            )
         run["_id"] = str(run["_id"])
         runs.append(run)
     return runs
@@ -1603,11 +1613,7 @@ async def _run_single_user_pipeline_locked(
     user = await get_target_user(user_email=clean_email, db=db)
     user_id = str(user["_id"]) if user else None
 
-    user_access = True
-    if user:
-        user_role = (user.get("role") or "").strip().upper()
-        if user_role != "ADMIN":
-            user_access = bool(user.get("auto_leadfinder_access", False))
+    user_access = has_auto_leadfinder_user_access(user, clean_email)
 
     settings = await get_or_create_settings(user_email=clean_email, db=db)
     is_kutch_target = clean_email == TARGET_USER_EMAIL.lower()
@@ -2347,7 +2353,7 @@ async def _run_single_user_pipeline_locked(
                         if job_id:
                             try:
                                 from app.services.search_engine.stop import stop_registry
-                                stop_registry.stop(job_id)
+                                stop_registry.request_stop(job_id)
                             except Exception:
                                 pass
                             try:
@@ -2749,7 +2755,7 @@ async def _run_single_user_pipeline_locked(
         # Chain: Auto LeadFinder Completed -> Bulk AI Analysis (pending leads) -> EasyAdServer Dispatch
         user_has_eas_access = bool(user.get("easyadserver_access", False)) if user else False
         eas_mode = settings.get("auto_send_eas_mode") or ("after_completion" if settings.get("auto_send_eas") else "disabled")
-        if total_collected > 0 and completion_state["status"] == "COMPLETED" and user_has_eas_access and eas_mode == "after_completion" and user_id:
+        if total_collected > 0 and completion_state["status"] in ("COMPLETED", "PARTIALLY_COMPLETED") and user_has_eas_access and eas_mode == "after_completion" and user_id:
             async def _post_scrape_bulk_ai_and_eas():
                 try:
                     # 1. Find all non-hidden, unsent leads for this user
@@ -2796,8 +2802,8 @@ async def _run_single_user_pipeline_locked(
                                     f"for {len(report.get('websites', []))} website(s) before EAS dispatch."
                                 )
                                 # Poll until Bulk AI Analysis finishes (safety cap: 90 minutes)
-                                deadline = asyncio.get_event_loop().time() + 5400
-                                while asyncio.get_event_loop().time() < deadline:
+                                deadline = asyncio.get_running_loop().time() + 5400
+                                while asyncio.get_running_loop().time() < deadline:
                                     await asyncio.sleep(5)
                                     q_doc = await db["ai_analysis_queues"].find_one({"_id": qid_oid})
                                     if not q_doc:
@@ -2875,17 +2881,20 @@ async def _run_single_user_pipeline_locked(
 
     except Exception as e:
         logger.error(f"[AUTO_LEADFINDER] Error during scraping run for {clean_email}: {e}", exc_info=True)
-        final_status = "COMPLETED" if total_collected > 0 else "FAILED"
+        final_status = "PARTIALLY_COMPLETED" if total_collected > 0 else "FAILED"
+        remaining_target = max(target_for_this_run - total_collected, 0)
         await db["auto_leadfinder_runs"].update_one(
             {"_id": run_id},
             {"$set": {
                 "status": final_status,
                 "completed_at": datetime.now(timezone.utc),
-                "error_message": None if total_collected > 0 else (
-                    f"{e}; {max(target_for_this_run - total_collected, 0)} target leads remaining."
+                "error_message": (
+                    f"Partial ({total_collected} leads collected) before error: {e}"
+                    if total_collected > 0
+                    else f"{e}; {remaining_target} target leads remaining."
                 ),
                 "total_collected": total_collected,
-                "remaining_leads": max(target_for_this_run - total_collected, 0),
+                "remaining_leads": remaining_target,
                 "duplicates_filtered": total_duplicates,
                 "localities_processed": localities_processed
             }}

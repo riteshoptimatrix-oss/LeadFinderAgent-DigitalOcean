@@ -106,7 +106,7 @@ export default function CampaignsPage() {
       setSelectedAutoCampaign(match);
     } else if (autoData) {
       api.get(`/auto-leadfinder/campaigns/${cid}`).then((res) => {
-        if (res.data) setSelectedAutoCampaign(res.data);
+        if (res.data?.data) setSelectedAutoCampaign(res.data.data);
       }).catch(() => {});
     }
   }, [autoData, selectedAutoCampaign]);

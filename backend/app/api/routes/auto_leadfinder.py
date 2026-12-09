@@ -30,6 +30,15 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+def _is_admin_user(current_user: UserInDB) -> bool:
+    role = (getattr(current_user, "role", "") or "").strip().upper()
+    return (
+        role in ("ADMIN", "SUPER_ADMIN")
+        or getattr(current_user, "is_superuser", False) is True
+        or getattr(current_user, "is_platform_admin", False) is True
+    )
+
+
 async def require_kutch_tour_guide(current_user: UserInDB = Depends(get_current_user)) -> UserInDB:
     """
     Enforce authorization at the API layer.
@@ -37,8 +46,7 @@ async def require_kutch_tour_guide(current_user: UserInDB = Depends(get_current_
     and users granted Auto LeadFinder access by an Administrator.
     """
     user_email = (getattr(current_user, "email", "") or "").strip().lower()
-    user_role = (getattr(current_user, "role", "") or "").strip().upper()
-    is_admin = user_role == "ADMIN" or getattr(current_user, "is_superuser", False) is True
+    is_admin = _is_admin_user(current_user)
     has_access = getattr(current_user, "auto_leadfinder_access", False) is True
 
     if is_admin or has_access or (user_email == TARGET_USER_EMAIL.lower() and getattr(current_user, "auto_leadfinder_access", None) is not False):
@@ -51,6 +59,18 @@ async def require_kutch_tour_guide(current_user: UserInDB = Depends(get_current_
     )
 
 
+async def require_admin(current_user: UserInDB = Depends(get_current_user)) -> UserInDB:
+    """Restrict admin-only user-switching and user-listing endpoints to Administrators."""
+    if _is_admin_user(current_user):
+        return current_user
+    user_email = (getattr(current_user, "email", "") or "").strip().lower()
+    logger.warning(f"[AUTO_LEADFINDER_AUTH] Non-admin access attempt to admin endpoint by {user_email}")
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Administrator privileges required."
+    )
+
+
 def resolve_target_user_email(current_user: UserInDB, requested_email: Optional[str] = None) -> str:
     """
     Determine the target user context.
@@ -58,8 +78,7 @@ def resolve_target_user_email(current_user: UserInDB, requested_email: Optional[
     Regular users are strictly isolated to their own authenticated email.
     """
     user_email = (getattr(current_user, "email", "") or "").strip().lower()
-    user_role = (getattr(current_user, "role", "") or "").strip().upper()
-    is_admin = user_role == "ADMIN" or getattr(current_user, "is_superuser", False) is True
+    is_admin = _is_admin_user(current_user)
 
     if is_admin and requested_email and requested_email.strip():
         return requested_email.strip().lower()
@@ -125,7 +144,7 @@ class DiscoverAreasGeminiRequest(BaseModel):
 
 @router.get("/users-with-access")
 async def get_users_with_auto_leadfinder_access(
-    current_user: UserInDB = Depends(require_kutch_tour_guide)
+    current_user: UserInDB = Depends(require_admin)
 ) -> Any:
     """
     List all users who have Auto LeadFinder access enabled, so Admin can switch between user contexts.
@@ -354,6 +373,8 @@ async def update_settings_endpoint(
             "message": "Auto LeadFinder settings updated successfully.",
             "data": stats
         }
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"[AUTO_LEADFINDER_API] Failed to update settings: {e}", exc_info=True)
         raise HTTPException(
@@ -835,7 +856,7 @@ async def trigger_manual_run(
 
         run_doc = {
             "_id": run_id,
-            "user_id": user_id_val if user_id_val else None,
+            "user_id": billing_user_id if billing_user_id else None,
             "user_email": target_email,
             "run_date": now_ist.strftime("%Y-%m-%d"),
             "trigger_type": "MANUAL",
@@ -884,7 +905,7 @@ async def trigger_manual_run(
 
 @router.get("/assignable-users")
 async def get_assignable_users(
-    current_user: UserInDB = Depends(require_kutch_tour_guide)
+    current_user: UserInDB = Depends(require_admin)
 ) -> Any:
     """
     List registered users for Admin context switcher and assignment.
@@ -918,17 +939,12 @@ async def get_assignable_users(
         )
 
 
-def _is_admin_user(current_user: UserInDB) -> bool:
-    role = (getattr(current_user, "role", "") or "").strip().upper()
-    return role in ("ADMIN", "SUPER_ADMIN") or getattr(current_user, "is_superuser", False) is True
-
-
 @router.get("/campaigns")
 async def list_auto_leadfinder_campaigns_endpoint(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     user_email: Optional[str] = Query(None),
-    current_user: UserInDB = Depends(get_current_user),
+    current_user: UserInDB = Depends(require_kutch_tour_guide),
     db=Depends(get_db),
 ) -> Any:
     """List Auto LeadFinder search campaigns synchronized with execution & search_jobs records."""
@@ -952,7 +968,7 @@ async def list_auto_leadfinder_campaigns_endpoint(
 @router.get("/campaigns/{campaign_id}")
 async def get_auto_leadfinder_campaign_detail_endpoint(
     campaign_id: str,
-    current_user: UserInDB = Depends(get_current_user),
+    current_user: UserInDB = Depends(require_kutch_tour_guide),
     db=Depends(get_db),
 ) -> Any:
     """Retrieve detailed area-wise execution & linked search_jobs for an Auto LeadFinder campaign."""
@@ -973,7 +989,7 @@ async def get_auto_leadfinder_campaign_detail_endpoint(
 @router.post("/campaigns/{campaign_id}/pause")
 async def pause_auto_leadfinder_campaign_endpoint(
     campaign_id: str,
-    current_user: UserInDB = Depends(get_current_user),
+    current_user: UserInDB = Depends(require_kutch_tour_guide),
     db=Depends(get_db),
 ) -> Any:
     raw_db = getattr(db, "_db", db)
@@ -994,7 +1010,7 @@ async def pause_auto_leadfinder_campaign_endpoint(
 @router.post("/campaigns/{campaign_id}/resume")
 async def resume_auto_leadfinder_campaign_endpoint(
     campaign_id: str,
-    current_user: UserInDB = Depends(get_current_user),
+    current_user: UserInDB = Depends(require_kutch_tour_guide),
     db=Depends(get_db),
 ) -> Any:
     raw_db = getattr(db, "_db", db)
@@ -1015,7 +1031,7 @@ async def resume_auto_leadfinder_campaign_endpoint(
 @router.post("/campaigns/{campaign_id}/cancel")
 async def cancel_auto_leadfinder_campaign_endpoint(
     campaign_id: str,
-    current_user: UserInDB = Depends(get_current_user),
+    current_user: UserInDB = Depends(require_kutch_tour_guide),
     db=Depends(get_db),
 ) -> Any:
     raw_db = getattr(db, "_db", db)

@@ -105,6 +105,11 @@ export default function ScheduledTasksMonitor({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const pageSize = 20;
+
+  const handleFilterChange = (nextStatus: string) => {
+    setFilterStatus(nextStatus);
+    setCurrentPage(1);
+  };
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deleteTarget, setDeleteTarget] = useState<
     | { mode: 'all' }
@@ -142,7 +147,10 @@ export default function ScheduledTasksMonitor({
       });
       return res.data;
     },
-    refetchInterval: 3000, // True real-time update every 3 seconds when tab is visible
+    refetchInterval: (query) => {
+      const list = (query.state.data as { lead_schedules?: ScheduledTaskItem[] } | undefined)?.lead_schedules || [];
+      return list.some((s) => s.status === 'RUNNING') ? 3000 : 10000;
+    },
     refetchIntervalInBackground: false,
   });
 
@@ -466,7 +474,7 @@ export default function ScheduledTasksMonitor({
         <div className={`grid grid-cols-2 ${cancelledCount > 0 ? 'sm:grid-cols-3 lg:grid-cols-5' : 'sm:grid-cols-4'} gap-2.5`}>
           <button
             type="button"
-            onClick={() => setFilterStatus(filterStatus === 'SCHEDULED' ? 'ALL' : 'SCHEDULED')}
+            onClick={() => handleFilterChange(filterStatus === 'SCHEDULED' ? 'ALL' : 'SCHEDULED')}
             className={`text-left rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer shadow-2xs hover:shadow-xs ${
               filterStatus === 'SCHEDULED'
                 ? 'ring-2 ring-amber-500/25 border-amber-400 bg-amber-50/40'
@@ -484,7 +492,7 @@ export default function ScheduledTasksMonitor({
 
           <button
             type="button"
-            onClick={() => setFilterStatus(filterStatus === 'RUNNING' ? 'ALL' : 'RUNNING')}
+            onClick={() => handleFilterChange(filterStatus === 'RUNNING' ? 'ALL' : 'RUNNING')}
             className={`text-left rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer shadow-2xs hover:shadow-xs ${
               filterStatus === 'RUNNING'
                 ? 'ring-2 ring-blue-500/25 border-blue-400 bg-blue-50/30'
@@ -502,7 +510,7 @@ export default function ScheduledTasksMonitor({
 
           <button
             type="button"
-            onClick={() => setFilterStatus(filterStatus === 'COMPLETED' ? 'ALL' : 'COMPLETED')}
+            onClick={() => handleFilterChange(filterStatus === 'COMPLETED' ? 'ALL' : 'COMPLETED')}
             className={`text-left rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer shadow-2xs hover:shadow-xs ${
               filterStatus === 'COMPLETED'
                 ? 'ring-2 ring-emerald-500/25 border-emerald-400 bg-emerald-50/40'
@@ -520,7 +528,7 @@ export default function ScheduledTasksMonitor({
 
           <button
             type="button"
-            onClick={() => setFilterStatus(filterStatus === 'FAILED' ? 'ALL' : 'FAILED')}
+            onClick={() => handleFilterChange(filterStatus === 'FAILED' ? 'ALL' : 'FAILED')}
             className={`text-left rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer shadow-2xs hover:shadow-xs ${
               filterStatus === 'FAILED'
                 ? 'ring-2 ring-rose-500/25 border-rose-400 bg-rose-50/40'
@@ -539,7 +547,7 @@ export default function ScheduledTasksMonitor({
           {cancelledCount > 0 && (
             <button
               type="button"
-              onClick={() => setFilterStatus(filterStatus === 'CANCELLED' ? 'ALL' : 'CANCELLED')}
+              onClick={() => handleFilterChange(filterStatus === 'CANCELLED' ? 'ALL' : 'CANCELLED')}
               className={`text-left rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer shadow-2xs hover:shadow-xs ${
                 filterStatus === 'CANCELLED'
                   ? 'ring-2 ring-slate-500/25 border-slate-400 bg-slate-50'
@@ -606,7 +614,7 @@ export default function ScheduledTasksMonitor({
             <button
               key={tab.id}
               type="button"
-              onClick={() => setFilterStatus(tab.id)}
+              onClick={() => handleFilterChange(tab.id)}
               className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
                 filterStatus === tab.id
                   ? 'bg-blue-50 text-blue-700 border border-blue-200/80 ring-2 ring-blue-500/10'

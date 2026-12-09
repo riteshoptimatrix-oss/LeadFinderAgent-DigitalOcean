@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 import { useAuthStore } from '@/src/features/auth/store';
+import { isWorkspaceAdminRole } from '@/src/components/admin/userMeta';
 import { toast } from 'sonner';
 import { useCredits } from '@/src/hooks/useCredits';
 import { useCreditPricing } from '@/src/hooks/useCreditPricing';
@@ -36,7 +37,9 @@ import {
   Pencil,
   X,
   XCircle,
-  Filter
+  Filter,
+  Square,
+  HelpCircle
 } from 'lucide-react';
 import ScheduledTasksMonitor from '@/src/components/auto-leadfinder/ScheduledTasksMonitor';
 import { CascadingLocationSelector } from '@/src/components/auto-leadfinder/LocationSelector';
@@ -73,10 +76,11 @@ export default function AutoLeadFinderPage() {
     },
   });
 
-  const isAdmin =
-    user?.role?.toLowerCase() === 'admin' ||
-    userProfile?.role?.toLowerCase() === 'admin' ||
-    userProfile?.is_superuser === true;
+  const isAdmin = isWorkspaceAdminRole(
+    userProfile?.role || user?.role,
+    userProfile?.is_superuser,
+    userProfile?.is_platform_admin
+  );
 
   const userEmail = (user?.email || userProfile?.email || '')?.toLowerCase();
   const userAccess = (userProfile as any)?.auto_leadfinder_access ?? (user as any)?.auto_leadfinder_access;
@@ -115,7 +119,7 @@ export default function AutoLeadFinderPage() {
   }, [userEmail, selectedUserEmail]);
 
   // Effective email being viewed/configured: strictly defaults to logged-in user!
-  const effectiveEmail = (isAdmin && selectedUserEmail ? selectedUserEmail : userEmail) || userEmail || TARGET_EMAIL;
+  const effectiveEmail = (isAdmin && selectedUserEmail ? selectedUserEmail : userEmail) || '';
   const isKutchUser = effectiveEmail.toLowerCase() === TARGET_EMAIL.toLowerCase();
 
   const [isDiscovering, setIsDiscovering] = useState<boolean>(false);
@@ -123,8 +127,6 @@ export default function AutoLeadFinderPage() {
   const [activeTab, setActiveTab] = useState<'overview' | 'tasks'>('overview');
   const [hasInitializedMode, setHasInitializedMode] = useState<boolean>(false);
   const [discoveryStatusText, setDiscoveryStatusText] = useState<string>('');
-  const [optiAiRawResponse, setOptiAiRawResponse] = useState<string>('');
-  const [showRawResponseModal, setShowRawResponseModal] = useState<boolean>(false);
 
   // Settings & KPI stats query for this specific user
   const {
@@ -162,26 +164,10 @@ export default function AutoLeadFinderPage() {
         false)
   );
 
-  // Run history query for this specific user
-  const {
-    data: historyResponse,
-    isLoading: loadingHistory,
-    isError: historyError,
-    refetch: refetchHistory,
-    isRefetching: refetchingHistory
-  } = useQuery({
-    queryKey: ['auto-leadfinder-history', effectiveEmail],
-    queryFn: async () => {
-      const res = await api.get('/auto-leadfinder/history', {
-        params: { user_email: effectiveEmail, limit: 25 }
-      });
-      return res.data?.data || [];
-    },
-    enabled: isAuthorized && !!effectiveEmail && activeTab === 'overview',
-    refetchInterval: (isDiscovering || isEditingConfig || activeTab !== 'overview') ? false : 15000,
-    refetchIntervalInBackground: false,
-  });
-
+  const [isTriggeringRun, setIsTriggeringRun] = useState<boolean>(false);
+  const [isStoppingRun, setIsStoppingRun] = useState<boolean>(false);
+  const [areaMonitorSearch, setAreaMonitorSearch] = useState<string>('');
+  const [showQuickGuide, setShowQuickGuide] = useState<boolean>(true);
   // Local state for unified configuration form
   const [isActive, setIsActive] = useState<boolean>(true);
   const [dailyLimit, setDailyLimit] = useState<number>(500);
@@ -200,30 +186,12 @@ export default function AutoLeadFinderPage() {
   const [discoveredPincodes, setDiscoveredPincodes] = useState<string[]>([]);
   const [currentAreaIndex, setCurrentAreaIndex] = useState<number>(0);
   const [isSaving, setIsSaving] = useState<boolean>(false);
-  const [isTriggeringRun, setIsTriggeringRun] = useState<boolean>(false);
   const { hasEnoughCredits, refreshCredits } = useCredits();
   const { getUnitCost, isFeatureActive } = useCreditPricing();
   const autoLfUnitCost = getUnitCost('auto_leadfinder');
   const autoLfActive = isFeatureActive('auto_leadfinder');
-  const hasAutoLeadCredits = hasEnoughCredits(10);
-  const [showCatalog, setShowCatalog] = useState<boolean>(false);
+  const hasAutoLeadCredits = hasEnoughCredits(autoLfUnitCost || 10);
   const [showAreasModal, setShowAreasModal] = useState<boolean>(false);
-  const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
-  const [isDeleting, setIsDeleting] = useState<boolean>(false);
-  const [historySearch, setHistorySearch] = useState<string>('');
-  const [historyStatusFilter, setHistoryStatusFilter] = useState<'ALL' | 'COMPLETED' | 'RUNNING' | 'FAILED'>('ALL');
-  const [historyTriggerFilter, setHistoryTriggerFilter] = useState<'ALL' | 'SCHEDULED' | 'MANUAL'>('ALL');
-  const deleteDialogRef = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const dialog = deleteDialogRef.current;
-    if (!dialog) return;
-    if (showDeleteModal && !dialog.open) {
-      dialog.showModal();
-    } else if (!showDeleteModal && dialog.open) {
-      dialog.close();
-    }
-  }, [showDeleteModal]);
 
   // Synchronize form state with fetched settings (skip while editing or discovering)
   useEffect(() => {
@@ -258,7 +226,6 @@ export default function AutoLeadFinderPage() {
       setDiscoveredAreas(settingsResponse.discovered_areas || []);
       setDiscoveredPincodes(settingsResponse.discovered_pincodes || []);
       setCurrentAreaIndex(settingsResponse.current_area_index || 0);
-      setOptiAiRawResponse(settingsResponse.gemini_raw_response || '');
     } else if (!isKutchUser) {
       setKeywordInput('');
       setCity('');
@@ -307,7 +274,7 @@ export default function AutoLeadFinderPage() {
       return;
     }
     setIsDiscovering(true);
-    setDiscoveryStatusText(`Launching browser & fetching all areas for ${cName}, ${sName}, ${coName} via Place API...`);
+    setDiscoveryStatusText(`Launching browser & fetching all areas for ${cName}, ${sName}, ${coName} via OptiAI...`);
     try {
       const res = await api.post(
         '/auto-leadfinder/discover-areas-gemini',
@@ -329,9 +296,8 @@ export default function AutoLeadFinderPage() {
         setDiscoveredAreas(data.areas || []);
         setDiscoveredPincodes([]);
         setCurrentAreaIndex(0);
-        setOptiAiRawResponse(data.raw_response || '');
         toast.success(
-          `Discovered ${data.total_areas || 0} areas for ${cName} via Place API & scheduled city-wise!`
+          `Discovered ${data.total_areas || 0} areas for ${cName} via OptiAI & scheduled city-wise!`
         );
         queryClient.invalidateQueries({ queryKey: ['auto-leadfinder-settings', effectiveEmail] });
         queryClient.invalidateQueries({ queryKey: ['scheduled-tasks-live-monitor', effectiveEmail] });
@@ -342,7 +308,7 @@ export default function AutoLeadFinderPage() {
       const msg =
         errorObj?.response?.data?.detail ||
         errorObj?.message ||
-        'Failed to discover areas via Place API.';
+        'Failed to discover areas via OptiAI.';
       toast.error(msg);
     } finally {
       setIsDiscovering(false);
@@ -393,7 +359,7 @@ export default function AutoLeadFinderPage() {
       const payload = {
         is_configured: true,
         is_active: isActive,
-        daily_limit: Math.max(Number(dailyLimit), 50),
+        daily_limit: Math.max(Number(dailyLimit), 100),
         keyword: finalKeyword,
         industry_keywords: parsedKeywords,
         country: (country || 'India').trim(),
@@ -422,9 +388,7 @@ export default function AutoLeadFinderPage() {
       // Invalidate both settings and live schedule monitor so upcoming schedules show immediately
       await queryClient.invalidateQueries({ queryKey: ['auto-leadfinder-settings', effectiveEmail] });
       await queryClient.invalidateQueries({ queryKey: ['scheduled-tasks-live-monitor', effectiveEmail] });
-      await queryClient.invalidateQueries({ queryKey: ['auto-leadfinder-history', effectiveEmail] });
       refetchSettings();
-      refetchHistory();
 
       // If city is entered and no areas are discovered yet, discover them
       if (payload.city && discoveredAreas.length === 0) {
@@ -465,12 +429,10 @@ export default function AutoLeadFinderPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['auto-leadfinder-settings', effectiveEmail] }),
         queryClient.invalidateQueries({ queryKey: ['scheduled-tasks-live-monitor', effectiveEmail] }),
-        queryClient.invalidateQueries({ queryKey: ['auto-leadfinder-history', effectiveEmail] }),
         queryClient.invalidateQueries({ queryKey: ['search-jobs'] }),
         queryClient.invalidateQueries({ queryKey: ['search-history'] }),
       ]);
       refetchSettings();
-      refetchHistory();
     } catch (err: unknown) {
       const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
       const msg = errorObj?.response?.data?.detail || errorObj?.message || 'Failed to start scraping.';
@@ -481,66 +443,46 @@ export default function AutoLeadFinderPage() {
     }
   };
 
-  const handleDeleteAllSchedules = async () => {
-    setIsDeleting(true);
+  const handleStopActiveRun = async () => {
+    const activeRunId = settingsResponse?.active_run_id || settingsResponse?.last_run?._id || 'active';
+    setIsStoppingRun(true);
     try {
-      await api.delete('/auto-leadfinder/schedules', {
-        params: { user_email: effectiveEmail }
+      await api.post(`/auto-leadfinder/runs/${encodeURIComponent(activeRunId)}/stop`, null, {
+        params: { user_email: effectiveEmail },
       });
-      toast.success(`All schedules and execution logs for ${effectiveEmail} have been deleted.`);
-      setShowDeleteModal(false);
-      await queryClient.invalidateQueries({ queryKey: ['auto-leadfinder-settings', effectiveEmail] });
-      await queryClient.invalidateQueries({ queryKey: ['scheduled-tasks-live-monitor', effectiveEmail] });
-      await queryClient.invalidateQueries({ queryKey: ['auto-leadfinder-history', effectiveEmail] });
+      toast.success('Scraping stopped successfully.');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['auto-leadfinder-settings', effectiveEmail] }),
+        queryClient.invalidateQueries({ queryKey: ['scheduled-tasks-live-monitor', effectiveEmail] }),
+        queryClient.invalidateQueries({ queryKey: ['search-jobs'] }),
+        queryClient.invalidateQueries({ queryKey: ['search-history'] }),
+      ]);
       refetchSettings();
-      refetchHistory();
     } catch (err: unknown) {
       const errorObj = err as { response?: { data?: { detail?: string } }; message?: string };
-      const msg = errorObj?.response?.data?.detail || errorObj?.message || 'Failed to delete schedules.';
-      toast.error(msg);
+      toast.error(errorObj?.response?.data?.detail || errorObj?.message || 'Failed to stop scraping.');
     } finally {
-      setIsDeleting(false);
+      setIsStoppingRun(false);
     }
   };
 
   const handleRefreshAll = () => {
     queryClient.invalidateQueries({ queryKey: ['auto-leadfinder-settings', effectiveEmail] });
     queryClient.invalidateQueries({ queryKey: ['scheduled-tasks-live-monitor', effectiveEmail] });
-    queryClient.invalidateQueries({ queryKey: ['auto-leadfinder-history', effectiveEmail] });
     refetchSettings();
-    refetchHistory();
   };
 
   const todayCollected = settingsResponse?.today_leads_collected ?? 0;
   const currentLimit = settingsResponse?.daily_limit ?? dailyLimit;
   const totalCollected = settingsResponse?.total_leads_collected ?? 0;
   const isRunning = settingsResponse?.is_running ?? false;
+  const activeAreaName = settingsResponse?.current_area || '';
   const nextRunTime = settingsResponse?.next_run_ist ?? 'Tonight at 12:00 AM IST';
   const currentLocalityName = settingsResponse?.current_locality_name ?? (city || 'Target Locality');
-  const currentLocalityIndex = settingsResponse?.current_locality_index ?? 0;
   const totalLocalities = settingsResponse?.total_kutch_localities ?? 38;
-  const kutchCatalog = settingsResponse?.kutch_localities_catalog ?? [];
   const displayCity = (city || '').replace(/\s+district$/i, '').trim();
   const isKeywordFixed = settingsResponse?.is_keyword_fixed === true;
   const activeKeyword = settingsResponse?.keyword || keywordInput || (isKutchUser ? 'Travel Agency' : 'Custom');
-
-  const filteredHistory = (historyResponse || []).filter((run: any) => {
-    if (historyStatusFilter !== 'ALL' && run.status !== historyStatusFilter) return false;
-    if (historyTriggerFilter !== 'ALL') {
-      const trigger = run.trigger_type === 'SCHEDULED' ? 'SCHEDULED' : 'MANUAL';
-      if (trigger !== historyTriggerFilter) return false;
-    }
-    if (historySearch.trim()) {
-      const q = historySearch.toLowerCase();
-      const locText = (run.localities_processed || [])
-        .map((l: any) => `${l.locality || ''} ${l.city || ''}`)
-        .join(' ')
-        .toLowerCase();
-      const statusText = (run.status || '').toLowerCase();
-      if (!locText.includes(q) && !statusText.includes(q)) return false;
-    }
-    return true;
-  });
 
   const formattedScheduleTime = (() => {
     const [hh, mm] = (scheduleTime || '00:00').split(':').map(Number);
@@ -653,32 +595,94 @@ export default function AutoLeadFinderPage() {
             title="Refresh statistics"
             aria-label="Refresh statistics"
           >
-            <RotateCcw className={`w-3.5 h-3.5 ${refetchingSettings || refetchingHistory ? 'animate-spin' : ''}`} />
+            <RotateCcw className={`w-3.5 h-3.5 ${refetchingSettings ? 'animate-spin' : ''}`} />
           </button>
 
-          {/* Primary Action Button */}
+          {/* Primary Action Button / Stop Button when Running */}
+          {isRunning ? (
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600" />
+                <span>Scraping Active...</span>
+              </span>
+              <button
+                type="button"
+                onClick={handleStopActiveRun}
+                disabled={isStoppingRun}
+                title="Stop the currently running scraping job"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 shadow-sm transition-all cursor-pointer active:scale-[0.98] disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                {isStoppingRun ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Square className="w-3 h-3 fill-current" />
+                )}
+                <span>{isStoppingRun ? 'Stopping...' : 'Stop Scraping'}</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleTriggerManualRun}
+              disabled={isTriggeringRun || !hasAutoLeadCredits}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 shadow-sm transition-all cursor-pointer active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+            >
+              {isTriggeringRun ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Starting...</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>Run Scraping Now</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* SIMPLE 3-STEP USER GUIDE (Matches Light Theme) */}
+      <div className="bg-white border border-slate-200/70 rounded-2xl px-4 py-3 shadow-[0_2px_16px_rgba(15,23,42,0.02)]">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+            <HelpCircle className="w-4 h-4 text-blue-600 shrink-0" />
+            <span>How Auto LeadFinder Works</span>
+          </div>
           <button
             type="button"
-            onClick={handleTriggerManualRun}
-            disabled={isTriggeringRun || isRunning || !hasAutoLeadCredits}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-white shadow-sm transition-all cursor-pointer active:scale-[0.98] whitespace-nowrap shrink-0 ${isRunning
-              ? 'bg-amber-600 hover:bg-amber-700'
-              : 'bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed'
-              }`}
+            onClick={() => setShowQuickGuide(!showQuickGuide)}
+            className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 cursor-pointer"
           >
-            {isTriggeringRun || isRunning ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Scraping Active...</span>
-              </>
-            ) : (
-              <>
-                <Play className="w-3.5 h-3.5 fill-current" />
-                <span>Run Scraping Now</span>
-              </>
-            )}
+            {showQuickGuide ? 'Hide Guide' : 'Show Guide'}
           </button>
         </div>
+        {showQuickGuide && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-2.5 pt-2.5 border-t border-slate-100">
+            <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50/70 border border-slate-200/60">
+              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">1</span>
+              <div className="text-[11px] leading-snug">
+                <span className="font-bold text-slate-900 block">Set City &amp; Niche</span>
+                <span className="text-slate-500">Click <strong>Configure</strong> to pick your target city and business keyword. Areas are discovered automatically.</span>
+              </div>
+            </div>
+            <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50/70 border border-slate-200/60">
+              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">2</span>
+              <div className="text-[11px] leading-snug">
+                <span className="font-bold text-slate-900 block">Set Daily Goal &amp; Time</span>
+                <span className="text-slate-500">Choose how many leads/day you want and what time it should run automatically in the background.</span>
+              </div>
+            </div>
+            <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50/70 border border-slate-200/60">
+              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">3</span>
+              <div className="text-[11px] leading-snug">
+                <span className="font-bold text-slate-900 block">Run or Stop Anytime</span>
+                <span className="text-slate-500">Click <strong>Run Scraping Now</strong> to start immediately, track area progress live, or click <strong>Stop Scraping</strong> anytime.</span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* SETTINGS FETCH ERROR BANNER */}
@@ -771,12 +775,6 @@ export default function AutoLeadFinderPage() {
         const pct = settingsResponse?.target_completion_pct ?? (currentLimit > 0 ? Math.min(100, Math.round((todayCollected / currentLimit) * 1000) / 10) : 0);
         const targetDone = currentLimit > 0 && todayCollected >= currentLimit;
         const areaRows: any[] = settingsResponse?.area_execution_rows || [];
-        const areasScheduled = settingsResponse?.areas_scheduled ?? areaRows.length;
-        const areasCompleted = settingsResponse?.areas_completed ?? 0;
-        const areasRunning = isRunning ? (settingsResponse?.areas_running ?? 0) : 0;
-        const areasRemaining = (targetDone && !isRunning) ? 0 : (settingsResponse?.areas_remaining ?? 0);
-        const dupsExcluded = settingsResponse?.duplicates_excluded_today ?? 0;
-        const areasFailed = settingsResponse?.areas_failed ?? 0;
 
         return (
           <section
@@ -797,7 +795,7 @@ export default function AutoLeadFinderPage() {
                   ) : isRunning ? (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
                       <Loader2 className="w-3 h-3 animate-spin" />
-                      Running Area-Wise Queue
+                      {activeAreaName ? `Scraping: ${activeAreaName}` : 'Running Area-Wise Queue'}
                     </span>
                   ) : null}
                 </div>
@@ -809,6 +807,21 @@ export default function AutoLeadFinderPage() {
               </div>
 
               <div className="flex items-center gap-2 flex-wrap shrink-0">
+                {isRunning && (
+                  <button
+                    type="button"
+                    onClick={handleStopActiveRun}
+                    disabled={isStoppingRun}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-50 hover:bg-rose-100 border border-rose-200 text-xs font-semibold text-rose-700 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {isStoppingRun ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Square className="w-2.5 h-2.5 fill-current" />
+                    )}
+                    <span>{isStoppingRun ? 'Stopping...' : 'Stop Run'}</span>
+                  </button>
+                )}
                 <Link
                   href="/dashboard/campaigns"
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap"
@@ -832,15 +845,36 @@ export default function AutoLeadFinderPage() {
               />
             </div>
 
-            {areaRows.length > 0 && (
+            {areaRows.length > 0 && (() => {
+              const filteredAreaRows = areaMonitorSearch.trim()
+                ? areaRows.filter((r: any) =>
+                    `${r.area || r.locality || ''} ${r.city || ''} ${r.status || ''}`
+                      .toLowerCase()
+                      .includes(areaMonitorSearch.trim().toLowerCase())
+                  )
+                : areaRows;
+              return (
               <div className="border border-slate-200/70 rounded-xl overflow-hidden">
-                <div className="bg-slate-50/80 px-3.5 py-2 border-b border-slate-200/70 flex items-center justify-between">
-                  <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                    Area-Wise Execution Monitor
-                  </span>
-                  <span className="text-[11px] text-slate-500 tabular-nums">
-                    {areaRows.length} area{areaRows.length === 1 ? '' : 's'}
-                  </span>
+                <div className="bg-slate-50/80 px-3.5 py-2 border-b border-slate-200/70 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                      Area-Wise Execution Monitor
+                    </span>
+                    <span className="text-[11px] text-slate-500 tabular-nums">
+                      ({filteredAreaRows.length}{filteredAreaRows.length !== areaRows.length ? ` of ${areaRows.length}` : ''} areas)
+                    </span>
+                  </div>
+                  <div className="relative">
+                    <Search className="w-3 h-3 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="search"
+                      value={areaMonitorSearch}
+                      onChange={(e) => setAreaMonitorSearch(e.target.value)}
+                      placeholder="Filter areas or status..."
+                      aria-label="Filter areas"
+                      className="w-44 sm:w-52 pl-7 pr-2.5 py-1 bg-white border border-slate-200 rounded-full text-[11px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    />
+                  </div>
                 </div>
                 <div className="max-h-56 overflow-y-auto">
                   <table className="w-full text-left text-xs">
@@ -853,7 +887,7 @@ export default function AutoLeadFinderPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {areaRows.map((row: any, rIdx: number) => {
+                      {filteredAreaRows.map((row: any, rIdx: number) => {
                         const initialSt = String(row.status || 'Pending');
                         const initialLow = initialSt.toLowerCase();
                         const rawSt =
@@ -899,7 +933,8 @@ export default function AutoLeadFinderPage() {
                   </table>
                 </div>
               </div>
-            )}
+              );
+            })()}
           </section>
         );
       })()}
@@ -1052,7 +1087,7 @@ export default function AutoLeadFinderPage() {
                   <div className="p-4 bg-slate-50/70 rounded-2xl border border-slate-200/80 space-y-1.5">
                     <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                      Auto Send to EasyAaServer
+                      Auto Send to EasyAdServer
                     </span>
                     <p className="text-sm font-bold text-slate-900">
                       {autoSendEASMode === 'after_completion'
@@ -1098,7 +1133,6 @@ export default function AutoLeadFinderPage() {
                         if (loc.city !== city) {
                           setDiscoveredAreas([]);
                           setDiscoveredPincodes([]);
-                          setOptiAiRawResponse('');
                         }
                         if (loc.country && loc.state && loc.city && loc.city.trim() && loc.city !== city) {
                           void handleTriggerOptiAiDiscovery(false, loc.city, loc.state, loc.country);
@@ -1112,7 +1146,7 @@ export default function AutoLeadFinderPage() {
                       <div className="flex items-center gap-2 text-[11px] font-semibold text-blue-800 bg-blue-50 px-3 py-2 rounded-xl border border-blue-200 animate-pulse">
                         <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin shrink-0" />
                         <span className="truncate">
-                          {discoveryStatusText || `Discovering areas for ${city} via Place API...`}
+                          {discoveryStatusText || `Discovering areas for ${city} via OptiAI...`}
                         </span>
                       </div>
                     ) : city ? (
@@ -1263,21 +1297,10 @@ export default function AutoLeadFinderPage() {
                     </div>
                   </div>
 
-                  <div className="pt-2 border-t border-slate-200/70 space-y-3">
+                  <div className="pt-2 border-t border-slate-200/70">
                     <div className="text-[11px] text-slate-500 bg-white px-3 py-2 rounded-xl border border-slate-200/80 leading-relaxed">
-                      Runs automatically every day at the selected <strong className="text-slate-800">IST</strong> time in the background.
+                      Runs automatically every day at the selected <strong className="text-slate-800">{userTimezone.includes('Kolkata') ? 'IST' : userTimezone}</strong> time in the background.
                     </div>
-                    {!isEasyAdServerEnabled && (
-                      <button
-                        type="button"
-                        onClick={handleSaveSettings}
-                        disabled={isSaving}
-                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-all cursor-pointer disabled:opacity-50 active:scale-[0.98]"
-                      >
-                        {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                        <span>Save Configuration &amp; Schedule</span>
-                      </button>
-                    )}
                   </div>
                 </div>
 
@@ -1361,18 +1384,40 @@ export default function AutoLeadFinderPage() {
                     </div>
 
                     <div className="pt-2 border-t border-slate-200/70">
-                      <button
-                        type="button"
-                        onClick={handleSaveSettings}
-                        disabled={isSaving}
-                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-all cursor-pointer disabled:opacity-50 active:scale-[0.98]"
-                      >
-                        {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                        <span>Save Configuration &amp; Schedule</span>
-                      </button>
+                      <p className="text-[11px] text-slate-500 bg-white px-3 py-2 rounded-xl border border-slate-200/80 leading-relaxed">
+                        Eligible leads are automatically pushed to EasyAdServer without duplicates.
+                      </p>
                     </div>
                   </div>
                 )}
+
+                {/* Unified Bottom Save Bar */}
+                <div className="col-span-full flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100">
+                  <p className="text-xs text-slate-500">
+                    Saving updates your daily schedule and automatically discovers areas if needed.
+                  </p>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {settingsResponse?.is_configured && settingsResponse?.city && (
+                      <button
+                        type="button"
+                        onClick={() => setIsEditingConfig(false)}
+                        disabled={isDiscovering || isSaving}
+                        className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleSaveSettings}
+                      disabled={isSaving || isDiscovering}
+                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-all cursor-pointer disabled:opacity-50 active:scale-[0.98]"
+                    >
+                      {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                      <span>{isSaving ? 'Saving...' : 'Save Configuration & Schedule'}</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -1396,7 +1441,7 @@ export default function AutoLeadFinderPage() {
                 onClick={() => handleTriggerOptiAiDiscovery(true)}
                 disabled={isDiscovering || !country || !state || !city}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-slate-50/80 hover:bg-slate-100 border border-slate-200/80 text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
-                title="Force refresh areas from Place API"
+                title="Force refresh areas via OptiAI"
               >
                 <RotateCcw className={`w-3.5 h-3.5 ${isDiscovering ? 'animate-spin' : ''}`} />
                 <span>{isDiscovering ? 'Discovering...' : 'Re-Discover Areas'}</span>
@@ -1413,23 +1458,6 @@ export default function AutoLeadFinderPage() {
               )}
             </div>
           </div>
-
-          {/* Collapsible OptiAI Raw Response */}
-          {showRawResponseModal && optiAiRawResponse && (
-            <div className="bg-white border border-indigo-200/80 rounded-2xl p-4 shadow-2xs space-y-2 animate-in fade-in">
-              <div className="flex items-center justify-between">
-                <h4 className="text-xs font-bold text-indigo-900">
-                  Fetched Place API Response for {displayCity || city}
-                </h4>
-                <span className="text-[10px] font-semibold text-indigo-600">
-                  {discoveredAreas.length} parsed areas
-                </span>
-              </div>
-              <pre className="p-3 rounded-xl bg-slate-900 text-slate-100 text-[11px] font-mono max-h-64 overflow-auto whitespace-pre-wrap break-words">
-                {optiAiRawResponse}
-              </pre>
-            </div>
-          )}
 
           {/* Collapsible Discovered Areas Grid */}
           {showAreasModal && discoveredAreas.length > 0 && (
@@ -1466,98 +1494,8 @@ export default function AutoLeadFinderPage() {
             </div>
           )}
 
-          {/* Collapsible Kutch Localities Catalog */}
-          {showCatalog && isKutchUser && (
-            <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-3 animate-in fade-in">
-              <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                Kutch Reference Locality Index ({kutchCatalog.length || 38} Localities)
-              </h3>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-60 overflow-y-auto pr-1">
-                {kutchCatalog.map((loc: any, idx: number) => {
-                  const isCurrent = idx === currentLocalityIndex;
-                  return (
-                    <div
-                      key={idx}
-                      className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-1.5 ${isCurrent ? 'bg-blue-50 border-blue-300 ring-1 ring-blue-500/20' : 'bg-slate-50/70 border-slate-200/70'
-                        }`}
-                    >
-                      <span className="font-semibold text-slate-800 truncate" title={`${loc.locality}, ${loc.city}`}>
-                        {loc.locality}
-                      </span>
-                      <span className="text-[10px] text-slate-400 shrink-0">#{idx + 1}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
         </div>
       )}
-
-      {/* Native Modal Dialog for Delete All Schedules */}
-      <dialog
-        ref={deleteDialogRef}
-        aria-labelledby="delete-schedules-title"
-        closedby="any"
-        onClose={() => {
-          if (!isDeleting) setShowDeleteModal(false);
-        }}
-        className="m-auto bg-white rounded-3xl max-w-md w-[calc(100%-2rem)] p-6 shadow-2xl border border-slate-200/80 space-y-4 overscroll-contain backdrop:bg-slate-900/50 backdrop:backdrop-blur-xs backdrop:overflow-hidden backdrop:overscroll-contain"
-      >
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-100 flex items-center justify-center shrink-0">
-            <AlertTriangle className="w-5 h-5 text-rose-600" />
-          </div>
-          <div>
-            <h1 id="delete-schedules-title" className="text-base font-bold text-slate-900">
-              Delete All Schedules?
-            </h1>
-            <p className="text-xs text-slate-500">
-              Target: <strong className="text-slate-700">{effectiveEmail}</strong>
-            </p>
-          </div>
-        </div>
-
-        <p className="text-xs text-slate-600 leading-relaxed">
-          Are you sure you want to delete all schedules and execution runs for <strong className="text-slate-900">{effectiveEmail}</strong>? This will clear scheduled tasks and historical run records for this user only.
-        </p>
-
-        <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800 leading-normal">
-          <strong>Strict User Isolation:</strong> This action will not delete or affect schedules belonging to any other user.
-        </div>
-
-        <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
-          <button
-            type="button"
-            autoFocus
-            disabled={isDeleting}
-            onClick={() => setShowDeleteModal(false)}
-            className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 border border-slate-200 rounded-xl transition-colors cursor-pointer"
-          >
-            Cancel
-          </button>
-
-          <button
-            type="button"
-            disabled={isDeleting}
-            onClick={handleDeleteAllSchedules}
-            className="px-5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-xs transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50 active:scale-95"
-          >
-            {isDeleting ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Deleting...</span>
-              </>
-            ) : (
-              <>
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Yes, Delete All Schedules</span>
-              </>
-            )}
-          </button>
-        </div>
-      </dialog>
     </div>
   );
 }

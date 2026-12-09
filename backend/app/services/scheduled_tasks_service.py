@@ -12,41 +12,16 @@ from app.services.auto_leadfinder_service import (
     TARGET_USER_EMAIL,
     KUTCH_LOCALITIES_CATALOG,
     _get_run_completion_state,
+    _resolve_timezone,
+    format_clean_location,
+    get_raw_database,
+    has_auto_leadfinder_user_access,
     is_run_stale,
 )
 
 logger = logging.getLogger(__name__)
 
 KOLKATA_TZ = zoneinfo.ZoneInfo("Asia/Kolkata")
-
-
-def format_clean_location(*args, **kwargs) -> str:
-    """
-    Normalizes and deduplicates location components into a clean, human-readable address.
-    Eliminates case-insensitive duplicate components (e.g., area == city, or city == district)
-    while preserving distinct locality, city, district, state, country.
-    E.g. ('Ahmedabad', 'Ahmedabad', 'Ahmedabad', 'Gujarat', 'India') -> 'Ahmedabad, Gujarat, India'
-    E.g. ('Ashram Road', 'Ahmedabad', 'Ahmedabad', 'Gujarat', 'India') -> 'Ashram Road, Ahmedabad, Gujarat, India'
-    """
-    parts = []
-    seen = set()
-
-    raw_candidates = list(args)
-    for k in ["area_name", "locality", "city", "district", "state", "country"]:
-        if k in kwargs and kwargs[k]:
-            raw_candidates.append(kwargs[k])
-
-    for item in raw_candidates:
-        if not item:
-            continue
-        sub_items = [s.strip() for s in str(item).split(",") if s.strip()]
-        for sub in sub_items:
-            norm = sub.lower()
-            if norm not in seen:
-                seen.add(norm)
-                parts.append(sub)
-
-    return ", ".join(parts)
 
 # Human-readable metadata and descriptions for all registered scheduled tasks
 TASK_METADATA: Dict[str, Dict[str, Any]] = {
@@ -91,16 +66,6 @@ TASK_METADATA: Dict[str, Dict[str, Any]] = {
         "icon": "Activity"
     }
 }
-
-
-def get_raw_database():
-    """Ensure database access across tenant contexts."""
-    if db_instance.db is not None:
-        return db_instance.db
-    db = get_db()
-    if hasattr(db, "_db"):
-        return db._db
-    return db
 
 
 def format_duration(seconds: float) -> str:
@@ -524,16 +489,12 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
         # Calculate today's leads collected for this specific user
         user = await get_target_user(user_email=clean_email, db=db)
         user_id = str(user["_id"]) if user else ""
-        has_access = True
-        if user:
-            user_role = (user.get("role") or "").strip().upper()
-            if user_role != "ADMIN":
-                has_access = bool(user.get("auto_leadfinder_access", False))
+        has_access = has_auto_leadfinder_user_access(user, clean_email)
 
         sched_time = auto_settings.get("schedule_time") or "00:00"
         user_tz_name = auto_settings.get("timezone") or "Asia/Kolkata"
         daily_reset_time = auto_settings.get("daily_reset_time") or "00:00"
-        user_tz = zoneinfo.ZoneInfo(user_tz_name) if user_tz_name else KOLKATA_TZ
+        user_tz = _resolve_timezone(user_tz_name)
 
         is_active = bool(auto_settings.get("is_active", True)) and is_configured and has_access
         today_midnight = get_today_midnight_utc(tz_name=user_tz_name, reset_time=daily_reset_time)
@@ -745,12 +706,7 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                 run_status = _get_run_completion_state(run_leads, run_target)["status"]
 
             if run_status == "COMPLETED" and run_leads < run_target:
-                completion_state = _get_run_completion_state(run_leads, run_target)
-                run_status = completion_state["status"]
-                await db["auto_leadfinder_runs"].update_one(
-                    {"_id": run["_id"]},
-                    {"$set": completion_state}
-                )
+                run_status = _get_run_completion_state(run_leads, run_target)["status"]
 
             is_active_running = False
 
@@ -788,9 +744,10 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
                         )
 
             calc_progress = round((run_leads / run_target) * 100) if run_target and run_target > 0 else 0
+            run_keyword = run.get("current_keyword") or target_keyword
             run_item = {
                 "id": str(run["_id"]),
-                "title": f"{target_keyword} Scraping Run ({run_city})",
+                "title": f"{run_keyword} Scraping Run ({run_city})",
                 "scheduled_date_time": run_started_str,
                 "next_execution_time": "Running Now" if is_active_running else "-",
                 "next_execution_relative": "Active Scraping in Progress" if is_active_running else format_relative_time(run_started_utc),

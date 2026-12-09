@@ -64,7 +64,9 @@ export default function CronLeadFinderPage() {
         return null;
       }
     },
-    refetchOnWindowFocus: false,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    refetchInterval: 15_000,
   });
 
   const isAdmin = isWorkspaceAdminRole(

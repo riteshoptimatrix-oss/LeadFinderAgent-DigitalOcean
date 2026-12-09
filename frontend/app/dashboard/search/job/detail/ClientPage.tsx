@@ -67,10 +67,26 @@ const formatTime = (seconds?: number) => {
 
 const TERMINAL_STATUSES = ['COMPLETED', 'PARTIALLY_COMPLETED', 'FAILED', 'CANCELLED', 'TIMEOUT', 'STOPPED'];
 
-const parseLogEntry = (log: any) => {
+const parseTimeStringToMs = (timeStr: string, baseDate?: Date): number | null => {
+  if (!timeStr) return null;
+  const match = timeStr.trim().match(/^(\d{1,2}):(\d{2}):(\d{2})(?:\s*(AM|PM))?$/i);
+  if (!match) return null;
+  let hours = parseInt(match[1], 10);
+  const minutes = parseInt(match[2], 10);
+  const seconds = parseInt(match[3], 10);
+  const meridiem = match[4]?.toUpperCase();
+  if (meridiem === 'PM' && hours < 12) hours += 12;
+  if (meridiem === 'AM' && hours === 12) hours = 0;
+  const d = baseDate ? new Date(baseDate) : new Date();
+  d.setHours(hours, minutes, seconds, 0);
+  return d.getTime();
+};
+
+const parseLogEntry = (log: any, baseDate?: Date) => {
   let rawMsg = '';
   let timeStr = '';
   let stage = '';
+  let timestampMs: number | null = null;
 
   if (typeof log === 'string') {
     rawMsg = log.trim();
@@ -78,6 +94,7 @@ const parseLogEntry = (log: any) => {
     if (match) {
       timeStr = match[1];
       rawMsg = match[2].trim();
+      timestampMs = parseTimeStringToMs(timeStr, baseDate);
     }
   } else if (log && typeof log === 'object') {
     rawMsg = (log.message || log.msg || '').trim();
@@ -90,6 +107,7 @@ const parseLogEntry = (log: any) => {
       );
       if (!isNaN(parsed.getTime())) {
         timeStr = parsed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        timestampMs = parsed.getTime();
       }
     }
   }
@@ -97,7 +115,8 @@ const parseLogEntry = (log: any) => {
   return {
     rawMsg,
     timeStr,
-    stage
+    stage,
+    timestampMs
   };
 };
 
@@ -108,6 +127,8 @@ export default function JobProgressPage() {
   const queryClient = useQueryClient();
   const id = (searchParams.get('id') as string) || (params?.jobId as string);
   const logsEndRef = useRef<HTMLDivElement>(null);
+  const logsContainerRef = useRef<HTMLDivElement>(null);
+  const isNearBottomRef = useRef(true);
   const [wsConnected, setWsConnected] = useState(false);
   const [liveData, setLiveData] = useState<any>(null);
   const [liveLeads, setLiveLeads] = useState<any[]>([]);
@@ -117,6 +138,7 @@ export default function JobProgressPage() {
   const [leadSearchQuery, setLeadSearchQuery] = useState('');
   const [logFilter, setLogFilter] = useState<'all' | 'discoveries' | 'warnings' | 'errors'>('all');
   const [autoScrollLogs, setAutoScrollLogs] = useState(true);
+  const [activeScrollPanel, setActiveScrollPanel] = useState<'discoveries' | 'logs' | null>(null);
   const [copiedLogs, setCopiedLogs] = useState(false);
   const [showConfigDrawer, setShowConfigDrawer] = useState(false);
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
@@ -198,6 +220,22 @@ export default function JobProgressPage() {
     staleTime: 60000
   });
 
+  const mergeLogArrays = (baseLogs: any[] = [], extraLogs: any[] = []) => {
+    const merged: any[] = [];
+    const seen = new Set<string>();
+    const addLog = (entry: any) => {
+      const parsed = parseLogEntry(entry);
+      if (!parsed.rawMsg) return;
+      const key = `${parsed.timeStr}|${parsed.rawMsg}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      merged.push(entry);
+    };
+    baseLogs.forEach(addLog);
+    extraLogs.forEach(addLog);
+    return merged;
+  };
+
   const initialJobRef = useRef(initialJob);
   useEffect(() => {
     initialJobRef.current = initialJob;
@@ -207,7 +245,7 @@ export default function JobProgressPage() {
         return {
           ...prev,
           ...initialJob,
-          logs: (prev.logs?.length || 0) > (initialJob.logs?.length || 0) ? prev.logs : initialJob.logs,
+          logs: mergeLogArrays(initialJob.logs || [], prev.logs || []),
           worker_states: { ...(initialJob.worker_states || {}), ...(prev.worker_states || {}) },
         };
       });
@@ -627,12 +665,34 @@ export default function JobProgressPage() {
     };
   }, [id]);
 
-  // Auto-scroll logs to bottom if enabled
+  // Auto-scroll logs to bottom only within the Terminal Body when enabled and user hasn't scrolled up
   useEffect(() => {
-    if (autoScrollLogs && logsEndRef.current) {
-      logsEndRef.current.scrollIntoView({ behavior: 'smooth' });
+    const el = logsContainerRef.current;
+    if (!el || !autoScrollLogs || !isNearBottomRef.current) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'auto' });
+  }, [job?.logs, autoScrollLogs, logFilter]);
+
+  const handleLogsScroll = () => {
+    const el = logsContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom <= 48;
+    isNearBottomRef.current = nearBottom;
+    if (!nearBottom && autoScrollLogs) {
+      setAutoScrollLogs(false);
+    } else if (nearBottom && !autoScrollLogs) {
+      setAutoScrollLogs(true);
     }
-  }, [job?.logs, autoScrollLogs]);
+  };
+
+  const jumpToLatestLogs = () => {
+    const el = logsContainerRef.current;
+    isNearBottomRef.current = true;
+    setAutoScrollLogs(true);
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
+  };
 
   const isTerminalStatus = job && ['COMPLETED', 'PARTIALLY_COMPLETED', 'FAILED', 'CANCELLED', 'TIMEOUT', 'STOPPED'].includes(job.status);
   const displayDuration = job?.duration_seconds || 0;
@@ -744,13 +804,28 @@ export default function JobProgressPage() {
     });
   }, [allLeadsList, leadSearchQuery]);
 
-  // Normalized non-empty logs with parsed timestamps and messages
+  // Normalized non-empty logs with parsed timestamps, deduplication, and stable chronological ordering
   const normalizedLogs = useMemo(() => {
     const rawLogs = job?.logs || [];
-    return rawLogs
-      .map((log: any, index: number) => ({ ...parseLogEntry(log), originalIndex: index }))
-      .filter((l: any) => l.rawMsg.length > 0);
-  }, [job?.logs]);
+    const baseDate = job?.created_at ? parseSafeDate(job.created_at) || new Date() : new Date();
+    const seen = new Set<string>();
+    const parsed = rawLogs
+      .map((log: any, index: number) => ({ ...parseLogEntry(log, baseDate), originalIndex: index }))
+      .filter((l: any) => {
+        if (!l.rawMsg.length) return false;
+        const dedupeKey = `${l.timeStr}|${l.rawMsg}`;
+        if (seen.has(dedupeKey)) return false;
+        seen.add(dedupeKey);
+        return true;
+      });
+
+    return parsed.sort((a: any, b: any) => {
+      if (a.timestampMs !== null && b.timestampMs !== null && a.timestampMs !== b.timestampMs) {
+        return a.timestampMs - b.timestampMs;
+      }
+      return a.originalIndex - b.originalIndex;
+    });
+  }, [job?.logs, job?.created_at]);
 
   // Tab counts for all log categories
   const logCounts = useMemo(() => {
@@ -1362,7 +1437,15 @@ export default function JobProgressPage() {
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left Column (60%): Live Discoveries Stream */}
         <div className="xl:col-span-7 space-y-4">
-          <div className="bg-white border border-slate-200/70 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden flex flex-col h-[640px]">
+          <div
+            onMouseEnter={() => setActiveScrollPanel('discoveries')}
+            onMouseLeave={() => setActiveScrollPanel((prev) => (prev === 'discoveries' ? null : prev))}
+            className={`bg-white rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden flex flex-col h-[640px] border transition-all ${
+              activeScrollPanel === 'discoveries'
+                ? 'border-blue-300 ring-2 ring-blue-500/10'
+                : 'border-slate-200/70'
+            }`}
+          >
             {/* Discoveries Header */}
             <div className="p-4 lg:p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-white sticky top-0 z-10">
               <div className="flex items-center gap-3">
@@ -1431,7 +1514,10 @@ export default function JobProgressPage() {
             </div>
 
             {/* Discoveries Body */}
-            <div className="flex-1 overflow-y-auto p-4 custom-scrollbar bg-slate-50/40">
+            <div
+              onScroll={() => setActiveScrollPanel('discoveries')}
+              className="flex-1 overflow-y-auto overscroll-contain p-4 custom-scrollbar bg-slate-50/40"
+            >
               {filteredLeads.length > 0 ? (
                 viewMode === 'cards' ? (
                   /* Cards View */
@@ -1620,7 +1706,15 @@ export default function JobProgressPage() {
 
         {/* Right Column (40%): Live Engine Console & Terminal */}
         <div className="xl:col-span-5 space-y-4">
-          <div className="bg-white border border-slate-200/70 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden flex flex-col h-[640px]">
+          <div
+            onMouseEnter={() => setActiveScrollPanel('logs')}
+            onMouseLeave={() => setActiveScrollPanel((prev) => (prev === 'logs' ? null : prev))}
+            className={`bg-white rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden flex flex-col h-[640px] border transition-all relative ${
+              activeScrollPanel === 'logs'
+                ? 'border-blue-300 ring-2 ring-blue-500/10'
+                : 'border-slate-200/70'
+            }`}
+          >
             {/* Terminal Header */}
             <div className="p-4 lg:p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-br from-blue-50/60 via-indigo-50/30 to-white sticky top-0 z-10">
               <div className="flex items-center gap-3">
@@ -1643,15 +1737,22 @@ export default function JobProgressPage() {
               {/* Terminal Action Tools */}
               <div className="flex items-center gap-1.5">
                 <button
-                  onClick={() => setAutoScrollLogs(!autoScrollLogs)}
-                  className={`p-1.5 rounded-lg text-xs border transition-all ${
+                  onClick={() => {
+                    if (autoScrollLogs) {
+                      setAutoScrollLogs(false);
+                    } else {
+                      jumpToLatestLogs();
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] border transition-all ${
                     autoScrollLogs
                       ? 'bg-blue-50 text-blue-700 border-blue-200 font-semibold'
-                      : 'bg-slate-50 text-slate-500 border-slate-200 hover:text-slate-800'
+                      : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold hover:bg-amber-100/70'
                   }`}
-                  title={autoScrollLogs ? 'Auto-scroll: ON' : 'Auto-scroll: OFF'}
+                  title={autoScrollLogs ? 'Auto-scroll is active (scroll up to pause)' : 'Auto-scroll paused (click to jump to latest)'}
                 >
-                  {autoScrollLogs ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                  {autoScrollLogs ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                  <span>{autoScrollLogs ? 'Auto-scroll ON' : 'Paused'}</span>
                 </button>
 
                 <button
@@ -1692,7 +1793,14 @@ export default function JobProgressPage() {
             </div>
 
             {/* Terminal Body */}
-            <div className="flex-1 p-4 overflow-y-auto font-mono text-[11px] space-y-2 custom-scrollbar bg-slate-50/80 border-t border-slate-100 text-slate-800">
+            <div
+              ref={logsContainerRef}
+              onScroll={() => {
+                setActiveScrollPanel('logs');
+                handleLogsScroll();
+              }}
+              className="flex-1 p-4 overflow-y-auto overscroll-contain font-mono text-[11px] space-y-2 custom-scrollbar bg-slate-50/80 border-t border-slate-100 text-slate-800 relative"
+            >
               {filteredLogs.length > 0 ? (
                 filteredLogs.map((log: any, i: number) => {
                   const isLifecycle = log.rawMsg.includes("LIFECYCLE_LOG");
@@ -1726,7 +1834,7 @@ export default function JobProgressPage() {
 
                   return (
                     <div
-                      key={i}
+                      key={`${log.originalIndex}-${log.timeStr}-${i}`}
                       className={`flex items-start gap-2.5 leading-relaxed rounded px-2.5 py-1.5 transition-colors ${
                         isLifecycle
                           ? 'text-sky-900 bg-sky-50 border border-sky-200 font-semibold'
@@ -1824,6 +1932,18 @@ export default function JobProgressPage() {
               )}
               <div ref={logsEndRef} className="h-4" />
             </div>
+
+            {!autoScrollLogs && filteredLogs.length > 0 && (
+              <div className="absolute bottom-3 right-5 z-20">
+                <button
+                  onClick={jumpToLatestLogs}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900/90 hover:bg-slate-900 text-white text-[11px] font-semibold shadow-lg backdrop-blur-xs transition-all"
+                >
+                  <ChevronDown className="w-3.5 h-3.5" />
+                  <span>Jump to latest</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>

@@ -38,8 +38,7 @@ import {
   X,
   XCircle,
   Filter,
-  Square,
-  HelpCircle
+  Square
 } from 'lucide-react';
 import ScheduledTasksMonitor from '@/src/components/auto-leadfinder/ScheduledTasksMonitor';
 import { CascadingLocationSelector } from '@/src/components/auto-leadfinder/LocationSelector';
@@ -167,7 +166,7 @@ export default function AutoLeadFinderPage() {
   const [isTriggeringRun, setIsTriggeringRun] = useState<boolean>(false);
   const [isStoppingRun, setIsStoppingRun] = useState<boolean>(false);
   const [areaMonitorSearch, setAreaMonitorSearch] = useState<string>('');
-  const [showQuickGuide, setShowQuickGuide] = useState<boolean>(true);
+  const [showAreaBreakdown, setShowAreaBreakdown] = useState<boolean>(false);
   // Local state for unified configuration form
   const [isActive, setIsActive] = useState<boolean>(true);
   const [dailyLimit, setDailyLimit] = useState<number>(500);
@@ -643,48 +642,6 @@ export default function AutoLeadFinderPage() {
         </div>
       </div>
 
-      {/* SIMPLE 3-STEP USER GUIDE (Matches Light Theme) */}
-      <div className="bg-white border border-slate-200/70 rounded-2xl px-4 py-3 shadow-[0_2px_16px_rgba(15,23,42,0.02)]">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
-            <HelpCircle className="w-4 h-4 text-blue-600 shrink-0" />
-            <span>How Auto LeadFinder Works</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowQuickGuide(!showQuickGuide)}
-            className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 cursor-pointer"
-          >
-            {showQuickGuide ? 'Hide Guide' : 'Show Guide'}
-          </button>
-        </div>
-        {showQuickGuide && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-2.5 pt-2.5 border-t border-slate-100">
-            <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50/70 border border-slate-200/60">
-              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">1</span>
-              <div className="text-[11px] leading-snug">
-                <span className="font-bold text-slate-900 block">Set City &amp; Niche</span>
-                <span className="text-slate-500">Click <strong>Configure</strong> to pick your target city and business keyword. Areas are discovered automatically.</span>
-              </div>
-            </div>
-            <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50/70 border border-slate-200/60">
-              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">2</span>
-              <div className="text-[11px] leading-snug">
-                <span className="font-bold text-slate-900 block">Set Daily Goal &amp; Time</span>
-                <span className="text-slate-500">Choose how many leads/day you want and what time it should run automatically in the background.</span>
-              </div>
-            </div>
-            <div className="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50/70 border border-slate-200/60">
-              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">3</span>
-              <div className="text-[11px] leading-snug">
-                <span className="font-bold text-slate-900 block">Run or Stop Anytime</span>
-                <span className="text-slate-500">Click <strong>Run Scraping Now</strong> to start immediately, track area progress live, or click <strong>Stop Scraping</strong> anytime.</span>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
       {/* SETTINGS FETCH ERROR BANNER */}
       <CreditCostPreview
         cost={autoLfUnitCost}
@@ -822,6 +779,15 @@ export default function AutoLeadFinderPage() {
                     <span>{isStoppingRun ? 'Stopping...' : 'Stop Run'}</span>
                   </button>
                 )}
+                {areaRows.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAreaBreakdown(!showAreaBreakdown)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-blue-50 hover:bg-blue-100 border border-blue-200/80 text-xs font-semibold text-blue-700 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <span>{showAreaBreakdown ? 'Hide Areas' : `Area Progress (${areaRows.length})`}</span>
+                  </button>
+                )}
                 <Link
                   href="/dashboard/campaigns"
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap"
@@ -845,7 +811,7 @@ export default function AutoLeadFinderPage() {
               />
             </div>
 
-            {areaRows.length > 0 && (() => {
+            {showAreaBreakdown && areaRows.length > 0 && (() => {
               const filteredAreaRows = areaMonitorSearch.trim()
                 ? areaRows.filter((r: any) =>
                     `${r.area || r.locality || ''} ${r.city || ''} ${r.status || ''}`

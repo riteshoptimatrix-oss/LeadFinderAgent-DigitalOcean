@@ -691,7 +691,7 @@ export default function ScheduledTasksMonitor({
       )}
 
       {/* Schedules List */}
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         {isLoading ? (
           <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-slate-200 shadow-2xs gap-3">
             <div className="w-9 h-9 border-3 border-blue-500 border-t-transparent rounded-full animate-spin" />
@@ -747,7 +747,7 @@ export default function ScheduledTasksMonitor({
             return (
               <div
                 key={item.id}
-                className={`bg-white border rounded-2xl p-5 transition-all shadow-2xs hover:shadow-xs ${
+                className={`bg-white border rounded-2xl p-4 transition-all shadow-2xs hover:shadow-xs ${
                   isSelected
                     ? 'border-blue-400 ring-2 ring-blue-500/15 bg-blue-50/20'
                     : isRunning

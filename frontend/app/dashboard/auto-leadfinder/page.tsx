@@ -276,7 +276,7 @@ export default function AutoLeadFinderPage() {
       return;
     }
     setIsDiscovering(true);
-    setDiscoveryStatusText(`Launching browser & fetching all areas for ${cName}, ${sName}, ${coName} via OptiAI...`);
+    setDiscoveryStatusText(`Launching Place API & fetching all areas for ${cName}, ${sName}, ${coName} via OptiAI...`);
     try {
       const res = await api.post(
         '/auto-leadfinder/discover-areas-gemini',
@@ -720,288 +720,288 @@ export default function AutoLeadFinderPage() {
       {/* ========================================================================= */}
       {activeTab === 'overview' && (
         <div className="space-y-5">
-      {/* DASHBOARD SUMMARY CARDS (Matches Leads Page 1:1) */}
-      <section aria-label="Auto LeadFinder summary" className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-2xs">
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-[11px] font-semibold text-slate-500 truncate">Today&apos;s Collected</span>
-            <span className="w-2 h-2 rounded-full shrink-0 bg-blue-600" />
-          </div>
-          <div className="mt-1 flex items-baseline gap-1.5">
-            <span className="text-lg font-bold tracking-tight text-slate-900 tabular-nums">
-              {loadingSettings ? '—' : todayCollected.toLocaleString()}
-            </span>
-            <span className="text-xs text-slate-400 tabular-nums">/ {currentLimit}</span>
-          </div>
-          <div className="w-full bg-slate-100 rounded-full h-1.5 mt-2 overflow-hidden">
-            <div
-              className="bg-blue-600 h-1.5 rounded-full transition-all duration-500"
-              style={{ width: `${Math.min(100, (todayCollected / (currentLimit || 1)) * 100)}%` }}
-            />
-          </div>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-2xs">
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-[11px] font-semibold text-slate-500 truncate">Total Lifetime Leads</span>
-            <span className="w-2 h-2 rounded-full shrink-0 bg-indigo-500" />
-          </div>
-          <div className="mt-1 flex items-baseline gap-1.5">
-            <span className="text-lg font-bold tracking-tight text-slate-900 tabular-nums">
-              {loadingSettings ? '—' : totalCollected.toLocaleString()}
-            </span>
-            <span className="text-xs text-slate-400">leads</span>
-          </div>
-          <p className="text-[11px] text-slate-400 mt-1 truncate">Synced with Leads directory</p>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-2xs">
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-[11px] font-semibold text-slate-500 truncate">Locality in Queue</span>
-            <span className="w-2 h-2 rounded-full shrink-0 bg-amber-500" />
-          </div>
-          <div className="mt-1 text-sm font-bold text-slate-900 truncate" title={currentLocalityName}>
-            {discoveredAreas.length > 0 && discoveredAreas[currentAreaIndex]?.name
-              ? discoveredAreas[currentAreaIndex].name
-              : currentLocalityName}
-          </div>
-          <p className="text-[11px] text-blue-600 font-medium mt-1 truncate">
-            {discoveredAreas.length > 0 ? `${discoveredAreas.length} areas discovered` : `${totalLocalities} localities`}
-          </p>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-2xs">
-          <div className="flex items-center justify-between gap-1.5">
-            <span className="text-[11px] font-semibold text-slate-500 truncate">Schedule Status</span>
-            <span className={`w-2 h-2 rounded-full shrink-0 ${isActive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`} />
-          </div>
-          <div className="mt-1 text-sm font-bold text-slate-900">
-            {isActive ? 'Active (Scheduled)' : 'Paused'}
-          </div>
-          <p className="text-[11px] text-slate-400 mt-1 truncate">{nextRunTime}</p>
-        </div>
-      </section>
-
-      {/* 500 DAILY TARGET PROGRESS & AREA-WISE EXECUTION MONITOR */}
-      {(() => {
-        const remainingTarget = settingsResponse?.remaining_daily_target ?? Math.max((currentLimit || 500) - todayCollected, 0);
-        const pct = settingsResponse?.target_completion_pct ?? (currentLimit > 0 ? Math.min(100, Math.round((todayCollected / currentLimit) * 1000) / 10) : 0);
-        const targetDone = currentLimit > 0 && todayCollected >= currentLimit;
-        const areaRows: any[] = settingsResponse?.area_execution_rows || [];
-
-        return (
-          <section
-            aria-label="Daily Target Progress & Area Execution Monitor"
-            className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-4"
-          >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="text-sm font-bold text-slate-900">
-                    Daily Lead Target Progress
-                  </h2>
-                  {targetDone ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      <CheckCircle2 className="w-3 h-3" />
-                      Daily target completed ({todayCollected} / {currentLimit} unique leads)
-                    </span>
-                  ) : isRunning ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      {activeAreaName ? `Scraping: ${activeAreaName}` : 'Running Area-Wise Queue'}
-                    </span>
-                  ) : null}
-                </div>
-                <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                  <strong className="text-slate-800">{todayCollected.toLocaleString()} / {currentLimit.toLocaleString()}</strong> Leads Generated ·{' '}
-                  <strong className="text-blue-700">{pct}%</strong> Target Completed ·{' '}
-                  <strong className="text-slate-700">{remainingTarget.toLocaleString()}</strong> remaining
-                </p>
+          {/* DASHBOARD SUMMARY CARDS (Matches Leads Page 1:1) */}
+          <section aria-label="Auto LeadFinder summary" className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-2xs">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-500 truncate">Today&apos;s Collected</span>
+                <span className="w-2 h-2 rounded-full shrink-0 bg-blue-600" />
               </div>
-
-              <div className="flex items-center gap-2 flex-wrap shrink-0">
-                {isRunning && (
-                  <button
-                    type="button"
-                    onClick={handleStopActiveRun}
-                    disabled={isStoppingRun}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-50 hover:bg-rose-100 border border-rose-200 text-xs font-semibold text-rose-700 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                  >
-                    {isStoppingRun ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                    ) : (
-                      <Square className="w-2.5 h-2.5 fill-current" />
-                    )}
-                    <span>{isStoppingRun ? 'Stopping...' : 'Stop Run'}</span>
-                  </button>
-                )}
-                {areaRows.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAreaBreakdown(!showAreaBreakdown)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-blue-50 hover:bg-blue-100 border border-blue-200/80 text-xs font-semibold text-blue-700 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <span>{showAreaBreakdown ? 'Hide Areas' : `Area Progress (${areaRows.length})`}</span>
-                  </button>
-                )}
-                <Link
-                  href="/dashboard/campaigns"
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap"
-                >
-                  Search Campaigns
-                </Link>
-                <Link
-                  href="/dashboard/search/history"
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap"
-                >
-                  Search History
-                </Link>
+              <div className="mt-1 flex items-baseline gap-1.5">
+                <span className="text-lg font-bold tracking-tight text-slate-900 tabular-nums">
+                  {loadingSettings ? '—' : todayCollected.toLocaleString()}
+                </span>
+                <span className="text-xs text-slate-400 tabular-nums">/ {currentLimit}</span>
+              </div>
+              <div className="w-full bg-slate-100 rounded-full h-1.5 mt-2 overflow-hidden">
+                <div
+                  className="bg-blue-600 h-1.5 rounded-full transition-all duration-500"
+                  style={{ width: `${Math.min(100, (todayCollected / (currentLimit || 1)) * 100)}%` }}
+                />
               </div>
             </div>
 
-            <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all duration-500 ${targetDone ? 'bg-emerald-500' : 'bg-blue-600'
-                  }`}
-                style={{ width: `${Math.min(100, pct)}%` }}
-              />
+            <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-2xs">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-500 truncate">Total Lifetime Leads</span>
+                <span className="w-2 h-2 rounded-full shrink-0 bg-indigo-500" />
+              </div>
+              <div className="mt-1 flex items-baseline gap-1.5">
+                <span className="text-lg font-bold tracking-tight text-slate-900 tabular-nums">
+                  {loadingSettings ? '—' : totalCollected.toLocaleString()}
+                </span>
+                <span className="text-xs text-slate-400">leads</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1 truncate">Synced with Leads directory</p>
             </div>
 
-            {showAreaBreakdown && areaRows.length > 0 && (() => {
-              const filteredAreaRows = areaMonitorSearch.trim()
-                ? areaRows.filter((r: any) =>
-                    `${r.area || r.locality || ''} ${r.city || ''} ${r.status || ''}`
-                      .toLowerCase()
-                      .includes(areaMonitorSearch.trim().toLowerCase())
-                  )
-                : areaRows;
-              return (
-              <div className="border border-slate-200/70 rounded-xl overflow-hidden">
-                <div className="bg-slate-50/80 px-3.5 py-2 border-b border-slate-200/70 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                      Area-Wise Execution Monitor
-                    </span>
-                    <span className="text-[11px] text-slate-500 tabular-nums">
-                      ({filteredAreaRows.length}{filteredAreaRows.length !== areaRows.length ? ` of ${areaRows.length}` : ''} areas)
-                    </span>
-                  </div>
-                  <div className="relative">
-                    <Search className="w-3 h-3 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="search"
-                      value={areaMonitorSearch}
-                      onChange={(e) => setAreaMonitorSearch(e.target.value)}
-                      placeholder="Filter areas or status..."
-                      aria-label="Filter areas"
-                      className="w-44 sm:w-52 pl-7 pr-2.5 py-1 bg-white border border-slate-200 rounded-full text-[11px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                    />
-                  </div>
-                </div>
-                <div className="max-h-56 overflow-y-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50/50 text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100 sticky top-0">
-                      <tr>
-                        <th className="px-3.5 py-2">Area</th>
-                        <th className="px-3.5 py-2 text-right">Unique Leads</th>
-                        <th className="px-3.5 py-2 text-right">Dups Excluded</th>
-                        <th className="px-3.5 py-2 text-right">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {filteredAreaRows.map((row: any, rIdx: number) => {
-                        const initialSt = String(row.status || 'Pending');
-                        const initialLow = initialSt.toLowerCase();
-                        const rawSt =
-                          targetDone && !isRunning && (initialLow === 'pending' || initialLow === 'scheduled' || initialLow === 'running')
-                            ? 'Skipped (Target Reached)'
-                            : initialSt;
-                        const stLow = rawSt.toLowerCase();
-                        const stClass =
-                          stLow === 'completed'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : stLow === 'running'
-                              ? 'bg-blue-50 text-blue-700 border-blue-200'
-                              : stLow === 'partially completed' || stLow === 'partial'
-                                ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                : stLow === 'failed'
-                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                  : stLow.startsWith('skipped')
-                                    ? 'bg-slate-100 text-slate-500 border-slate-200'
-                                    : 'bg-slate-100 text-slate-600 border-slate-200';
-                        const leadsVal = row.leads_collected ?? 0;
-                        const hideCounts = stLow === 'pending' || stLow.startsWith('skipped');
-                        return (
-                          <tr key={`${row.area || row.locality}-${rIdx}`} className="hover:bg-slate-50/60">
-                            <td className="px-3.5 py-2 font-medium text-slate-800">
-                              {row.area || row.locality || '—'}
-                              {row.city ? <span className="text-slate-400 font-normal"> · {row.city}</span> : null}
-                            </td>
-                            <td className="px-3.5 py-2 text-right font-semibold text-slate-900 tabular-nums">
-                              {hideCounts ? '—' : leadsVal}
-                            </td>
-                            <td className="px-3.5 py-2 text-right text-slate-500 tabular-nums">
-                              {hideCounts ? '—' : (row.duplicates ?? 0)}
-                            </td>
-                            <td className="px-3.5 py-2 text-right">
-                              <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${stClass}`}>
-                                {rawSt}
-                              </span>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+            <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-2xs">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-500 truncate">Locality in Queue</span>
+                <span className="w-2 h-2 rounded-full shrink-0 bg-amber-500" />
               </div>
-              );
-            })()}
+              <div className="mt-1 text-sm font-bold text-slate-900 truncate" title={currentLocalityName}>
+                {discoveredAreas.length > 0 && discoveredAreas[currentAreaIndex]?.name
+                  ? discoveredAreas[currentAreaIndex].name
+                  : currentLocalityName}
+              </div>
+              <p className="text-[11px] text-blue-600 font-medium mt-1 truncate">
+                {discoveredAreas.length > 0 ? `${discoveredAreas.length} areas discovered` : `${totalLocalities} localities`}
+              </p>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-2xs">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-500 truncate">Schedule Status</span>
+                <span className={`w-2 h-2 rounded-full shrink-0 ${isActive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`} />
+              </div>
+              <div className="mt-1 text-sm font-bold text-slate-900">
+                {isActive ? 'Active (Scheduled)' : 'Paused'}
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1 truncate">{nextRunTime}</p>
+            </div>
           </section>
-        );
-      })()}
 
-      {/* HOW AUTO LEADFINDER WORKS GUIDE */}
-      <div className="bg-white border border-slate-200/70 rounded-2xl px-4 py-3.5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
-            <HelpCircle className="w-4 h-4 text-blue-600 shrink-0" />
-            <span>How Auto LeadFinder Works</span>
+          {/* 500 DAILY TARGET PROGRESS & AREA-WISE EXECUTION MONITOR */}
+          {(() => {
+            const remainingTarget = settingsResponse?.remaining_daily_target ?? Math.max((currentLimit || 500) - todayCollected, 0);
+            const pct = settingsResponse?.target_completion_pct ?? (currentLimit > 0 ? Math.min(100, Math.round((todayCollected / currentLimit) * 1000) / 10) : 0);
+            const targetDone = currentLimit > 0 && todayCollected >= currentLimit;
+            const areaRows: any[] = settingsResponse?.area_execution_rows || [];
+
+            return (
+              <section
+                aria-label="Daily Target Progress & Area Execution Monitor"
+                className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-4"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="text-sm font-bold text-slate-900">
+                        Daily Lead Target Progress
+                      </h2>
+                      {targetDone ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Daily target completed ({todayCollected} / {currentLimit} unique leads)
+                        </span>
+                      ) : isRunning ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          {activeAreaName ? `Scraping: ${activeAreaName}` : 'Running Area-Wise Queue'}
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                      <strong className="text-slate-800">{todayCollected.toLocaleString()} / {currentLimit.toLocaleString()}</strong> Leads Generated ·{' '}
+                      <strong className="text-blue-700">{pct}%</strong> Target Completed ·{' '}
+                      <strong className="text-slate-700">{remainingTarget.toLocaleString()}</strong> remaining
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap shrink-0">
+                    {isRunning && (
+                      <button
+                        type="button"
+                        onClick={handleStopActiveRun}
+                        disabled={isStoppingRun}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-50 hover:bg-rose-100 border border-rose-200 text-xs font-semibold text-rose-700 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      >
+                        {isStoppingRun ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Square className="w-2.5 h-2.5 fill-current" />
+                        )}
+                        <span>{isStoppingRun ? 'Stopping...' : 'Stop Run'}</span>
+                      </button>
+                    )}
+                    {areaRows.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAreaBreakdown(!showAreaBreakdown)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-blue-50 hover:bg-blue-100 border border-blue-200/80 text-xs font-semibold text-blue-700 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <span>{showAreaBreakdown ? 'Hide Areas' : `Area Progress (${areaRows.length})`}</span>
+                      </button>
+                    )}
+                    <Link
+                      href="/dashboard/campaigns"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap"
+                    >
+                      Search Campaigns
+                    </Link>
+                    <Link
+                      href="/dashboard/search/history"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap"
+                    >
+                      Search History
+                    </Link>
+                  </div>
+                </div>
+
+                <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${targetDone ? 'bg-emerald-500' : 'bg-blue-600'
+                      }`}
+                    style={{ width: `${Math.min(100, pct)}%` }}
+                  />
+                </div>
+
+                {showAreaBreakdown && areaRows.length > 0 && (() => {
+                  const filteredAreaRows = areaMonitorSearch.trim()
+                    ? areaRows.filter((r: any) =>
+                      `${r.area || r.locality || ''} ${r.city || ''} ${r.status || ''}`
+                        .toLowerCase()
+                        .includes(areaMonitorSearch.trim().toLowerCase())
+                    )
+                    : areaRows;
+                  return (
+                    <div className="border border-slate-200/70 rounded-xl overflow-hidden">
+                      <div className="bg-slate-50/80 px-3.5 py-2 border-b border-slate-200/70 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                            Area-Wise Execution Monitor
+                          </span>
+                          <span className="text-[11px] text-slate-500 tabular-nums">
+                            ({filteredAreaRows.length}{filteredAreaRows.length !== areaRows.length ? ` of ${areaRows.length}` : ''} areas)
+                          </span>
+                        </div>
+                        <div className="relative">
+                          <Search className="w-3 h-3 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="search"
+                            value={areaMonitorSearch}
+                            onChange={(e) => setAreaMonitorSearch(e.target.value)}
+                            placeholder="Filter areas or status..."
+                            aria-label="Filter areas"
+                            className="w-44 sm:w-52 pl-7 pr-2.5 py-1 bg-white border border-slate-200 rounded-full text-[11px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                          />
+                        </div>
+                      </div>
+                      <div className="max-h-56 overflow-y-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50/50 text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100 sticky top-0">
+                            <tr>
+                              <th className="px-3.5 py-2">Area</th>
+                              <th className="px-3.5 py-2 text-right">Unique Leads</th>
+                              <th className="px-3.5 py-2 text-right">Dups Excluded</th>
+                              <th className="px-3.5 py-2 text-right">Status</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {filteredAreaRows.map((row: any, rIdx: number) => {
+                              const initialSt = String(row.status || 'Pending');
+                              const initialLow = initialSt.toLowerCase();
+                              const rawSt =
+                                targetDone && !isRunning && (initialLow === 'pending' || initialLow === 'scheduled' || initialLow === 'running')
+                                  ? 'Skipped (Target Reached)'
+                                  : initialSt;
+                              const stLow = rawSt.toLowerCase();
+                              const stClass =
+                                stLow === 'completed'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : stLow === 'running'
+                                    ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                    : stLow === 'partially completed' || stLow === 'partial'
+                                      ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                      : stLow === 'failed'
+                                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                        : stLow.startsWith('skipped')
+                                          ? 'bg-slate-100 text-slate-500 border-slate-200'
+                                          : 'bg-slate-100 text-slate-600 border-slate-200';
+                              const leadsVal = row.leads_collected ?? 0;
+                              const hideCounts = stLow === 'pending' || stLow.startsWith('skipped');
+                              return (
+                                <tr key={`${row.area || row.locality}-${rIdx}`} className="hover:bg-slate-50/60">
+                                  <td className="px-3.5 py-2 font-medium text-slate-800">
+                                    {row.area || row.locality || '—'}
+                                    {row.city ? <span className="text-slate-400 font-normal"> · {row.city}</span> : null}
+                                  </td>
+                                  <td className="px-3.5 py-2 text-right font-semibold text-slate-900 tabular-nums">
+                                    {hideCounts ? '—' : leadsVal}
+                                  </td>
+                                  <td className="px-3.5 py-2 text-right text-slate-500 tabular-nums">
+                                    {hideCounts ? '—' : (row.duplicates ?? 0)}
+                                  </td>
+                                  <td className="px-3.5 py-2 text-right">
+                                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${stClass}`}>
+                                      {rawSt}
+                                    </span>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </section>
+            );
+          })()}
+
+          {/* HOW AUTO LEADFINDER WORKS GUIDE */}
+          <div className="bg-white border border-slate-200/70 rounded-2xl px-4 py-3.5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                <HelpCircle className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>How Auto LeadFinder Works</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowQuickGuide(!showQuickGuide)}
+                className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 cursor-pointer"
+              >
+                {showQuickGuide ? 'Hide Guide' : 'Show Guide'}
+              </button>
+            </div>
+            {showQuickGuide && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-3 pt-3 border-t border-slate-100">
+                <div className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50/70 border border-slate-200/60">
+                  <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">1</span>
+                  <div className="text-[11px] leading-snug">
+                    <span className="font-bold text-slate-900 block">Set City &amp; Niche</span>
+                    <span className="text-slate-500">Click <strong>Configure</strong> to pick your target city and business keyword. Areas are discovered automatically.</span>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50/70 border border-slate-200/60">
+                  <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">2</span>
+                  <div className="text-[11px] leading-snug">
+                    <span className="font-bold text-slate-900 block">Set Daily Goal &amp; Time</span>
+                    <span className="text-slate-500">Choose how many leads/day you want and what time it should run automatically in the background.</span>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50/70 border border-slate-200/60">
+                  <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">3</span>
+                  <div className="text-[11px] leading-snug">
+                    <span className="font-bold text-slate-900 block">Run or Stop Anytime</span>
+                    <span className="text-slate-500">Click <strong>Run Scraping Now</strong> to start immediately, track area progress live, or click <strong>Stop Scraping</strong> anytime.</span>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={() => setShowQuickGuide(!showQuickGuide)}
-            className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 cursor-pointer"
-          >
-            {showQuickGuide ? 'Hide Guide' : 'Show Guide'}
-          </button>
-        </div>
-        {showQuickGuide && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-3 pt-3 border-t border-slate-100">
-            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50/70 border border-slate-200/60">
-              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">1</span>
-              <div className="text-[11px] leading-snug">
-                <span className="font-bold text-slate-900 block">Set City &amp; Niche</span>
-                <span className="text-slate-500">Click <strong>Configure</strong> to pick your target city and business keyword. Areas are discovered automatically.</span>
-              </div>
-            </div>
-            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50/70 border border-slate-200/60">
-              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">2</span>
-              <div className="text-[11px] leading-snug">
-                <span className="font-bold text-slate-900 block">Set Daily Goal &amp; Time</span>
-                <span className="text-slate-500">Choose how many leads/day you want and what time it should run automatically in the background.</span>
-              </div>
-            </div>
-            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50/70 border border-slate-200/60">
-              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">3</span>
-              <div className="text-[11px] leading-snug">
-                <span className="font-bold text-slate-900 block">Run or Stop Anytime</span>
-                <span className="text-slate-500">Click <strong>Run Scraping Now</strong> to start immediately, track area progress live, or click <strong>Stop Scraping</strong> anytime.</span>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
         </div>
       )}
 

@@ -38,7 +38,9 @@ import {
   X,
   XCircle,
   Filter,
-  Square
+  Square,
+  HelpCircle,
+  LayoutDashboard
 } from 'lucide-react';
 import ScheduledTasksMonitor from '@/src/components/auto-leadfinder/ScheduledTasksMonitor';
 import { CascadingLocationSelector } from '@/src/components/auto-leadfinder/LocationSelector';
@@ -123,9 +125,10 @@ export default function AutoLeadFinderPage() {
 
   const [isDiscovering, setIsDiscovering] = useState<boolean>(false);
   const [isEditingConfig, setIsEditingConfig] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'overview' | 'tasks'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'config' | 'tasks'>('overview');
   const [hasInitializedMode, setHasInitializedMode] = useState<boolean>(false);
   const [discoveryStatusText, setDiscoveryStatusText] = useState<string>('');
+  const [showQuickGuide, setShowQuickGuide] = useState<boolean>(true);
 
   // Settings & KPI stats query for this specific user
   const {
@@ -563,10 +566,13 @@ export default function AutoLeadFinderPage() {
           </button>
 
           {/* Configure / Edit Pill */}
-          {!isEditingConfig ? (
+          {!isEditingConfig || activeTab !== 'config' ? (
             <button
               type="button"
-              onClick={() => setIsEditingConfig(true)}
+              onClick={() => {
+                setActiveTab('config');
+                setIsEditingConfig(true);
+              }}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-slate-50/80 text-slate-700 hover:text-slate-900 border border-slate-200/80 hover:bg-slate-100 transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
               <Pencil className="w-3.5 h-3.5 text-slate-500" />
@@ -664,6 +670,56 @@ export default function AutoLeadFinderPage() {
         </div>
       )}
 
+      {/* 3-SECTION PILL NAVIGATION BAR */}
+      <div className="bg-white border border-slate-200/70 rounded-2xl p-2.5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <button
+            type="button"
+            onClick={() => setActiveTab('overview')}
+            className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer select-none flex-none ${activeTab === 'overview'
+              ? 'bg-blue-50 text-blue-700 border border-blue-200/80 ring-2 ring-blue-500/10'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
+              }`}
+          >
+            <LayoutDashboard className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'overview' ? 'text-blue-600' : 'text-slate-400'}`} />
+            <span>Overview</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('config')}
+            className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer select-none flex-none ${activeTab === 'config'
+              ? 'bg-blue-50 text-blue-700 border border-blue-200/80 ring-2 ring-blue-500/10'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
+              }`}
+          >
+            <Sliders className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'config' ? 'text-blue-600' : 'text-slate-400'}`} />
+            <span>Configuration &amp; Scraping Activity</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('tasks')}
+            className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer select-none flex-none ${activeTab === 'tasks'
+              ? 'bg-blue-50 text-blue-700 border border-blue-200/80 ring-2 ring-blue-500/10'
+              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
+              }`}
+          >
+            <Timer className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'tasks' ? 'text-blue-600' : 'text-slate-400'}`} />
+            <span>Scheduled Tasks &amp; Monitor</span>
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 ml-0.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              Live
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* ========================================================================= */}
+      {/* SECTION 1: OVERVIEW                                                       */}
+      {/* ========================================================================= */}
+      {activeTab === 'overview' && (
+        <div className="space-y-5">
       {/* DASHBOARD SUMMARY CARDS (Matches Leads Page 1:1) */}
       <section aria-label="Auto LeadFinder summary" className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-2xs">
@@ -905,41 +961,52 @@ export default function AutoLeadFinderPage() {
         );
       })()}
 
-      {/* MINIMAL PILL NAVIGATION BAR (Matches Mail Sender 1:1) */}
-      <div className="bg-white border border-slate-200/70 rounded-2xl p-2.5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+      {/* HOW AUTO LEADFINDER WORKS GUIDE */}
+      <div className="bg-white border border-slate-200/70 rounded-2xl px-4 py-3.5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+            <HelpCircle className="w-4 h-4 text-blue-600 shrink-0" />
+            <span>How Auto LeadFinder Works</span>
+          </div>
           <button
             type="button"
-            onClick={() => setActiveTab('overview')}
-            className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer select-none flex-none ${activeTab === 'overview'
-              ? 'bg-blue-50 text-blue-700 border border-blue-200/80 ring-2 ring-blue-500/10'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
-              }`}
+            onClick={() => setShowQuickGuide(!showQuickGuide)}
+            className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 cursor-pointer"
           >
-            <Compass className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'overview' ? 'text-blue-600' : 'text-slate-400'}`} />
-            <span>Configuration &amp; Scraping Activity</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('tasks')}
-            className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer select-none flex-none ${activeTab === 'tasks'
-              ? 'bg-blue-50 text-blue-700 border border-blue-200/80 ring-2 ring-blue-500/10'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border border-transparent'
-              }`}
-          >
-            <Timer className={`w-3.5 h-3.5 shrink-0 ${activeTab === 'tasks' ? 'text-blue-600' : 'text-slate-400'}`} />
-            <span>Scheduled Tasks &amp; Monitor</span>
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 ml-0.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              Live
-            </span>
+            {showQuickGuide ? 'Hide Guide' : 'Show Guide'}
           </button>
         </div>
+        {showQuickGuide && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-3 pt-3 border-t border-slate-100">
+            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50/70 border border-slate-200/60">
+              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">1</span>
+              <div className="text-[11px] leading-snug">
+                <span className="font-bold text-slate-900 block">Set City &amp; Niche</span>
+                <span className="text-slate-500">Click <strong>Configure</strong> to pick your target city and business keyword. Areas are discovered automatically.</span>
+              </div>
+            </div>
+            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50/70 border border-slate-200/60">
+              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">2</span>
+              <div className="text-[11px] leading-snug">
+                <span className="font-bold text-slate-900 block">Set Daily Goal &amp; Time</span>
+                <span className="text-slate-500">Choose how many leads/day you want and what time it should run automatically in the background.</span>
+              </div>
+            </div>
+            <div className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50/70 border border-slate-200/60">
+              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">3</span>
+              <div className="text-[11px] leading-snug">
+                <span className="font-bold text-slate-900 block">Run or Stop Anytime</span>
+                <span className="text-slate-500">Click <strong>Run Scraping Now</strong> to start immediately, track area progress live, or click <strong>Stop Scraping</strong> anytime.</span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
+        </div>
+      )}
 
       {/* ========================================================================= */}
-      {/* VIEW 2: SCHEDULED TASKS MONITOR */}
+      {/* SECTION 3: SCHEDULED TASKS MONITOR                                        */}
       {/* ========================================================================= */}
       {activeTab === 'tasks' && (
         <ScheduledTasksMonitor
@@ -950,9 +1017,9 @@ export default function AutoLeadFinderPage() {
       )}
 
       {/* ========================================================================= */}
-      {/* VIEW 1: OVERVIEW & SCRAPING ACTIVITY */}
+      {/* SECTION 2: CONFIGURATION & SCRAPING ACTIVITY                              */}
       {/* ========================================================================= */}
-      {activeTab === 'overview' && (
+      {activeTab === 'config' && (
         <div className="space-y-5">
           {/* CONFIGURATION CARD */}
           <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-4">

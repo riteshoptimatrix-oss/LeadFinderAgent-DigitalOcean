@@ -905,6 +905,35 @@ async def stop_running_schedule(
             except Exception:
                 pass
 
+        # Also stop ANY search_jobs linked to this campaign or active Auto LeadFinder jobs for this user
+        # so Search History never leaves an area job stuck in Processing/Running.
+        try:
+            from app.services.search_engine.api import search_api
+            active_statuses = ["RUNNING", "QUEUED", "PENDING", "PROCESSING"]
+            sj_cursor = db["search_jobs"].find(
+                {
+                    "status": {"$in": active_statuses},
+                    "$or": [
+                        {"campaign_id": rid_str},
+                        {"is_auto_lead": True, "user_id": rdoc.get("user_id")} if rdoc.get("user_id") else {"campaign_id": rid_str},
+                    ],
+                },
+                {"_id": 1},
+            )
+            linked_jobs = await sj_cursor.to_list(length=50)
+            for sj in linked_jobs:
+                sj_id = str(sj["_id"])
+                stop_registry.request_stop(sj_id)
+                try:
+                    await search_api.stop_job(sj_id)
+                except Exception:
+                    await db["search_jobs"].update_one(
+                        {"_id": sj["_id"], "status": {"$in": active_statuses}},
+                        {"$set": {"status": "STOPPED", "completed_at": now_utc, "updated_at": now_utc}},
+                    )
+        except Exception as sj_stop_err:
+            logger.warning(f"[AUTO_LEADFINDER] Failed stopping linked search_jobs for run {rid_str}: {sj_stop_err}")
+
         await db["auto_leadfinder_runs"].update_one(
             {"_id": rdoc["_id"]},
             {"$set": {
@@ -3183,6 +3212,26 @@ async def pause_campaign_run(campaign_id: str, user_email: Optional[str] = None,
             await search_api.stop_job(str(run_doc["active_job_id"]))
         except Exception:
             pass
+    try:
+        from app.services.search_engine.api import search_api
+        from app.services.search_engine.stop import stop_registry
+        active_statuses = ["RUNNING", "QUEUED", "PENDING", "PROCESSING"]
+        linked_jobs = await db["search_jobs"].find(
+            {"campaign_id": str(run_oid), "status": {"$in": active_statuses}},
+            {"_id": 1},
+        ).to_list(length=50)
+        for sj in linked_jobs:
+            sj_id = str(sj["_id"])
+            stop_registry.request_stop(sj_id)
+            try:
+                await search_api.stop_job(sj_id)
+            except Exception:
+                await db["search_jobs"].update_one(
+                    {"_id": sj["_id"], "status": {"$in": active_statuses}},
+                    {"$set": {"status": "STOPPED", "completed_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}},
+                )
+    except Exception:
+        pass
     return {"status": "paused", "campaign_id": campaign_id}
 
 
@@ -3237,6 +3286,26 @@ async def cancel_campaign_run(campaign_id: str, user_email: Optional[str] = None
             await search_api.stop_job(str(run_doc["active_job_id"]))
         except Exception:
             pass
+    try:
+        from app.services.search_engine.api import search_api
+        from app.services.search_engine.stop import stop_registry
+        active_statuses = ["RUNNING", "QUEUED", "PENDING", "PROCESSING"]
+        linked_jobs = await db["search_jobs"].find(
+            {"campaign_id": str(run_oid), "status": {"$in": active_statuses}},
+            {"_id": 1},
+        ).to_list(length=50)
+        for sj in linked_jobs:
+            sj_id = str(sj["_id"])
+            stop_registry.request_stop(sj_id)
+            try:
+                await search_api.stop_job(sj_id)
+            except Exception:
+                await db["search_jobs"].update_one(
+                    {"_id": sj["_id"], "status": {"$in": active_statuses}},
+                    {"$set": {"status": "STOPPED", "completed_at": datetime.now(timezone.utc), "updated_at": datetime.now(timezone.utc)}},
+                )
+    except Exception:
+        pass
     em = str(run_doc.get("user_email") or "").strip().lower()
     if em:
         await db["auto_leadfinder_settings"].update_one(

@@ -248,7 +248,7 @@ class PlaywrightEngine:
             accept = self.page.locator('button[aria-label*="Accept all"], button:has-text("Accept all"), form button:has-text("Agree")')
             await accept.first.wait_for(timeout=6000)
             await accept.first.click(timeout=3000)
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(0.3)
             return True
         except PlaywrightError as e:
             logger.warning(f"[ENGINE] Could not accept consent page: {e}")

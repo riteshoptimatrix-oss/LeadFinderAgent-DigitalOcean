@@ -420,23 +420,25 @@ export default function CreditsDetailsModal({
         )}
       </div>
 
-      {/* Bottom Section: Want More Credits? */}
-      <div className="px-6 py-4 bg-slate-50/90 border-t border-slate-200/80 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
-        <div className="text-center sm:text-left">
-          <p className="text-sm font-bold text-slate-900">Want More Credits?</p>
-          <p className="text-xs text-slate-500">
-            Connect with our team to add more credits to your account.
-          </p>
+      {/* Bottom Section: Want More Credits? (hidden for Unlimited / Full Access users) */}
+      {!liveUnlimited && (
+        <div className="px-6 py-4 bg-slate-50/90 border-t border-slate-200/80 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
+          <div className="text-center sm:text-left">
+            <p className="text-sm font-bold text-slate-900">Want More Credits?</p>
+            <p className="text-xs text-slate-500">
+              Connect with our team to add more credits to your account.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleSendMessage}
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-semibold shadow-sm shadow-emerald-600/20 transition-all cursor-pointer active:scale-[0.98] shrink-0"
+          >
+            <WhatsAppIcon className="w-4 h-4" />
+            <span>Send Us Message</span>
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={handleSendMessage}
-          className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs font-semibold shadow-sm shadow-emerald-600/20 transition-all cursor-pointer active:scale-[0.98] shrink-0"
-        >
-          <WhatsAppIcon className="w-4 h-4" />
-          <span>Send Us Message</span>
-        </button>
-      </div>
+      )}
     </dialog>
   );
 }

@@ -189,6 +189,13 @@ class SharedBrowserManager:
                 count = self.count_chromium_processes()
                 logger.info(f"[BROWSER_WATCHDOG] Active child Chromium processes: {count}")
                 if count > max_children:
+                    # Never kill the shared browser while active scraping/discovery holds a slot
+                    if self._semaphore is not None and self._semaphore._value < max(1, int(settings.BROWSER_MAX_CONCURRENCY)):
+                        logger.info(
+                            f"[BROWSER_WATCHDOG] Child Chromium count ({count}) > {max_children}, "
+                            f"but browser slot(s) are actively in use; skipping restart."
+                        )
+                        continue
                     logger.warning(
                         f"[BROWSER_WATCHDOG] Child Chromium count ({count}) exceeded threshold "
                         f"({max_children}); restarting shared browser."

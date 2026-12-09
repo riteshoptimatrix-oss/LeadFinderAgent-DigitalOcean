@@ -494,9 +494,29 @@ class SearchService:
                 try:
                     await engine.navigate_to_maps(search_query)
                 except Exception as e:
-                    logger.warning(f"Failed to navigate to Google Maps and load the results feed for '{search_query}': {e}")
-                    await self._set_target_state(job_id, search_query, "FAILED")
-                    continue
+                    err_str = str(e)
+                    logger.warning(f"Failed to navigate to Google Maps and load the results feed for '{search_query}': {err_str}")
+                    if "RATE_LIMIT_DETECTED" in err_str:
+                        await self.progress.log(job_id, stage="RATE_LIMIT", message=f"Google rate limit/CAPTCHA detected: {err_str}")
+                        raise
+                    if any(tok in err_str.lower() for tok in ("closed", "targetclosed", "disconnected")):
+                        logger.warning("[SERVICE] Browser/page closed mid-run; restarting PlaywrightEngine context once.")
+                        try:
+                            await engine.close()
+                        except Exception:
+                            pass
+                        engine = PlaywrightEngine()
+                        await engine.start_browser()
+                        try:
+                            await engine.navigate_to_maps(search_query)
+                        except Exception as retry_err:
+                            await self.progress.log(job_id, stage="NAVIGATION_ERROR", message=f"Navigation failed for '{search_query}': {retry_err}")
+                            await self._set_target_state(job_id, search_query, "FAILED")
+                            continue
+                    else:
+                        await self.progress.log(job_id, stage="NAVIGATION_ERROR", message=f"Navigation failed for '{search_query}': {err_str}")
+                        await self._set_target_state(job_id, search_query, "FAILED")
+                        continue
 
                 self._raise_if_stopped(job_id)
                 await self.progress.update_status(job_id, "RUNNING", stage="DISCOVERING_RESULTS", message=f"Scanning feed for: {search_query}")

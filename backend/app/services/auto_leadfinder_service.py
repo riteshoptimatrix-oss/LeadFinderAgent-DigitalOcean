@@ -269,7 +269,7 @@ def get_next_scheduled_run_ist(
 
 STALE_RUN_MAX_RUNTIME = timedelta(hours=6)
 STALE_RUN_HEARTBEAT_TIMEOUT = timedelta(minutes=30)
-DEFAULT_AREA_TIMEOUT_MINUTES = 45
+DEFAULT_AREA_TIMEOUT_MINUTES = 30
 
 
 def is_run_stale(run_doc: Dict[str, Any], now_utc: Optional[datetime] = None) -> bool:
@@ -1167,7 +1167,7 @@ async def get_kpi_stats(user_email: Optional[str] = None, db = None) -> Dict[str
         "schedule_time": sched_time,
         "timezone": user_tz,
         "daily_reset_time": daily_reset_time,
-        "area_batch_limit": settings.get("area_batch_limit", 100),
+        "area_batch_limit": settings.get("area_batch_limit", 500),
         "area_retry_attempts": settings.get("area_retry_attempts", 2),
         "area_retry_delay_seconds": settings.get("area_retry_delay_seconds", 5),
         "area_execution_delay_seconds": settings.get("area_execution_delay_seconds", 0),
@@ -1580,7 +1580,7 @@ async def _run_single_user_pipeline(clean_email: str, trigger_type: str = "SCHED
         return {"status": "error", "message": "Database unavailable"}
 
     user_lock = _get_user_scraping_lock(clean_email)
-    if user_lock.locked() and existing_run_id is None:
+    if user_lock.locked():
         logger.info(f"[AUTO_LEADFINDER] [{clean_email}] Skipping {trigger_type} run: another run is already in progress.")
         return {"status": "already_running", "message": f"Scraping is already active for {clean_email}."}
 
@@ -1623,7 +1623,7 @@ async def _run_single_user_pipeline_locked(
     user_tz = _resolve_timezone(user_tz_name)
     daily_reset_time = settings.get("daily_reset_time") or "00:00"
     sched_time = settings.get("schedule_time") or "00:00"
-    area_batch_limit = max(int(settings.get("area_batch_limit") or 100), 10)
+    area_batch_limit = max(int(settings.get("area_batch_limit") or 500), 10)
     area_retry_attempts = max(int(settings.get("area_retry_attempts") if settings.get("area_retry_attempts") is not None else 1), 0)
     area_retry_delay_seconds = max(int(settings.get("area_retry_delay_seconds") if settings.get("area_retry_delay_seconds") is not None else 2), 0)
     area_execution_delay_seconds = max(int(settings.get("area_execution_delay_seconds") or 0), 0)
@@ -2066,10 +2066,13 @@ async def _run_single_user_pipeline_locked(
         seen_finished_keys: set = set()
         for it in existing_area_queue_items:
             st_low = str(it.get("status") or "").lower()
-            if st_low not in ("pending", "scheduled", "running"):
+            had_jobs = bool(it.get("search_job_ids"))
+            if st_low not in ("pending", "scheduled", "running") or (st_low == "running" and had_jobs):
                 k = (str(it.get("area") or it.get("locality") or "").casefold(), str(it.get("city") or target_city).casefold())
                 if k[0] and k not in seen_finished_keys:
                     seen_finished_keys.add(k)
+                    if st_low == "running":
+                        it = {**it, "status": "Partially Completed"}
                     finished_prior_items.append(it)
 
         area_queue_items: List[Dict[str, Any]] = list(finished_prior_items)
@@ -2129,7 +2132,7 @@ async def _run_single_user_pipeline_locked(
         q_idx = 0
         while q_idx < len(area_queue):
             area_item = area_queue[q_idx]
-            area_exhaustive = bool(area_item.get("_exhaustive", False))
+            area_exhaustive = bool(area_item.get("_exhaustive", True))
             if await _check_cancelled():
                 if not was_paused:
                     was_stopped = True
@@ -2315,8 +2318,8 @@ async def _run_single_user_pipeline_locked(
                                 exhaustive=area_exhaustive,
                                 grid_size=effective_grid_size,
                                 target_cap="ALL",
-                                max_consecutive_zero_queries=2,
-                                max_consecutive_skipped=25 if area_exhaustive else 15,
+                                max_consecutive_zero_queries=5,
+                                max_consecutive_skipped=50 if area_exhaustive else 30,
                             ),
                             timeout=remaining_area_seconds,
                         )

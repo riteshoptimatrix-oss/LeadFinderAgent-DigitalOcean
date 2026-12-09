@@ -436,6 +436,30 @@ class SearchService:
             seen_urls = set()
             seen_phones = set()
             seen_domains = set()
+            try:
+                from app.db.database import get_db as _get_db
+                _db = _get_db()
+                if _db is not None and hasattr(_db["leads"], "find"):
+                    _cursor = _db["leads"].find(
+                        {},
+                        {"google_maps_url": 1, "phone_digits": 1, "normalized_domain": 1, "_id": 0},
+                    )
+                    async for _doc in _cursor:
+                        _u = _doc.get("google_maps_url")
+                        if _u:
+                            seen_urls.add(_u)
+                        _p = _doc.get("phone_digits")
+                        if _p:
+                            seen_phones.add(_p)
+                        _d = _doc.get("normalized_domain")
+                        if _d:
+                            seen_domains.add(_d)
+                    logger.info(
+                        f"[SERVICE] Pre-loaded deduplication cache: "
+                        f"{len(seen_urls)} urls, {len(seen_phones)} phones, {len(seen_domains)} domains."
+                    )
+            except Exception as _preload_err:
+                logger.debug(f"[SERVICE] Dedup pre-load skipped: {_preload_err}")
             target_reached = initial_saved >= limit
             consecutive_zero_queries = 0
             consecutive_skipped = 0
@@ -662,11 +686,16 @@ class SearchService:
                 message = f"Source exhausted — Target not fully reached. Collected {counters['saved']} of {limit} requested leads across {total_queries} queries."
                 logger.info(f"[JOB] PARTIALLY_COMPLETED — {message}")
             else:
-                final_status = "COMPLETED"
+                is_auto_lf = str(requested_provider or "").strip().lower() == "auto leadfinder"
+                final_status = "PARTIALLY_COMPLETED" if (is_auto_lf and limit > 0) else "COMPLETED"
                 target_reached = False
                 source_exhausted = True
-                message = f"Search completed normally — 0 matching businesses found for '{keyword}' in {location_label}."
-                logger.info(f"[JOB] ZERO_RESULTS COMPLETED — {message}")
+                message = (
+                    f"Source exhausted — 0 new leads collected (target: {limit}) for '{keyword}' in {location_label}."
+                    if is_auto_lf and limit > 0
+                    else f"Search completed normally — 0 matching businesses found for '{keyword}' in {location_label}."
+                )
+                logger.info(f"[JOB] ZERO_RESULTS {final_status} — {message}")
 
             progress_pct = 100 if (target_reached or counters['saved'] == 0) else min(100, int((counters['saved'] / limit) * 100)) if limit > 0 else 100
 

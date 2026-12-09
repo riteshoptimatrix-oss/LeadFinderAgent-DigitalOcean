@@ -16,13 +16,13 @@ class SearchSettings(BaseSettings):
     
     # Scroll Configuration
     SCROLL_SPEED_MS: int = 120
-    MAX_NO_NEW_CARDS: int = 4
+    MAX_NO_NEW_CARDS: int = 3
     # Number of consecutive discovery cycles that return no new unique businesses
     # before the feed is declared genuinely exhausted.
-    MAX_CONSECUTIVE_EMPTY_CYCLES: int = 3
+    MAX_CONSECUTIVE_EMPTY_CYCLES: int = 2
     # Number of consecutive cycles during which the feed scroll position does not
     # move (used as a secondary exhaustion signal).
-    MIN_UNMOVED_CYCLES: int = 2
+    MIN_UNMOVED_CYCLES: int = 1
     
     # Retry Logic
     MAX_RETRIES: int = 2

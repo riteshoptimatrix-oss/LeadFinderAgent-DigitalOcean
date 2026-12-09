@@ -90,13 +90,6 @@ export default function HomePage() {
       color: 'bg-orange-500/10 text-orange-500 border border-orange-500/20',
     },
     {
-      icon: CalendarClock,
-      title: 'Auto LeadFinder (24/7)',
-      description:
-        'Schedule autonomous daily scraping by city and postal PINs — automatically advancing area by area until your daily lead target is met.',
-      color: 'bg-indigo-500/10 text-indigo-500 border border-indigo-500/20',
-    },
-    {
       icon: PhoneCall,
       title: 'Calling AI Studio (Preview)',
       description:
@@ -481,8 +474,8 @@ export default function HomePage() {
                 {[
                   {
                     icon: CalendarClock,
-                    title: 'Auto LeadFinder & Calling AI',
-                    description: 'Autonomous daily area-by-area scraping and AI voice follow-ups with BANT scoring.',
+                    title: 'Calling AI Studio',
+                    description: 'AI voice follow-ups, BANT scoring, and compliance-ready call scripts.',
                   },
                   {
                     icon: Mail,

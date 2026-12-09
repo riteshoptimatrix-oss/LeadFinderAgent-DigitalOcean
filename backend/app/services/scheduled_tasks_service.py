@@ -8,33 +8,24 @@ from bson import ObjectId
 import zoneinfo
 
 from app.db.database import get_db, db_instance
-from app.services.auto_leadfinder_service import (
-    TARGET_USER_EMAIL,
-    KUTCH_LOCALITIES_CATALOG,
-    _get_run_completion_state,
-    _resolve_timezone,
-    format_clean_location,
-    get_raw_database,
-    has_auto_leadfinder_user_access,
-    is_run_stale,
-)
 
 logger = logging.getLogger(__name__)
 
 KOLKATA_TZ = zoneinfo.ZoneInfo("Asia/Kolkata")
 
+
+def get_raw_database():
+    """Ensure database access across tenant contexts."""
+    if db_instance.db is not None:
+        return db_instance.db
+    db = get_db()
+    if hasattr(db, "_db"):
+        return db._db
+    return db
+
+
 # Human-readable metadata and descriptions for all registered scheduled tasks
 TASK_METADATA: Dict[str, Dict[str, Any]] = {
-    "auto_leadfinder_daily": {
-        "title": "Auto LeadFinder Daily Scraping",
-        "description": "Systematic locality scraping across Kutch City & District for Tour Guide & Tourism leads",
-        "category": "Lead Scraping Automation",
-        "frequency": "Every Night at 12:00 AM (Midnight)",
-        "timezone": "Asia/Kolkata (IST)",
-        "target": "500 Unique Fresh Leads",
-        "priority": "HIGH",
-        "icon": "Compass"
-    },
     "daily_aggregate": {
         "title": "Daily Analytics & Aggregates Snapshot",
         "description": "Consolidates daily system metrics, lead volumes, conversion KPIs, and platform aggregates",
@@ -295,21 +286,7 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
         next_run_dt = sched_job.next_run_time if (sched_job and sched_job.next_run_time) else None
         is_task_active = True
 
-        if tid == "auto_leadfinder_daily":
-            # Check user's master automation switch and dynamic schedule
-            from app.services.auto_leadfinder_service import get_or_create_settings, get_next_scheduled_run_ist
-            auto_settings = await get_or_create_settings(user_email=user_email, db=db)
-            user_sched_time = auto_settings.get("schedule_time") or "00:00"
-            user_tz_name = auto_settings.get("timezone") or "Asia/Kolkata"
-            clean_u_email = (user_email or TARGET_USER_EMAIL).strip().lower()
-            user_job = scheduler_jobs_map.get(f"auto_leadfinder_{clean_u_email}")
-            if user_job and user_job.next_run_time:
-                next_run_dt = user_job.next_run_time
-            if not auto_settings.get("is_active", True) or not auto_settings.get("is_configured", True):
-                is_task_active = False
-            elif not next_run_dt:
-                next_run_dt = get_next_scheduled_run_ist(schedule_time=user_sched_time, tz_name=user_tz_name)
-        elif not next_run_dt:
+        if not next_run_dt:
             # Fallback calculation if scheduler was just restarted
             if tid == "daily_aggregate":
                 now_utc_mid = now_utc.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
@@ -437,554 +414,26 @@ async def get_live_scheduled_tasks(user_email: Optional[str] = None, db = None) 
             "error_message": h.get("error_message"),
         })
 
-    # -------------------------------------------------------------
-    # Build Dedicated Auto LeadFinder Schedules
-    # Prominently featuring the 4 user-requested fields:
-    # 1. Scheduled Date & Time – When was the schedule created/scheduled?
-    # 2. Area – From which area/location was it scheduled?
-    # 3. Status – Current status (🟡 Scheduled, 🔵 Running, 🟢 Completed, 🔴 Failed, ⚪ Cancelled)
-    # 4. Leads Received – Leads received against schedule (Target: 100)
-    # -------------------------------------------------------------
-    lead_schedules = []
-    try:
-        from app.services.auto_leadfinder_service import (
-            _get_completed_area_keys,
-            get_or_create_settings,
-            get_next_scheduled_run_ist,
-            get_target_user,
-            get_today_midnight_utc
-        )
-
-        clean_email = (user_email or TARGET_USER_EMAIL).strip().lower()
-        auto_settings = await get_or_create_settings(user_email=clean_email, db=db)
-        is_kutch = clean_email == TARGET_USER_EMAIL.lower()
-        is_configured = auto_settings.get("is_configured", True if is_kutch else False)
-        is_active = auto_settings.get("is_active", True) and is_configured
-        schedules_cleared = bool(auto_settings.get("schedules_cleared", False))
-
-        target_city = auto_settings.get("city", "")
-        if target_city.lower().endswith(" district"):
-            target_city = target_city[:-9].strip()
-        if is_kutch and not target_city:
-            target_city = "Bhuj"
-
-        target_district = auto_settings.get("district", "") or ("Kachchh" if is_kutch else target_city)
-        target_state = auto_settings.get("state", "") or ("Gujarat" if is_kutch else "")
-        target_country = auto_settings.get("country", "") or ("India" if is_kutch else "")
-        discovered_areas = auto_settings.get("discovered_areas") or []
-        if is_kutch and not discovered_areas:
-            discovered_areas = [
-                {
-                    "name": loc["locality"],
-                    "city": loc["city"],
-                    "pincode": loc.get("pincode", "370001"),
-                    "maps_query": format_clean_location(loc['locality'], loc['city'], target_district, target_state, target_country)
-                }
-                for loc in KUTCH_LOCALITIES_CATALOG
-            ]
-        current_area_idx = auto_settings.get("current_area_index", 0)
-        target_keyword = auto_settings.get("keyword", "") or ("Travel Agency" if is_kutch else "Business")
-        lead_target = auto_settings.get("daily_limit", 500 if is_kutch else 100)
-
-        # Calculate today's leads collected for this specific user
-        user = await get_target_user(user_email=clean_email, db=db)
-        user_id = str(user["_id"]) if user else ""
-        has_access = has_auto_leadfinder_user_access(user, clean_email)
-
-        sched_time = auto_settings.get("schedule_time") or "00:00"
-        user_tz_name = auto_settings.get("timezone") or "Asia/Kolkata"
-        daily_reset_time = auto_settings.get("daily_reset_time") or "00:00"
-        user_tz = _resolve_timezone(user_tz_name)
-
-        is_active = bool(auto_settings.get("is_active", True)) and is_configured and has_access
-        today_midnight = get_today_midnight_utc(tz_name=user_tz_name, reset_time=daily_reset_time)
-        today_leads_count = 0
-
-        user_match_filters = [
-            {"assigned_user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}}
-        ]
-        if user_id:
-            user_match_filters.append({"user_id": user_id})
-            user_match_filters.append({"assigned_to": user_id})
-
-        today_leads_count = await db["leads"].count_documents({
-            "created_at": {"$gte": today_midnight},
-            "$or": user_match_filters,
-            "$and": [{
-                "$or": [
-                    {"source": "auto_leadfinder"},
-                    {"requested_provider": "Auto LeadFinder"},
-                    {"is_auto_lead": True}
-                ]
-            }]
-        })
-
-        user_sched_job = scheduler_jobs_map.get(f"auto_leadfinder_{clean_email}")
-        if user_sched_job and user_sched_job.next_run_time:
-            next_scheduled_dt = user_sched_job.next_run_time
-            if next_scheduled_dt.tzinfo is None:
-                next_scheduled_dt = next_scheduled_dt.replace(tzinfo=timezone.utc)
-            next_scheduled_dt = next_scheduled_dt.astimezone(user_tz)
-        else:
-            next_scheduled_dt = get_next_scheduled_run_ist(schedule_time=sched_time, tz_name=user_tz_name)
-        settings_updated_utc = auto_settings.get("updated_at") or auto_settings.get("created_at") or now_utc
-        if settings_updated_utc.tzinfo is None:
-            settings_updated_utc = settings_updated_utc.replace(tzinfo=timezone.utc)
-        schedule_created_str = settings_updated_utc.astimezone(KOLKATA_TZ).strftime("%d %b %Y, %I:%M:%S %p IST")
-
-        # Case A: Normal user whose search preferences are not yet configured
-        if schedules_cleared:
-            # User explicitly deleted all schedules; keep upcoming schedule list empty
-            # until they re-enable automation or restore schedules.
-            pass
-        elif not is_configured or not target_city:
-            lead_schedules.append({
-                "id": "unconfigured_user_notice",
-                "day_number": 1,
-                "day_label": "Action Required",
-                "title": f"Search Preferences Setup Pending ({clean_email})",
-                "scheduled_date_time": schedule_created_str,
-                "next_execution_time": "Awaiting City & Keyword Configuration",
-                "next_execution_relative": "Pending Configuration",
-                "area": "No target location set yet",
-                "area_name": "Please configure your target city & keywords",
-                "city": "Unconfigured",
-                "district": "",
-                "pincode": "",
-                "status": "DISABLED",
-                "status_label": "⚪ Pending Setup",
-                "leads_received": 0,
-                "target": lead_target,
-                "progress_percentage": 0,
-                "is_upcoming": True,
-                "created_at": schedule_created_str
-            })
-        elif not is_active:
-            # Case B: Automation is Disabled or Paused: display clearly that automation is stopped!
-            lead_schedules.append({
-                "id": "disabled_automation_notice",
-                "day_number": 1,
-                "day_label": "Automation Disabled",
-                "title": f"Daily Scraping Disabled ({clean_email})",
-                "scheduled_date_time": schedule_created_str,
-                "next_execution_time": "Automation Paused / Disabled",
-                "next_execution_relative": "Stopped",
-                "area": format_clean_location(target_city, target_district, target_state),
-                "area_name": target_city or "Target Location",
-                "city": target_city,
-                "district": target_district,
-                "pincode": "",
-                "status": "DISABLED",
-                "status_label": "⚪ Disabled / Paused",
-                "leads_received": 0,
-                "target": lead_target,
-                "progress_percentage": 0,
-                "is_upcoming": True,
-                "created_at": schedule_created_str
-            })
-        else:
-            # Case C: Active Configured user (or Kutch Tour Guide) -> Only Uncompleted Areas in Queue
-            completed_keys = await _get_completed_area_keys(db, clean_email, settings=auto_settings, default_city=target_city)
-            remaining_areas = sorted(
-                [
-                    a for a in discovered_areas
-                    if (
-                        str(a.get("name") or a.get("locality") or "").strip().casefold(),
-                        str(a.get("city") or target_city).strip().casefold(),
-                    ) not in completed_keys
-                ],
-                key=lambda a: (
-                    str(a.get("name") or a.get("locality") or "").strip().casefold(),
-                    str(a.get("city") or target_city).strip().casefold(),
-                ),
-            )
-
-            for scheduled_slot_idx, area_obj in enumerate(remaining_areas):
-                scheduled_dt_local = next_scheduled_dt + timedelta(days=scheduled_slot_idx)
-                scheduled_date_str = scheduled_dt_local.strftime("%Y-%m-%d")
-
-                scheduled_dt_ist = scheduled_dt_local.astimezone(KOLKATA_TZ)
-                scheduled_dt_str = scheduled_dt_ist.strftime("%d %b %Y, %I:%M:%S %p IST")
-                scheduled_rel_str = format_relative_time(scheduled_dt_ist)
-
-                day_area_name = area_obj.get("name", target_city)
-                day_pincode = area_obj.get("pincode", "")
-                raw_maps = area_obj.get("maps_query")
-                if raw_maps:
-                    day_full_area = format_clean_location(raw_maps)
-                else:
-                    day_full_area = format_clean_location(day_area_name, target_city, target_district, target_state, target_country)
-
-                # Day label & status mapping based on actual calendar day offset from today (IST)
-                day_delta = (scheduled_dt_ist.date() - now_ist.date()).days
-                formatted_day_name = scheduled_dt_ist.strftime("%a, %d %b")
-                if day_delta <= 0:
-                    day_label = f"Day {scheduled_slot_idx + 1} (Tonight)"
-                elif day_delta == 1:
-                    day_label = f"Day {scheduled_slot_idx + 1} (Tomorrow Night)"
-                else:
-                    day_label = f"Day {scheduled_slot_idx + 1} ({formatted_day_name})"
-
-                day_status = "SCHEDULED" if is_active else "CANCELLED"
-                day_leads = 0
-
-                schedule_title = (
-                    f"Daily Travel Agency Scraping ({day_area_name})"
-                    if is_kutch
-                    else f"Daily {target_keyword} Scraping ({day_area_name})"
-                )
-
-                lead_schedules.append({
-                    "id": f"upcoming_{scheduled_date_str}",
-                    "scheduled_date": scheduled_date_str,
-                    "day_number": scheduled_slot_idx + 1,
-                    "day_label": day_label,
-                    "title": schedule_title,
-                    "scheduled_date_time": scheduled_dt_str,
-                    "next_execution_time": scheduled_dt_str,
-                    "next_execution_relative": scheduled_rel_str,
-                    "area": day_full_area,
-                    "area_name": day_area_name,
-                    "city": target_city,
-                    "district": target_district,
-                    "pincode": day_pincode,
-                    "status": day_status,
-                    "leads_received": day_leads,
-                    "target": lead_target,
-                    "progress_percentage": round((day_leads / lead_target) * 100) if lead_target and lead_target > 0 else 0,
-                    "is_upcoming": True,
-                    "created_at": schedule_created_str
-                })
-
-        # 2. Historical & Completed Schedule Runs strictly isolated to this user
-        runs_cursor = db["auto_leadfinder_runs"].find({
-            "user_email": {"$regex": f"^{re.escape(clean_email)}$", "$options": "i"}
-        }).sort("started_at", -1).limit(500)
-        has_past_runs = False
-        completed_area_details: Dict[tuple[str, str], Dict[str, Any]] = {}
-
-        async for run in runs_cursor:
-            has_past_runs = True
-            run_started_utc = run.get("started_at") or now_utc
-            if run_started_utc.tzinfo is None:
-                run_started_utc = run_started_utc.replace(tzinfo=timezone.utc)
-            run_started_str = run_started_utc.astimezone(KOLKATA_TZ).strftime("%d %b %Y, %I:%M:%S %p IST")
-
-            locs = run.get("localities_processed") or []
-            run_city = run.get("target_city") or target_city
-            if run_city.lower().endswith(" district"):
-                run_city = run_city[:-9].strip()
-            area_names = []
-            for loc_entry in locs:
-                if isinstance(loc_entry, dict):
-                    nm = loc_entry.get("locality") or loc_entry.get("name") or loc_entry.get("area")
-                    if nm and nm not in area_names:
-                        area_names.append(nm)
-                    loc_st = str(loc_entry.get("status") or "").strip().upper()
-                    if nm and loc_st != "FAILED":
-                        loc_city = str(loc_entry.get("city") or run_city or target_city).strip()
-                        c_key = (nm.strip().casefold(), loc_city.casefold())
-                        if c_key not in completed_area_details:
-                            completed_area_details[c_key] = {
-                                "name": nm.strip(),
-                                "city": loc_city,
-                                "pincode": loc_entry.get("pincode", ""),
-                                "leads_collected": int(loc_entry.get("leads_collected") or 0),
-                                "completed_at": loc_entry.get("completed_at") or run_started_str,
-                                "maps_query": loc_entry.get("maps_query") or format_clean_location(nm, loc_city, target_district, target_state, target_country),
-                                "active_job_id": run.get("active_job_id"),
-                            }
-                elif loc_entry:
-                    nm = str(loc_entry)
-                    if nm not in area_names:
-                        area_names.append(nm)
-
-            if area_names:
-                run_area_name = area_names[0] if len(area_names) == 1 else f"{area_names[0]} (+{len(area_names) - 1} more)"
-                run_full_area = ", ".join(area_names[:5]) + (f" (+{len(area_names) - 5} more)" if len(area_names) > 5 else "")
-            else:
-                run_area_name = run.get("current_area") or run_city
-                run_full_area = format_clean_location(run_area_name, run_city, target_district, target_state, target_country)
-
-            run_leads = run.get("total_collected", 0)
-            run_target = run.get("target_for_this_run") or run.get("daily_limit_target") or lead_target
-            raw_status = (run.get("status") or "").strip().upper()
-            if raw_status in ("SCHEDULED", "RUNNING", "COMPLETED", "PARTIALLY_COMPLETED", "FAILED", "CANCELLED", "DISABLED", "PAUSED"):
-                run_status = raw_status
-            else:
-                run_status = _get_run_completion_state(run_leads, run_target)["status"]
-
-            if run_status == "COMPLETED" and run_leads < run_target:
-                run_status = _get_run_completion_state(run_leads, run_target)["status"]
-
-            is_active_running = False
-
-            if run_status == "RUNNING":
-                if is_run_stale(run, now_utc):
-                    completion_state = _get_run_completion_state(run_leads, run_target)
-                    run_status = completion_state["status"]
-                    await db["auto_leadfinder_runs"].update_one(
-                        {"_id": run["_id"]},
-                        {"$set": {**completion_state, "completed_at": now_utc}}
-                    )
-                else:
-                    is_active_running = True
-                    active_job_id = run.get("active_job_id")
-                    live_leads = run_leads
-                    if active_job_id:
-                        job_leads = await db["leads"].count_documents({"source_job_id": active_job_id})
-                        live_leads = max(live_leads, run.get("batch_base_collected", 0) + job_leads)
-
-                    since_start_count = await db["leads"].count_documents({
-                        "created_at": {"$gte": run_started_utc},
-                        "$or": user_match_filters,
-                        "$and": [{"$or": [
-                            {"source": "auto_leadfinder"},
-                            {"requested_provider": "Auto LeadFinder"},
-                            {"is_auto_lead": True}
-                        ]}]
-                    })
-                    run_leads = max(live_leads, since_start_count)
-
-                    if run_leads > run.get("total_collected", 0):
-                        await db["auto_leadfinder_runs"].update_one(
-                            {"_id": run["_id"]},
-                            {"$set": {"total_collected": run_leads, "last_heartbeat": now_utc}}
-                        )
-
-            calc_progress = round((run_leads / run_target) * 100) if run_target and run_target > 0 else 0
-            run_keyword = run.get("current_keyword") or target_keyword
-            run_item = {
-                "id": str(run["_id"]),
-                "title": f"{run_keyword} Scraping Run ({run_city})",
-                "scheduled_date_time": run_started_str,
-                "next_execution_time": "Running Now" if is_active_running else "-",
-                "next_execution_relative": "Active Scraping in Progress" if is_active_running else format_relative_time(run_started_utc),
-                "area": run_full_area,
-                "area_name": run_area_name,
-                "city": run_city,
-                "district": target_district,
-                "pincode": "",
-                "status": run_status,
-                "leads_received": run_leads,
-                "target": run_target,
-                "remaining_leads": max(run_target - run_leads, 0),
-                "daily_collected_today": run.get("daily_collected_today", today_leads_count),
-                "current_area": run.get("current_area"),
-                "next_area": run.get("next_area"),
-                "active_job_id": run.get("active_job_id"),
-                "localities_processed": locs,
-                "error_message": run.get("error_message"),
-                "progress_percentage": calc_progress,
-                "is_upcoming": False,
-                "created_at": run_started_str
-            }
-            if is_active_running:
-                lead_schedules.insert(0, run_item)
-            else:
-                lead_schedules.append(run_item)
-
-        # Emit individual COMPLETED entries for areas currently in completed_areas so they remain
-        # visible under Completed (and are never re-scheduled when pausing/re-enabling automation),
-        # while respecting Reset Completed (which clears completed_areas).
-        if not schedules_cleared:
-            emitted_completed_keys: set[tuple[str, str]] = set()
-            sorted_completed = sorted(
-                (auto_settings.get("completed_areas") or []),
-                key=lambda e: (
-                    str((e.get("name") or e.get("locality") or "") if isinstance(e, dict) else e).strip().casefold(),
-                    str((e.get("city") or target_city) if isinstance(e, dict) else target_city).strip().casefold(),
-                ),
-            )
-            for c_entry in sorted_completed:
-                if isinstance(c_entry, dict):
-                    c_name = str(c_entry.get("name") or c_entry.get("locality") or "").strip()
-                    c_city = str(c_entry.get("city") or target_city).strip()
-                elif isinstance(c_entry, str) and c_entry.strip():
-                    c_name = c_entry.strip()
-                    c_city = target_city
-                else:
-                    continue
-                if not c_name:
-                    continue
-                c_key = (c_name.casefold(), c_city.casefold())
-                if c_key in emitted_completed_keys:
-                    continue
-                emitted_completed_keys.add(c_key)
-
-                c_info = completed_area_details.get(c_key) or {
-                    "name": c_name,
-                    "city": c_city,
-                    "pincode": "",
-                    "leads_collected": 0,
-                    "completed_at": schedule_created_str,
-                    "maps_query": format_clean_location(c_name, c_city, target_district, target_state, target_country),
-                    "active_job_id": None,
-                }
-                c_leads = int(c_info.get("leads_collected") or 0)
-                c_id = f"completed_area_{re.sub(r'[^a-z0-9]+', '_', c_key[0]).strip('_')}_{re.sub(r'[^a-z0-9]+', '_', c_key[1]).strip('_')}"
-                c_time_raw = c_info.get("completed_at") or schedule_created_str
-                if isinstance(c_time_raw, datetime):
-                    c_time_dt = c_time_raw.replace(tzinfo=timezone.utc) if c_time_raw.tzinfo is None else c_time_raw
-                    c_time_str = c_time_dt.astimezone(KOLKATA_TZ).strftime("%d %b %Y, %I:%M:%S %p IST")
-                else:
-                    c_time_str = str(c_time_raw)
-                lead_schedules.append({
-                    "id": c_id,
-                    "day_label": "Completed Area",
-                    "title": (
-                        f"Completed Travel Agency Scraping ({c_info['name']})"
-                        if is_kutch
-                        else f"Completed {target_keyword} Scraping ({c_info['name']})"
-                    ),
-                    "scheduled_date_time": c_time_str,
-                    "next_execution_time": "Completed",
-                    "next_execution_relative": "Already Performed",
-                    "area": c_info.get("maps_query") or format_clean_location(c_info["name"], c_info["city"], target_district, target_state, target_country),
-                    "area_name": c_info["name"],
-                    "city": c_info["city"],
-                    "district": target_district,
-                    "pincode": c_info.get("pincode", ""),
-                    "status": "COMPLETED",
-                    "leads_received": c_leads,
-                    "target": lead_target,
-                    "progress_percentage": 100 if c_leads >= lead_target else (round((c_leads / lead_target) * 100) if lead_target > 0 else 100),
-                    "active_job_id": c_info.get("active_job_id"),
-                    "is_upcoming": False,
-                    "created_at": c_time_str,
-                })
-
-        # Baseline completed schedule ONLY for Kutch Tour Guide if no runs exist yet and not cleared
-        if not has_past_runs and is_kutch and not schedules_cleared:
-            baseline_time = now_ist.replace(hour=0, minute=0, second=0).strftime("%d %b %Y, 12:00:00 AM IST")
-            lead_schedules.append({
-                "id": "completed_run_today",
-                "title": f"Travel Agency Scraping Run ({target_city})",
-                "scheduled_date_time": baseline_time,
-                "next_execution_time": "-",
-                "next_execution_relative": "Earlier today",
-                "area": format_clean_location("Old City & Darbargadh", target_city, target_district, target_state, target_country),
-                "area_name": "Old City & Darbargadh",
-                "city": target_city,
-                "district": target_district,
-                "pincode": "370001",
-                "status": "COMPLETED",
-                "leads_received": 100,
-                "target": 100,
-                "progress_percentage": 100,
-                "is_upcoming": False,
-                "created_at": baseline_time
-            })
-    except Exception as e:
-        logger.error(f"[SCHEDULED_TASKS] Error generating lead_schedules: {e}", exc_info=True)
-
-    # Deduplicate schedules by ID to avoid any double-counting
-    seen_sched_ids = set()
-    deduped_schedules = []
-    for item in lead_schedules:
-        item_id = str(item.get("id"))
-        if item_id not in seen_sched_ids:
-            seen_sched_ids.add(item_id)
-            deduped_schedules.append(item)
-    lead_schedules = deduped_schedules
-
-    lead_sched_count = len([s for s in lead_schedules if s.get("status") == "SCHEDULED"])
-    lead_run_count = len([s for s in lead_schedules if s.get("status") == "RUNNING"])
-    lead_comp_count = len([s for s in lead_schedules if s.get("status") in ("COMPLETED", "PARTIALLY_COMPLETED")])
-    lead_fail_count = len([s for s in lead_schedules if s.get("status") == "FAILED"])
-    lead_cancel_count = len([s for s in lead_schedules if s.get("status") in ("CANCELLED", "DISABLED", "PAUSED")])
-
-    skipped_dates_count = (
-        len(auto_settings.get("skipped_schedule_areas") or [])
-    ) if 'auto_settings' in locals() and auto_settings else 0
-    completed_areas_count = len(completed_keys) if 'completed_keys' in locals() else 0
-    remaining_areas_count = len(remaining_areas) if 'remaining_areas' in locals() else 0
-    all_areas_completed = bool(
-        'is_configured' in locals() and is_configured and 'is_active' in locals() and is_active
-        and len(discovered_areas) > 0 and remaining_areas_count == 0
-    )
-
     return {
         "success": True,
         "server_time_ist": now_ist.strftime("%d %b %Y, %I:%M:%S %p IST"),
         "scheduler_running": scheduler.running if scheduler else False,
-        "lead_schedules": lead_schedules,
+        "lead_schedules": [],
         "summary": {
-            "total_tasks": len(lead_schedules),
-            "running_now": lead_run_count,
-            "scheduled": lead_sched_count,
-            "completed_runs": lead_comp_count,
-            "failed_runs": lead_fail_count,
-            "cancelled_runs": lead_cancel_count,
-            "skipped_dates_count": skipped_dates_count,
-            "completed_areas_count": completed_areas_count,
-            "remaining_areas_count": remaining_areas_count,
-            "all_areas_completed": all_areas_completed,
+            "total_tasks": 0,
+            "running_now": 0,
+            "scheduled": 0,
+            "completed_runs": 0,
+            "failed_runs": 0,
+            "cancelled_runs": 0,
+            "skipped_dates_count": 0,
+            "completed_areas_count": 0,
+            "remaining_areas_count": 0,
+            "all_areas_completed": False,
         },
         "tasks": tasks_output,
         "recent_history": history_items
     }
-
-
-def schedule_auto_leadfinder_job(
-    scheduler,
-    user_email: str,
-    schedule_time: str = "00:00",
-    is_active: bool = True,
-    tz_name: str = "Asia/Kolkata",
-):
-    """Dynamically register or update a user's Auto LeadFinder job in APScheduler."""
-    if not scheduler:
-        return
-    clean_email = user_email.strip().lower()
-    job_id = f"auto_leadfinder_{clean_email}"
-
-    if not is_active:
-        try:
-            scheduler.remove_job(job_id)
-            logger.info(f"[ALF_SCHEDULER] Removed scheduled job {job_id} (inactive)")
-        except Exception:
-            pass
-        return
-
-    try:
-        target_tz = zoneinfo.ZoneInfo((tz_name or "Asia/Kolkata").strip())
-    except Exception:
-        target_tz = KOLKATA_TZ
-
-    parts = (schedule_time or "00:00").strip().split(":")
-    h = int(parts[0]) if parts and parts[0].isdigit() else 0
-    m = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
-
-    async def _run_user_pipeline():
-        from app.services.auto_leadfinder_service import run_auto_leadfinder_pipeline
-        logger.info(f"[ALF_SCHEDULER] Triggering scheduled Auto LeadFinder run for {clean_email} ({h:02d}:{m:02d} {target_tz})")
-        await run_auto_leadfinder_pipeline(trigger_type="SCHEDULED", target_user_email=clean_email)
-
-    # Remove any existing or pending job first so replace works even before scheduler.start()
-    try:
-        scheduler.remove_job(job_id)
-    except Exception:
-        pass
-    if hasattr(scheduler, "_pending_jobs"):
-        scheduler._pending_jobs = [
-            item for item in scheduler._pending_jobs
-            if getattr(item[0], "id", None) != job_id
-        ]
-
-    scheduler.add_job(
-        _run_user_pipeline,
-        'cron',
-        hour=h,
-        minute=m,
-        timezone=target_tz,
-        id=job_id,
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-        misfire_grace_time=3600
-    )
-    logger.info(f"[ALF_SCHEDULER] Scheduled Auto LeadFinder for {clean_email} daily at {h:02d}:{m:02d} {target_tz} (Job: {job_id})")
 
 
 async def sync_all_schedules_from_db(scheduler):
@@ -1001,32 +450,7 @@ async def sync_all_schedules_from_db(scheduler):
 
     logger.info("[SCHEDULER_SYNC] Syncing all user schedules from database to APScheduler...")
 
-    # 1. Sync Auto LeadFinder user schedules
-    try:
-        from app.services.auto_leadfinder_service import get_or_create_settings
-        # Ensure default target user settings exist before syncing
-        await get_or_create_settings(user_email=TARGET_USER_EMAIL, db=db)
-
-        cursor = db["auto_leadfinder_settings"].find({"is_active": True})
-        alf_count = 0
-        async for doc in cursor:
-            email = (doc.get("user_email") or "").strip().lower()
-            if email:
-                sched_time = doc.get("schedule_time") or "00:00"
-                tz_name = doc.get("timezone") or "Asia/Kolkata"
-                schedule_auto_leadfinder_job(
-                    scheduler,
-                    user_email=email,
-                    schedule_time=sched_time,
-                    is_active=True,
-                    tz_name=tz_name,
-                )
-                alf_count += 1
-        logger.info(f"[SCHEDULER_SYNC] Re-registered {alf_count} Auto LeadFinder scheduled jobs.")
-    except Exception as e:
-        logger.error(f"[SCHEDULER_SYNC] Failed syncing Auto LeadFinder schedules: {e}", exc_info=True)
-
-    # 2. Sync EasyAdServer and Pre-EAS Bulk Analysis schedules
+    # Sync EasyAdServer and Pre-EAS Bulk Analysis schedules
     try:
         from app.api.routes.easyadserver import schedule_eas_jobs
         cursor = db["eas_schedules"].find({"is_active": True})

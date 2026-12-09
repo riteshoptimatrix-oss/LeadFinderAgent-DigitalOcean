@@ -20,7 +20,8 @@ import {
   Compass,
   Info,
   GitBranch,
-  SlidersHorizontal
+  SlidersHorizontal,
+  CalendarClock
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 import { useAuthStore } from '@/src/features/auth/store';
@@ -95,14 +96,6 @@ export default function Sidebar() {
     userProfile?.is_platform_admin
   );
 
-  const userEmail = (user?.email || userProfile?.email || '')?.toLowerCase();
-  const isKutchTourGuide = userEmail === 'kutchtourguide@gmail.com';
-  const userAccess = (userProfile as any)?.auto_leadfinder_access ?? (user as any)?.auto_leadfinder_access;
-  const hasAutoLeadFinderAccess =
-    isAdmin ||
-    userAccess === true ||
-    (isKutchTourGuide && userAccess !== false);
-
   const hasEmailAccess =
     isAdmin ||
     Boolean((userProfile as any)?.email_automation_access ?? (user as any)?.email_automation_access);
@@ -165,17 +158,17 @@ export default function Sidebar() {
     {
       title: 'AI & Automation',
       items: [
-        ...(hasAutoLeadFinderAccess ? [{
-          name: 'Auto LeadFinder',
-          href: '/dashboard/auto-leadfinder',
-          icon: Compass,
-          status: 'Active',
+        {
+          name: 'Cron LeadFinder',
+          status: 'Coming Soon',
+          href: '/dashboard/cron-leadfinder',
+          icon: CalendarClock,
           badgeBox: {
-            bg: 'bg-teal-50',
-            text: 'text-teal-600',
-            border: 'border-teal-200/70'
+            bg: 'bg-sky-50',
+            text: 'text-sky-600',
+            border: 'border-sky-100/60'
           }
-        }] : []),
+        },
         {
           name: 'AI Content Generator',
           href: '/dashboard/ai-content',
@@ -301,7 +294,7 @@ export default function Sidebar() {
   const allGroups = useMemo(
     () => (isAdmin ? [...navGroups, adminGroup] : navGroups),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isAdmin, hasAutoLeadFinderAccess, hasEmailAccess, hasWhatsAppAccess]
+    [isAdmin, hasEmailAccess, hasWhatsAppAccess]
   );
 
   const allHrefs = useMemo(

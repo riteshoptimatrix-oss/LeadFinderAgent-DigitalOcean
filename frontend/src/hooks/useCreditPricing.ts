@@ -31,7 +31,6 @@ export const DEFAULT_PRICING_FALLBACK: Record<string, { cost: number; unit: stri
   email_send: { cost: 1, unit: 'Per Email', label: 'Send 1 Email' },
   ai_content_generation: { cost: 5, unit: 'Per Generation', label: 'AI Content Generator – 1 Chat' },
   email_ai_template: { cost: 5, unit: 'Per Generation', label: 'Email AI – 1 Template Generation' },
-  auto_leadfinder: { cost: 10, unit: 'Per Execution', label: 'Scheduled Auto LeadFinder – 1 Execution' },
 };
 
 export function useCreditPricing() {

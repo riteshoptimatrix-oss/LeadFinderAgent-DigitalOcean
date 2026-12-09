@@ -412,7 +412,7 @@ export default function DashboardPage() {
       </div>
 
       {/* ======================================================== */}
-      {/* 4. RECENT LEADS & CAMPAIGNS / AUTO-LEADFINDER (ROW 2) */}
+      {/* 4. RECENT LEADS & CAMPAIGNS (ROW 2) */}
       {/* ======================================================== */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         {/* Left Column (7 Cols): Recent Discovered & Qualified Leads Feed */}
@@ -446,7 +446,7 @@ export default function DashboardPage() {
                 <Database className="w-7 h-7 text-slate-300 mx-auto mb-2" />
                 <p className="text-sm font-bold text-slate-700">No leads discovered yet</p>
                 <p className="text-xs text-slate-500 mt-1 mb-4">
-                  Run a Google Maps search or Auto-LeadFinder job to populate your pipeline.
+                  Run a Google Maps search to populate your pipeline.
                 </p>
                 <Link
                   href="/dashboard/search"
@@ -575,7 +575,7 @@ export default function DashboardPage() {
                     step: '01',
                     title: 'Geospatial Business Discovery',
                     desc: 'Search any city, category, or niche via Google Maps & Serper with automatic duplicate filtering.',
-                    badge: 'Search & Auto-LeadFinder',
+                    badge: 'Search Leads',
                     accent: 'bg-blue-50 text-blue-700 border-blue-100'
                   },
                   {
@@ -646,17 +646,8 @@ export default function DashboardPage() {
           <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">4 Core Modules</span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {[
-            {
-              title: 'Auto-LeadFinder',
-              desc: 'Configure daily automated Google Maps scraping by city & keyword.',
-              href: '/dashboard/auto-leadfinder',
-              icon: Bot,
-              badge: 'Automation',
-              color: 'bg-teal-50 text-teal-600 border-teal-100',
-              cta: 'Configure Schedule'
-            },
             {
               title: 'AI Content Studio',
               desc: 'Generate personalized cold emails, WhatsApp & voice pitch scripts.',

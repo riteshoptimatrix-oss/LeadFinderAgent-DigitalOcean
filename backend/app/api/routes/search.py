@@ -213,28 +213,6 @@ async def get_search_history(
         manual_count = max(0, all_user_count - auto_count)
         
         serialized_jobs = [_serialize_mongo_doc(j) for j in jobs]
-
-        # Enrich Auto LeadFinder jobs with live campaign status & target completion state
-        campaign_ids = list({
-            str(j.get("campaign_id")).strip()
-            for j in serialized_jobs
-            if j.get("campaign_id")
-        })
-        campaign_meta_map: Dict[str, Dict[str, Any]] = {}
-        if campaign_ids:
-            from bson.objectid import ObjectId
-            valid_oids = [ObjectId(cid) for cid in campaign_ids if ObjectId.is_valid(cid)]
-            if valid_oids:
-                runs_cursor = db["auto_leadfinder_runs"].find(
-                    {"_id": {"$in": valid_oids}},
-                    {"status": 1, "target_reached": 1, "daily_limit_target": 1, "total_collected": 1},
-                )
-                runs_list = await runs_cursor.to_list(length=len(valid_oids))
-                for r in runs_list:
-                    campaign_meta_map[str(r["_id"])] = {
-                        "campaign_status": str(r.get("status") or "").upper(),
-                        "campaign_target_reached": bool(r.get("target_reached", False)),
-                    }
         
         # Enrich with authoritative lead counts from `leads` collection so Search History
         # always matches actual saved leads (even if a job was cancelled/timed out before final flush)
@@ -253,31 +231,6 @@ async def get_search_history(
             except Exception:
                 pass
 
-        # Compute authoritative today's Auto LeadFinder count matching Auto LeadFinder KPI card
-        today_auto_leads_collected: Optional[int] = None
-        try:
-            from app.services.auto_leadfinder_service import (
-                TARGET_USER_EMAIL,
-                _count_today_leads,
-                get_or_create_settings,
-                get_today_midnight_utc,
-            )
-            user_email_val = (getattr(current_user, "email", None) or TARGET_USER_EMAIL).strip().lower()
-            user_id_val = str(getattr(current_user, "id", "") or "") or None
-            alf_settings = await get_or_create_settings(user_email=user_email_val, db=db)
-            today_mid = get_today_midnight_utc(
-                tz_name=alf_settings.get("timezone") or "Asia/Kolkata",
-                reset_time=alf_settings.get("daily_reset_time") or "00:00",
-            )
-            today_auto_leads_collected = await _count_today_leads(
-                db=db,
-                clean_email=user_email_val,
-                user_id=user_id_val,
-                today_midnight_utc=today_mid,
-            )
-        except Exception:
-            today_auto_leads_collected = None
-
         # Ensure total_leads and lead_source are populated consistently
         for job in serialized_jobs:
             jid_str = str(job.get("_id"))
@@ -286,26 +239,15 @@ async def get_search_history(
             auth_count = max(base_count, lead_counts_by_job.get(jid_str, 0))
             job["actual_collected"] = auth_count
             job["total_leads"] = auth_count
-            is_auto = (
-                str(job.get("provider") or "").strip().lower() == "auto leadfinder"
-                or str(job.get("requested_provider") or "").strip().lower() == "auto leadfinder"
-                or str(job.get("source") or "").strip().lower() == "auto_leadfinder"
-                or job.get("is_auto_lead") is True
-            )
-            job["lead_source"] = "auto_leadfinder" if is_auto else "manual"
-            cid = str(job.get("campaign_id") or "").strip()
-            if cid and cid in campaign_meta_map:
-                job["campaign_status"] = campaign_meta_map[cid]["campaign_status"]
-                job["campaign_target_reached"] = campaign_meta_map[cid]["campaign_target_reached"]
+            job["lead_source"] = "manual"
                 
         return {
             "data": serialized_jobs,
             "total": total_count,
-            "today_auto_leads_collected": today_auto_leads_collected,
             "source_counts": {
                 "all": all_user_count,
                 "manual": manual_count,
-                "auto": auto_count,
+                "auto": 0,
             },
         }
     except Exception as e:
@@ -356,23 +298,6 @@ async def stop_search_job(job_id: str, current_user: Any = Depends(get_current_u
 
     try:
         result = await search_api.stop_job(job_id)
-
-        # If this search job belongs to an active Auto LeadFinder run, stop the parent Auto LeadFinder run too
-        try:
-            raw_db = db._db if hasattr(db, "_db") else db
-            parent_run = await raw_db["auto_leadfinder_runs"].find_one({
-                "active_job_id": str(job_id),
-                "status": "RUNNING",
-            })
-            if parent_run and parent_run.get("user_email"):
-                from app.services.auto_leadfinder_service import stop_running_schedule
-                await stop_running_schedule(
-                    user_email=parent_run["user_email"],
-                    run_id=str(parent_run["_id"]),
-                    db=raw_db,
-                )
-        except Exception:
-            pass
 
         return result
     except Exception as e:

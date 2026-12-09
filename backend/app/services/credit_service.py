@@ -30,13 +30,11 @@ CREDIT_COST_LEAD_SEARCH_PER_LEAD = 1
 CREDIT_COST_EMAIL_SEND_PER_EMAIL = 1
 CREDIT_COST_AI_CONTENT = 5
 CREDIT_COST_EMAIL_AI_TEMPLATE = 5
-CREDIT_COST_AUTO_LEADFINDER = 10
 
 FEATURE_LEAD_SEARCH = "lead_search"
 FEATURE_EMAIL_SEND = "email_send"
 FEATURE_AI_CONTENT = "ai_content_generation"
 FEATURE_EMAIL_AI_TEMPLATE = "email_ai_template"
-FEATURE_AUTO_LEADFINDER = "auto_leadfinder"
 FEATURE_TRIAL_ALLOCATION = "trial_initial_allocation"
 FEATURE_ADMIN_ALLOCATION = "admin_allocation"
 FEATURE_ADMIN_ADJUSTMENT = "admin_adjustment"
@@ -47,7 +45,6 @@ FEATURE_LABELS: Dict[str, str] = {
     FEATURE_EMAIL_SEND: "Email Sending",
     FEATURE_AI_CONTENT: "AI Content Generator",
     FEATURE_EMAIL_AI_TEMPLATE: "Email AI Template Generator",
-    FEATURE_AUTO_LEADFINDER: "Scheduled Auto LeadFinder",
     FEATURE_TRIAL_ALLOCATION: "7-Day Trial Initial Allocation",
     FEATURE_ADMIN_ALLOCATION: "Admin Credit Allocation",
     FEATURE_ADMIN_ADJUSTMENT: "Admin Balance Adjustment",

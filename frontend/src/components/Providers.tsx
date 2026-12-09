@@ -5,7 +5,6 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '@/src/lib/queryClient';
 
 const ROUTE_TITLES: Array<[string, string]> = [
-  ['/dashboard/auto-leadfinder', 'Auto LeadFinder'],
   ['/dashboard/search/history', 'Search History'],
   ['/dashboard/search', 'Search Leads'],
   ['/dashboard/leads/detail', 'Lead Details'],

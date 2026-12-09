@@ -232,7 +232,6 @@ async def register_user(
         "workspace_id": tenant_id,
         "role": "USER",
         "account_status": "Enabled",
-        "auto_leadfinder_access": True if is_trial_active else False,
         "easyadserver_access": True if is_trial_active else False,
         "email_automation_access": True if is_trial_active else False,
         "whatsapp_automation_access": True if is_trial_active else False,

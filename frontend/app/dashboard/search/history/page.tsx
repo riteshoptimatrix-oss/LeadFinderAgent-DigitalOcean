@@ -258,16 +258,8 @@ export default function SearchHistoryPage() {
 
   const { data: campaignsData } = useQuery({
     queryKey: ['autoLeadfinderCampaignsFilter'],
-    queryFn: async () => {
-      try {
-        const res = await api.get('/auto-leadfinder/campaigns', { params: { limit: 50 } });
-        return res.data?.data || [];
-      } catch {
-        return [];
-      }
-    },
-    refetchInterval: 5000,
-    refetchOnWindowFocus: true,
+    queryFn: async () => [],
+    enabled: false,
   });
   const campaignOptions: any[] = campaignsData || [];
   const hasRunningCampaign = campaignOptions.some(
@@ -1103,25 +1095,6 @@ export default function SearchHistoryPage() {
                   </span>
                 )}
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setLeadSource('auto');
-                  setPage(0);
-                }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${leadSource === 'auto'
-                    ? 'bg-white text-teal-700 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                  }`}
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Auto LeadFinder</span>
-                {sourceCounts && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-700 tabular-nums">
-                    {sourceCounts.auto}
-                  </span>
-                )}
-              </button>
             </div>
 
             <span className="px-3 py-1 rounded-full bg-slate-50 border border-slate-200/70 text-xs font-semibold text-slate-500 shrink-0">
@@ -1263,11 +1236,9 @@ export default function SearchHistoryPage() {
               <Search className="w-5 h-5" />
             </div>
             <h3 className="text-sm font-semibold text-slate-800">
-              {leadSource === 'auto'
-                ? 'No Auto LeadFinder jobs found'
-                : leadSource === 'manual'
-                  ? 'No manual search jobs found'
-                  : 'No search jobs found'}
+              {leadSource === 'manual'
+                ? 'No manual search jobs found'
+                : 'No search jobs found'}
             </h3>
             <p className="text-xs text-slate-500 mt-1 max-w-sm">
               {hasActiveFilters

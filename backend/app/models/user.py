@@ -101,11 +101,6 @@ class UserBase(BaseModel):
     whatsapp_settings: WhatsAppSettingsModel = Field(default_factory=lambda: WhatsAppSettingsModel())
     email_provider: Optional[EmailProviderMetadata] = None
 
-    # Auto LeadFinder Permissions & Configuration
-    auto_leadfinder_access: bool = False
-    auto_leadfinder_keyword: Optional[str] = None
-    auto_leadfinder_visibility: Optional[str] = "visible"
-
     # EasyAdServer Permissions & Configuration
     easyadserver_access: bool = False
 
@@ -236,9 +231,6 @@ class AdminCreateUserRequest(BaseModel):
     tenant_id: Optional[str] = None
     workspace_id: Optional[str] = None
     timezone: Optional[str] = None
-    auto_leadfinder_access: Optional[bool] = False
-    auto_leadfinder_keyword: Optional[str] = None
-    auto_leadfinder_visibility: Optional[str] = "visible"
     easyadserver_access: Optional[bool] = False
     easyadserver_token: Optional[str] = None
     email_automation_access: Optional[bool] = False
@@ -268,9 +260,6 @@ class AdminUpdateUserRequest(BaseModel):
     workspace_id: Optional[str] = None
     timezone: Optional[str] = None
     password: Optional[str] = None
-    auto_leadfinder_access: Optional[bool] = None
-    auto_leadfinder_keyword: Optional[str] = None
-    auto_leadfinder_visibility: Optional[str] = None
     easyadserver_access: Optional[bool] = None
     easyadserver_token: Optional[str] = None
     email_automation_access: Optional[bool] = None

@@ -70,7 +70,6 @@ async def init_demo_user():
         return
 
     demo_feature_flags = {
-        "auto_leadfinder_access": True,
         "easyadserver_access": True,
         "email_automation_access": True,
         "whatsapp_automation_access": True,
@@ -402,12 +401,7 @@ async def init_indexes():
         # Reports
         await db["reports"].create_index([("lead_id", pymongo.ASCENDING), ("report_type", pymongo.ASCENDING)])
 
-        # Auto LeadFinder & Deduplication indexes
-        await _create_index_safe(db["auto_leadfinder_settings"], "user_email")
-        await _create_index_safe(db["auto_leadfinder_settings"], "is_active")
-        await _create_index_safe(db["auto_leadfinder_runs"], [("user_email", pymongo.ASCENDING), ("started_at", pymongo.DESCENDING)])
-        await _create_index_safe(db["auto_leadfinder_runs"], [("user_email", pymongo.ASCENDING), ("status", pymongo.ASCENDING)])
-        await _create_index_safe(db["daily_lead_stats"], [("user_email", pymongo.ASCENDING), ("date", pymongo.ASCENDING)], unique=True)
+        # Deduplication indexes
         await _create_index_safe(db["search_jobs"], "campaign_id", sparse=True)
         await _create_index_safe(db["search_jobs"], "source", sparse=True)
         await _create_index_safe(db["search_jobs"], "search_fingerprint", sparse=True)

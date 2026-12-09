@@ -101,14 +101,6 @@ const QUICK_NAV_ITEMS: QuickNavItem[] = [
     keywords: ['search', 'scrape', 'maps', 'extractor', 'finder', 'new search', 'google'],
   },
   {
-    title: 'Auto LeadFinder',
-    description: 'Scheduled recurring lead extraction automation',
-    href: '/dashboard/auto-leadfinder',
-    icon: Bot,
-    category: 'Scraper',
-    keywords: ['auto', 'schedule', 'cron', 'recurring', 'leadfinder', 'automation'],
-  },
-  {
     title: 'Search History',
     description: 'Review past extraction runs and session stats',
     href: '/dashboard/search/history',

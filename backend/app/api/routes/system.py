@@ -115,11 +115,6 @@ async def get_flow_operational_status(
     last_content = await db["ai_content_history"].find_one(sort=[("created_at", -1)])
     content_status = "completed" if last_content else "never_run"
 
-    # 4. Auto LeadFinder latest run
-    last_auto = await db["auto_leadfinder_history"].find_one(sort=[("created_at", -1)])
-    auto_status = (last_auto or {}).get("status", "never_run")
-    auto_failure = (last_auto or {}).get("error") or (last_auto or {}).get("error_message")
-
     return {
         "version": settings.VERSION,
         "checked_at": datetime.utcnow().isoformat() + "Z",
@@ -148,14 +143,6 @@ async def get_flow_operational_status(
                 "provider_label": "AI Content API",
                 "failure_reason": None,
                 "retry_path": "/dashboard/ai-content",
-            },
-            "auto-leadfinder": {
-                "last_run": _iso_or_none((last_auto or {}).get("created_at")),
-                "last_status": auto_status,
-                "provider_available": playwright_ready,
-                "provider_label": "APScheduler + Playwright",
-                "failure_reason": auto_failure,
-                "retry_path": "/dashboard/auto-leadfinder",
             },
         },
     }

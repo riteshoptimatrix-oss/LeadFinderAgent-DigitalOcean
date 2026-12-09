@@ -415,28 +415,6 @@ export default function UserDetailsModal({
                   <div className="p-3.5 rounded-xl border border-slate-200 bg-white flex items-center gap-3">
                     <div
                       className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
-                        user.auto_leadfinder_access
-                          ? 'bg-teal-50 text-teal-600 border border-teal-200'
-                          : 'bg-slate-100 text-slate-400'
-                      }`}
-                    >
-                      <Compass className="w-4 h-4" aria-hidden="true" />
-                    </div>
-                    <div className="min-w-0">
-                      <span className="text-[11px] text-slate-500 block">Auto LeadFinder</span>
-                      <span className="font-semibold text-slate-900 truncate block">
-                        {user.auto_leadfinder_access
-                          ? user.email?.toLowerCase() === 'kutchtourguide@gmail.com'
-                            ? 'Enabled (Travel Agency)'
-                            : `Enabled (${user.auto_leadfinder_keyword || 'Active'})`
-                          : 'Disabled'}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="p-3.5 rounded-xl border border-slate-200 bg-white flex items-center gap-3">
-                    <div
-                      className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
                         user.easyadserver_access
                           ? 'bg-emerald-50 text-emerald-600 border border-emerald-200'
                           : 'bg-slate-100 text-slate-400'

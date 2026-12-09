@@ -26,9 +26,6 @@ export interface AdminUserRecord {
   activity_window?: string;
   last_active_at?: string | null;
   timezone?: string | null;
-  auto_leadfinder_access?: boolean;
-  auto_leadfinder_keyword?: string;
-  auto_leadfinder_visibility?: string;
   easyadserver_access?: boolean;
   easyadserver_token?: string;
   email_automation_access?: boolean;

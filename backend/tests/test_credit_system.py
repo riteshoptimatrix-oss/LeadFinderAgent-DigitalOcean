@@ -16,7 +16,6 @@ from app.db.database import get_db
 from app.services.credit_service import (
     CREDITS_EXHAUSTED_HEADING,
     FEATURE_AI_CONTENT,
-    FEATURE_AUTO_LEADFINDER,
     FEATURE_EMAIL_AI_TEMPLATE,
     FEATURE_EMAIL_SEND,
     FEATURE_LEAD_SEARCH,
@@ -251,7 +250,6 @@ def _make_user(fake_db: _FakeDB, email: str = "user@test.com", credits: int = 50
             "total_credits_consumed": 0,
             "access_mode": "credits",
             "email_automation_access": True,
-            "auto_leadfinder_access": True,
         }
     )
     token = create_access_token(
@@ -304,8 +302,8 @@ async def test_feature_deductions_and_auto_lock_at_zero():
     r2 = await consume_credits(fake_db, user_id=str(uid), amount=5, feature_name=FEATURE_AI_CONTENT)
     assert r2["available_credits"] == 10
 
-    # 3. Auto LeadFinder: 10 credits -> reaches 0 -> auto-locks!
-    r3 = await consume_credits(fake_db, user_id=str(uid), amount=10, feature_name=FEATURE_AUTO_LEADFINDER)
+    # 3. Email AI Template: 10 credits (2x5) -> reaches 0 -> auto-locks!
+    r3 = await consume_credits(fake_db, user_id=str(uid), amount=10, feature_name=FEATURE_EMAIL_AI_TEMPLATE)
     assert r3["available_credits"] == 0
     assert r3["account_locked"] is True
 

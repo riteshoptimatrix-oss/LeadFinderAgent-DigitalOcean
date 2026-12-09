@@ -574,17 +574,6 @@ export default function LeadsFilterBar({
             <UserPlus className="w-3.5 h-3.5" />
             <span>Manual</span>
           </button>
-          <button
-            type="button"
-            onClick={() => onLeadSourceChange('auto')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${leadSource === 'auto'
-              ? 'bg-white text-teal-700 shadow-2xs'
-              : 'text-slate-600 hover:text-slate-900'
-              }`}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Auto LeadFinder</span>
-          </button>
         </div>
 
         {/* Sort & View Controls */}
@@ -930,7 +919,7 @@ export default function LeadsFilterBar({
           )}
           {leadSource !== 'all' && (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-teal-50 text-teal-700 border border-teal-200/70 rounded-lg text-xs font-semibold">
-              Source: {leadSource === 'auto' ? 'Auto LeadFinder' : 'Manually Added'}
+              Source: Manually Added
               <button
                 type="button"
                 onClick={() => onLeadSourceChange('all')}

@@ -414,19 +414,6 @@ export default function AdminUsersPage() {
     setIsEasyAdServerModalOpen(true);
   };
 
-  const handleToggleAutoLeadFinder = async (targetId: string) => {
-    setTogglingUserId(targetId);
-    try {
-      const res = await api.patch(`/admin/users/${targetId}/toggle-auto-leadfinder`);
-      toast.success(res.data?.message || 'Auto LeadFinder access updated!');
-      refetchUsers();
-    } catch (err: unknown) {
-      toast.error(getErrorMessage(err, 'Failed to update Auto LeadFinder access'));
-    } finally {
-      setTogglingUserId(null);
-    }
-  };
-
   const handleToggleEasyAdServer = async (
     targetId: string,
     targetUser: AdminUserRecord
@@ -1245,42 +1232,6 @@ export default function AdminUsersPage() {
                             onClick={(e) => e.stopPropagation()}
                           >
                             <div className="space-y-1.5 text-xs">
-                              {/* Auto LeadFinder Toggle */}
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 truncate">
-                                  <Compass
-                                    className={`w-3 h-3 shrink-0 ${
-                                      u.auto_leadfinder_access ? 'text-teal-600' : 'text-slate-400'
-                                    }`}
-                                    aria-hidden="true"
-                                  />
-                                  <span className="truncate">
-                                    {u.auto_leadfinder_access
-                                      ? u.email?.toLowerCase() === 'kutchtourguide@gmail.com'
-                                        ? 'Auto: Travel'
-                                        : u.auto_leadfinder_keyword || 'Auto LeadFinder'
-                                      : 'Auto LeadFinder'}
-                                  </span>
-                                </span>
-                                <button
-                                  type="button"
-                                  role="switch"
-                                  aria-checked={Boolean(u.auto_leadfinder_access)}
-                                  aria-label={`Toggle Auto LeadFinder for ${u.email}`}
-                                  disabled={togglingUserId === userId}
-                                  onClick={() => handleToggleAutoLeadFinder(userId)}
-                                  className={`relative inline-flex h-4 w-7 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30 disabled:opacity-50 ${
-                                    u.auto_leadfinder_access ? 'bg-teal-600' : 'bg-slate-200'
-                                  }`}
-                                >
-                                  <span
-                                    className={`pointer-events-none inline-block h-3 w-3 transform rounded-full bg-white shadow-2xs transition duration-200 ${
-                                      u.auto_leadfinder_access ? 'translate-x-3' : 'translate-x-0'
-                                    }`}
-                                  />
-                                </button>
-                              </div>
-
                               {/* EasyAdServer Toggle + Key */}
                               <div className="flex items-center justify-between gap-2">
                                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 truncate">
@@ -1672,20 +1623,6 @@ export default function AdminUsersPage() {
                     className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-xs"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <button
-                      type="button"
-                      disabled={togglingUserId === userId}
-                      onClick={() => handleToggleAutoLeadFinder(userId)}
-                      className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                        u.auto_leadfinder_access
-                          ? 'bg-teal-50 border-teal-200 text-teal-800'
-                          : 'bg-slate-50 border-slate-200 text-slate-500'
-                      }`}
-                    >
-                      <Compass className="w-3 h-3" aria-hidden="true" />
-                      <span>Auto: {u.auto_leadfinder_access ? 'On' : 'Off'}</span>
-                    </button>
-
                     <button
                       type="button"
                       disabled={togglingUserId === userId}

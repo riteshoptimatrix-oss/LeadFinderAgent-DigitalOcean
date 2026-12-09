@@ -559,9 +559,6 @@ async def create_user(
         "tenant_id": target_tid,
         "workspace_id": target_tid,
         "timezone": normalized_tz,
-        "auto_leadfinder_access": bool(payload.auto_leadfinder_access) if payload.auto_leadfinder_access is not None else is_new_trial_active,
-        "auto_leadfinder_keyword": "Travel Agency" if email_clean == "kutchtourguide@gmail.com" else (payload.auto_leadfinder_keyword.strip() if payload.auto_leadfinder_keyword else None),
-        "auto_leadfinder_visibility": (payload.auto_leadfinder_visibility or "visible").strip().lower(),
         "easyadserver_access": bool(payload.easyadserver_access) if payload.easyadserver_access is not None else is_new_trial_active,
         "easyadserver_token": payload.easyadserver_token.strip() if payload.easyadserver_token else None,
         "email_automation_access": bool(payload.email_automation_access) if payload.email_automation_access is not None else is_new_trial_active,
@@ -740,8 +737,6 @@ async def update_user(
         new_status=new_status_str,
     )
 
-    if payload.auto_leadfinder_access is not None:
-        update_fields["auto_leadfinder_access"] = bool(payload.auto_leadfinder_access)
     if payload.easyadserver_access is not None:
         update_fields["easyadserver_access"] = bool(payload.easyadserver_access)
     if payload.easyadserver_token is not None:
@@ -752,13 +747,6 @@ async def update_user(
         update_fields["whatsapp_automation_access"] = bool(payload.whatsapp_automation_access)
 
     effective_user_email = (update_fields.get("email") or existing_user.get("email", "")).strip().lower()
-    if effective_user_email == "kutchtourguide@gmail.com":
-        update_fields["auto_leadfinder_keyword"] = "Travel Agency"
-    elif payload.auto_leadfinder_keyword is not None:
-        update_fields["auto_leadfinder_keyword"] = payload.auto_leadfinder_keyword.strip() if payload.auto_leadfinder_keyword else None
-
-    if payload.auto_leadfinder_visibility is not None:
-        update_fields["auto_leadfinder_visibility"] = str(payload.auto_leadfinder_visibility).strip().lower()
 
     if payload.password and payload.password.strip():
         update_fields["hashed_password"] = security.get_password_hash(payload.password.strip())
@@ -777,20 +765,6 @@ async def update_user(
 
     if payload.easyadserver_access is False:
         await _cleanup_eas_for_user(raw_db, user_id=str(existing_user["_id"]), user_email=effective_user_email)
-
-    if payload.auto_leadfinder_access is not None and effective_user_email:
-        new_acc = bool(payload.auto_leadfinder_access)
-        await raw_db["auto_leadfinder_settings"].update_one(
-            {"user_email": {"$regex": f"^{re.escape(effective_user_email)}$", "$options": "i"}},
-            {
-                "$set": {
-                    "is_active": new_acc,
-                    "auto_leadfinder_access": new_acc,
-                    "updated_at": now_utc,
-                }
-            },
-            upsert=True,
-        )
 
     ip_address = request.client.host if request.client else "Unknown"
     uid_str = str(existing_user["_id"])
@@ -1028,93 +1002,10 @@ async def update_user_status(
     })
 
 
-@router.patch("/{user_id}/toggle-auto-leadfinder")
-async def toggle_auto_leadfinder_access(
-    user_id: str,
-    request: Request,
-    current_admin: UserInDB = Depends(require_admin),
-    db: AsyncIOMotorDatabase = Depends(get_db),
-) -> Any:
-    """Instant 1-click toggle for Auto LeadFinder access (tenant isolated)."""
-    raw_db = _resolve_raw_db(db)
-    existing_user = await raw_db["users"].find_one(build_user_id_query(user_id))
-    if not existing_user:
-        raise HTTPException(status_code=404, detail="User not found")
-
-    await assert_can_manage_target_user(current_admin, existing_user)
-
-    new_state = not existing_user.get("auto_leadfinder_access", False)
-    u_email = (existing_user.get("email") or "").strip().lower()
-    is_kutch = u_email == "kutchtourguide@gmail.com"
-    now_utc = datetime.now(timezone.utc)
-
-    update_doc: Dict[str, Any] = {
-        "auto_leadfinder_access": new_state,
-        "updated_at": now_utc,
-    }
-
-    if is_kutch:
-        update_doc["auto_leadfinder_keyword"] = "Travel Agency"
-    elif new_state and not existing_user.get("auto_leadfinder_keyword"):
-        update_doc["auto_leadfinder_keyword"] = ""
-
-    if new_state and not existing_user.get("auto_leadfinder_visibility"):
-        update_doc["auto_leadfinder_visibility"] = "visible"
-
-    await raw_db["users"].update_one({"_id": existing_user["_id"]}, {"$set": update_doc})
-
-    if u_email:
-        await raw_db["auto_leadfinder_settings"].update_one(
-            {"user_email": {"$regex": f"^{re.escape(u_email)}$", "$options": "i"}},
-            {
-                "$set": {
-                    "is_active": new_state,
-                    "auto_leadfinder_access": new_state,
-                    "updated_at": now_utc,
-                }
-            },
-            upsert=True,
-        )
-
-    uid_str = str(existing_user["_id"])
-    target_tid = resolve_user_tenant_id(existing_user)
-    await log_audit_action(
-        action="ADMIN_TOGGLE_AUTO_LEADFINDER",
-        user_id=uid_str,
-        user_email=existing_user.get("email"),
-        tenant_id=target_tid,
-        actor_id=str(current_admin.id),
-        actor_email=current_admin.email,
-        target_user_id=uid_str,
-        target_email=existing_user.get("email"),
-        resource="users",
-        resource_id=uid_str,
-        ip_address=request.client.host if request.client else "Unknown",
-        details={
-            "admin_id": str(current_admin.id),
-            "admin_email": current_admin.email,
-            "new_auto_leadfinder_access": new_state,
-            "tenant_id": target_tid,
-        },
-        db=raw_db,
-    )
-
-    return {
-        "success": True,
-        "auto_leadfinder_access": new_state,
-        "message": f"Auto LeadFinder access {'enabled' if new_state else 'disabled'} for {existing_user.get('email')}",
-    }
-
-
 async def _cleanup_eas_for_user(raw_db: Any, user_id: str, user_email: str) -> None:
-    """Deactivate EasyAdServer schedules, APScheduler jobs, and Auto LeadFinder EAS flags for a user."""
+    """Deactivate EasyAdServer schedules and APScheduler jobs for a user."""
     try:
         await raw_db["eas_schedules"].delete_many({"user_id": user_id})
-        if user_email:
-            await raw_db["auto_leadfinder_settings"].update_many(
-                {"user_email": {"$regex": f"^{re.escape(user_email)}$", "$options": "i"}},
-                {"$set": {"auto_send_eas": False, "auto_send_eas_mode": "disabled"}},
-            )
         from app.api.routes.easyadserver import remove_eas_jobs
         from app.main import scheduler
 

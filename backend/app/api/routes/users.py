@@ -223,7 +223,6 @@ async def delete_user_account(
     await db["user_settings"].delete_many({"user_id": user_id})
     await db["email_ai_smtp"].delete_many({"user_id": user_id})
     await db["whatsapp_ai_config"].delete_many({"user_id": user_id})
-    await db["auto_leadfinder_settings"].delete_many({"user_id": user_id})
     await db["users"].delete_one({"_id": ObjectId(user_id)})
     
     return {"message": "Account and associated personal credentials deleted successfully."}

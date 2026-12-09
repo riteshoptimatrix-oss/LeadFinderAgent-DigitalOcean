@@ -10,12 +10,10 @@ from pymongo import ReturnDocument
 from app.core.datetime_utils import format_utc_iso
 from app.services.credit_service import (
     CREDIT_COST_AI_CONTENT,
-    CREDIT_COST_AUTO_LEADFINDER,
     CREDIT_COST_EMAIL_AI_TEMPLATE,
     CREDIT_COST_EMAIL_SEND_PER_EMAIL,
     CREDIT_COST_LEAD_SEARCH_PER_LEAD,
     FEATURE_AI_CONTENT,
-    FEATURE_AUTO_LEADFINDER,
     FEATURE_EMAIL_AI_TEMPLATE,
     FEATURE_EMAIL_SEND,
     FEATURE_LEAD_SEARCH,
@@ -75,15 +73,6 @@ DEFAULT_CREDIT_PRICING_RULES: List[Dict[str, Any]] = [
         "feature_description": "Generate or edit an AI email template in Email AI.",
         "credit_unit": "Per Generation",
         "credit_cost": CREDIT_COST_EMAIL_AI_TEMPLATE,
-        "status": STATUS_ACTIVE,
-        "is_system_feature": True,
-    },
-    {
-        "feature_key": FEATURE_AUTO_LEADFINDER,
-        "feature_name": "Scheduled Auto LeadFinder – 1 Execution",
-        "feature_description": "Execute 1 automated or manual Auto LeadFinder pipeline run.",
-        "credit_unit": "Per Execution",
-        "credit_cost": CREDIT_COST_AUTO_LEADFINDER,
         "status": STATUS_ACTIVE,
         "is_system_feature": True,
     },

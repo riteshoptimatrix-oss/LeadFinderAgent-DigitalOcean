@@ -471,19 +471,12 @@ async def lifespan(app: FastAPI):
     scheduler.start()
     logger.info("APScheduler started.")
 
-    # Synchronize all active user schedules (Auto LeadFinder, EAS auto-send, and silent Bulk Analysis) from DB
+    # Synchronize all active user schedules (EAS auto-send and silent Bulk Analysis) from DB
     try:
         from app.services.scheduled_tasks_service import sync_all_schedules_from_db
         await sync_all_schedules_from_db(scheduler)
     except Exception as sync_err:
         logger.error(f"Failed to initiate schedule sync from DB: {sync_err}")
-
-    if db is not None:
-        try:
-            from app.services.auto_leadfinder_service import resume_interrupted_auto_leadfinder_runs
-            await resume_interrupted_auto_leadfinder_runs(db)
-        except Exception as resume_err:
-            logger.error(f"Failed to resume interrupted Auto LeadFinder runs: {resume_err}")
 
     # Register signal handlers for graceful shutdown
     loop = asyncio.get_event_loop()
@@ -617,7 +610,7 @@ app.include_router(admin_users.router, prefix="/api/admin/users", tags=["admin-u
 app.include_router(admin_activity.router, prefix=f"{app_settings.API_V1_STR}/admin", tags=["admin"])
 app.include_router(admin_credit_control.router, prefix=f"{app_settings.API_V1_STR}/admin/credit-control", tags=["admin-credit-control"])
 app.include_router(admin_credit_control.router, prefix="/api/admin/credit-control", tags=["admin-credit-control"])
-from app.api.routes import crm, whatsapp_ai, email_ai, email_ai_analytics, ai_content, auto_leadfinder, easyadserver, media as media_routes
+from app.api.routes import crm, whatsapp_ai, email_ai, email_ai_analytics, ai_content, easyadserver, media as media_routes
 app.include_router(crm.router, prefix=f"{app_settings.API_V1_STR}/crm", tags=["crm"])
 app.include_router(whatsapp_ai.router, prefix=f"{app_settings.API_V1_STR}/whatsapp-ai", tags=["whatsapp-ai"])
 app.include_router(email_ai.router, prefix=f"{app_settings.API_V1_STR}/email-ai", tags=["email-ai"])
@@ -625,8 +618,6 @@ app.include_router(email_ai_analytics.router, prefix=f"{app_settings.API_V1_STR}
 app.include_router(media_routes.router, prefix=f"{app_settings.API_V1_STR}/media", tags=["media"])
 app.include_router(ai_content.router, prefix=f"{app_settings.API_V1_STR}/ai-content", tags=["ai-content"])
 app.include_router(ai_content.router, prefix="/api/ai-content", tags=["ai-content"])
-app.include_router(auto_leadfinder.router, prefix=f"{app_settings.API_V1_STR}/auto-leadfinder", tags=["auto-leadfinder"])
-app.include_router(auto_leadfinder.router, prefix="/api/auto-leadfinder", tags=["auto-leadfinder"])
 app.include_router(easyadserver.router, prefix=f"{app_settings.API_V1_STR}/easyadserver", tags=["easyadserver"])
 app.include_router(easyadserver.router, prefix="/api/easyadserver", tags=["easyadserver"])
 from app.services.supervisor.dashboard import router as supervisor_router

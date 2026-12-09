@@ -89,25 +89,6 @@ const FEATURES: GuideFeature[] = [
       'Paginated FastAPI + MongoDB queries with React Query caching, duplicate detection, and background AI website analysis workers.',
   },
   {
-    id: 'auto',
-    name: 'Auto LeadFinder',
-    tagline: 'Let LeadFinder collect fresh leads automatically.',
-    route: '/dashboard/auto-leadfinder',
-    whereToFind: 'Sidebar → Auto LeadFinder',
-    badge: 'Permission-based',
-    icon: Compass,
-    steps: [
-      'Open Auto LeadFinder from the sidebar.',
-      'Choose your target business keywords and locations.',
-      'Turn on the schedule so it runs automatically in the background.',
-      'Check the Leads page anytime to see newly added prospects.',
-    ],
-    outcome: 'A steady stream of fresh leads added without manual searching.',
-    benefit: 'Keeps your sales pipeline full while you focus on closing deals.',
-    behindTheScenes:
-      'Uses APScheduler and background FastAPI tasks to run recurring discovery jobs and tag saved records automatically.',
-  },
-  {
     id: 'email',
     name: 'Email AI Agent',
     tagline: 'Connect your email and send outreach campaigns.',

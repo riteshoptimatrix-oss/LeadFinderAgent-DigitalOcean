@@ -190,7 +190,6 @@ def test_registration_assigns_7_day_trial_and_login_does_not_reset():
     assert reg_data["trial_status"] == "trial_active"
     assert reg_data["is_trial_used"] is True
     assert reg_data["is_account_locked"] is False
-    assert reg_data["auto_leadfinder_access"] is True
     assert reg_data["email_automation_access"] is True
     assert reg_data["whatsapp_automation_access"] is True
 

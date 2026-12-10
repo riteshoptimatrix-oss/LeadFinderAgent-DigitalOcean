@@ -1,24 +1,33 @@
 'use client';
 
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useSyncExternalStore, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Country, State } from 'country-state-city';
+import { toast } from 'sonner';
 import {
   LayoutDashboard,
   Settings2,
   CalendarClock,
-  Sparkles,
-  MapPin,
   ShieldAlert,
+  Loader2,
 } from 'lucide-react';
 import api from '@/src/lib/axios';
 import { isWorkspaceAdminRole } from '@/src/components/admin/userMeta';
 import { PageHeader } from '@/src/components/common/PageHeader';
 import SearchScrapingPreferences, {
   DEFAULT_CRON_CONFIG,
+  EMPTY_CRON_CONFIG,
   type CronScrapingConfig,
+  type SelectedLocationPayload,
 } from '@/src/components/cron-leadfinder/SearchScrapingPreferences';
 import CronOverview from '@/src/components/cron-leadfinder/CronOverview';
+import DiscoveredAreasPanel, {
+  type DiscoveredAreasData,
+} from '@/src/components/cron-leadfinder/DiscoveredAreasPanel';
+import ScheduledTaskMonitor, {
+  type CronMonitorData,
+} from '@/src/components/cron-leadfinder/ScheduledTaskMonitor';
 import { cn } from '@/src/lib/utils';
 
 type Tab = 'overview' | 'configuration' | 'scheduled';
@@ -32,9 +41,9 @@ const TABS = [
   },
   {
     id: 'configuration',
-    label: 'Configuration & Scraping Activity',
+    label: 'Configuration',
     icon: Settings2,
-    desc: 'Target areas, scraping settings, and live activity logs',
+    desc: 'Target location, niche, daily quota, and schedule settings',
   },
   {
     id: 'scheduled',
@@ -44,14 +53,65 @@ const TABS = [
   },
 ] as const;
 
+const STORAGE_KEY = 'cron_leadfinder_config_v1';
+const STORAGE_EVENT = 'cron-leadfinder-config-change';
+
+let cachedRawConfig: string | null | undefined;
+let cachedParsedConfig: CronScrapingConfig = DEFAULT_CRON_CONFIG;
+
+function subscribeConfigStore(callback: () => void) {
+  window.addEventListener('storage', callback);
+  window.addEventListener(STORAGE_EVENT, callback);
+  return () => {
+    window.removeEventListener('storage', callback);
+    window.removeEventListener(STORAGE_EVENT, callback);
+  };
+}
+
+function getConfigSnapshot(): CronScrapingConfig {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw !== cachedRawConfig) {
+      cachedRawConfig = raw;
+      cachedParsedConfig = raw
+        ? { ...DEFAULT_CRON_CONFIG, ...(JSON.parse(raw) as Partial<CronScrapingConfig>) }
+        : DEFAULT_CRON_CONFIG;
+    }
+  } catch {
+    cachedParsedConfig = DEFAULT_CRON_CONFIG;
+  }
+  return cachedParsedConfig;
+}
+
+function getServerConfigSnapshot(): CronScrapingConfig {
+  return DEFAULT_CRON_CONFIG;
+}
+
+function writeConfigToStorage(next: CronScrapingConfig) {
+  try {
+    const serialized = JSON.stringify(next);
+    localStorage.setItem(STORAGE_KEY, serialized);
+    cachedRawConfig = serialized;
+    cachedParsedConfig = next;
+    window.dispatchEvent(new Event(STORAGE_EVENT));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export default function CronLeadFinderPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<Tab>('overview');
-  const [config, setConfig] = useState<CronScrapingConfig>(DEFAULT_CRON_CONFIG);
-  const [isActive, setIsActive] = useState(false);
-  const [todayCollected, setTodayCollected] = useState(0);
-  const [lifetimeLeads, setLifetimeLeads] = useState(0);
-  const [areasDiscovered] = useState(0);
+  const storedConfig = useSyncExternalStore(
+    subscribeConfigStore,
+    getConfigSnapshot,
+    getServerConfigSnapshot
+  );
+  const [isBusyAction, setIsBusyAction] = useState(false);
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [discoveringCity, setDiscoveringCity] = useState<string>('');
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
 
   // Verify user-wise access permission
   const { data: userProfile, isLoading: isProfileLoading } = useQuery({
@@ -77,18 +137,243 @@ export default function CronLeadFinderPage() {
 
   const hasAccess = isAdmin || userProfile?.cron_leadfinder_access === true;
 
-  // Real-time progress tick while schedule is Active (frontend-only preview)
-  useEffect(() => {
-    if (!isActive) return;
-    const timer = setInterval(() => {
-      setTodayCollected((prev) => {
-        if (prev >= config.dailyLimit) return prev;
-        setLifetimeLeads((lt) => lt + 1);
-        return prev + 1;
+  // Live monitor & backend config query
+  const {
+    data: monitorData,
+    isLoading: isMonitorLoading,
+    refetch: refetchMonitor,
+  } = useQuery<(CronMonitorData & { config?: Record<string, unknown> | null }) | null>({
+    queryKey: ['cron-leadfinder-monitor', userProfile?.id || userProfile?.email],
+    queryFn: async () => {
+      try {
+        const res = await api.get('/cron-leadfinder/monitor');
+        return res.data?.data ?? null;
+      } catch {
+        return null;
+      }
+    },
+    enabled: Boolean(userProfile && hasAccess),
+    retry: false,
+    refetchInterval: (query) => (query.state.data?.is_running ? 2000 : 15000),
+  });
+
+  const config: CronScrapingConfig = useMemo(() => {
+    const remote = monitorData?.config;
+    if (!remote) return storedConfig;
+    return {
+      countryCode: String(remote.country_code || storedConfig.countryCode || ''),
+      stateCode: String(remote.state_code || storedConfig.stateCode || ''),
+      city: String(remote.city || storedConfig.city || ''),
+      keyword:
+        Array.isArray(remote.keywords) && remote.keywords.length > 0
+          ? remote.keywords.join(', ')
+          : String(remote.keyword || storedConfig.keyword || ''),
+      targetCap: String(remote.target_cap || storedConfig.targetCap || 'ALL'),
+      dailyLimit: Number(remote.daily_limit || storedConfig.dailyLimit || 500),
+      hour: String(remote.hour || storedConfig.hour || '12'),
+      minute: String(remote.minute || storedConfig.minute || '05'),
+      period: (String(remote.period || storedConfig.period || 'AM').toUpperCase() === 'PM'
+        ? 'PM'
+        : 'AM') as 'AM' | 'PM',
+      timezone: String(remote.timezone || storedConfig.timezone || 'Asia/Kolkata (IST)'),
+      selectedAreas: Array.isArray(remote.selected_areas)
+        ? (remote.selected_areas as string[])
+        : null,
+    };
+  }, [monitorData?.config, storedConfig]);
+
+  const isActive = Boolean(monitorData?.is_active);
+  const isRunning = Boolean(monitorData?.is_running);
+
+  const persistConfigToBackend = useCallback(
+    async (next: CronScrapingConfig, nextIsActive?: boolean) => {
+      writeConfigToStorage(next);
+      const countryObj = Country.getCountryByCode(next.countryCode);
+      const stateObj = State.getStateByCodeAndCountry(next.stateCode, next.countryCode);
+      await api.put('/cron-leadfinder/config', {
+        country_code: next.countryCode,
+        country: countryObj?.name || next.countryCode,
+        state_code: next.stateCode,
+        state: stateObj?.name || next.stateCode,
+        city: next.city,
+        keyword: next.keyword,
+        target_cap: next.targetCap || 'ALL',
+        daily_limit: next.dailyLimit || 500,
+        hour: next.hour,
+        minute: next.minute,
+        period: next.period,
+        timezone: next.timezone,
+        selected_areas: next.selectedAreas ?? null,
+        is_active: nextIsActive ?? isActive,
       });
-    }, 2000);
-    return () => clearInterval(timer);
-  }, [isActive, config.dailyLimit]);
+      await refetchMonitor();
+    },
+    [isActive, refetchMonitor]
+  );
+
+  const handleSaveConfig = async (next: CronScrapingConfig) => {
+    try {
+      await persistConfigToBackend(next);
+    } catch {
+      toast.error('Saved locally, but failed to sync configuration to server.');
+    }
+  };
+
+  const handleResetConfig = async () => {
+    writeConfigToStorage(EMPTY_CRON_CONFIG);
+    setActiveJobId(null);
+    setDiscoveryError(null);
+    queryClient.setQueryData(
+      ['cron-leadfinder-areas', userProfile?.id || userProfile?.email],
+      null
+    );
+    try {
+      await api.delete('/cron-leadfinder/areas');
+      await persistConfigToBackend(EMPTY_CRON_CONFIG, false);
+    } catch {
+      // Ignore if none stored
+    }
+  };
+
+  const handleToggleSchedule = async () => {
+    setIsBusyAction(true);
+    try {
+      await persistConfigToBackend(config, !isActive);
+      toast.success(!isActive ? 'Daily Auto LeadFinder enabled.' : 'Daily Auto LeadFinder paused.');
+    } catch {
+      toast.error('Failed to update schedule status.');
+    } finally {
+      setIsBusyAction(false);
+    }
+  };
+
+  const handleRunNow = async () => {
+    setIsBusyAction(true);
+    try {
+      await persistConfigToBackend(config);
+      await api.post('/cron-leadfinder/run');
+      toast.success('Area-wise Auto LeadFinder started!');
+      await refetchMonitor();
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { detail?: string } }; message?: string })?.response?.data
+          ?.detail || 'Failed to start Auto LeadFinder.';
+      toast.error(msg);
+    } finally {
+      setIsBusyAction(false);
+    }
+  };
+
+  const handleStopNow = async () => {
+    setIsBusyAction(true);
+    try {
+      await api.post('/cron-leadfinder/stop');
+      toast.success('Stop requested for Auto LeadFinder.');
+      await refetchMonitor();
+    } catch {
+      toast.error('Failed to stop Auto LeadFinder.');
+    } finally {
+      setIsBusyAction(false);
+    }
+  };
+
+  // Fetch user's stored discovered areas
+  const { data: areasData, isLoading: isAreasLoading } = useQuery<DiscoveredAreasData | null>({
+    queryKey: ['cron-leadfinder-areas', userProfile?.id || userProfile?.email],
+    queryFn: async () => {
+      try {
+        const res = await api.get('/cron-leadfinder/areas');
+        return res.data?.data ?? null;
+      } catch {
+        return null;
+      }
+    },
+    enabled: Boolean(userProfile && hasAccess),
+    staleTime: 30_000,
+  });
+
+  const triggerAreaDiscovery = useCallback(async (location: SelectedLocationPayload) => {
+    if (!location.city.trim()) return;
+    setDiscoveryError(null);
+    setDiscoveringCity(location.city);
+    try {
+      const res = await api.post('/cron-leadfinder/discover-areas', location);
+      const jobId = res.data?.job_id;
+      if (!jobId) {
+        throw new Error('Failed to start area discovery job.');
+      }
+      setActiveJobId(jobId);
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { detail?: string } }; message?: string })?.response?.data
+          ?.detail ||
+        (err as { message?: string })?.message ||
+        'Failed to start area discovery.';
+      setDiscoveryError(msg);
+      setActiveJobId(null);
+      toast.error(msg);
+    }
+  }, []);
+
+  const handleRetryDiscovery = useCallback(() => {
+    const countryObj = Country.getCountryByCode(config.countryCode);
+    const stateObj = State.getStateByCodeAndCountry(config.stateCode, config.countryCode);
+    const city = areasData?.city || config.city;
+    if (!city) return;
+    triggerAreaDiscovery({
+      country: areasData?.country || countryObj?.name || config.countryCode,
+      country_code: areasData?.country_code || config.countryCode,
+      state: areasData?.state || stateObj?.name || config.stateCode,
+      state_code: areasData?.state_code || config.stateCode,
+      city,
+    });
+  }, [areasData, config.countryCode, config.stateCode, config.city, triggerAreaDiscovery]);
+
+  // Poll active area discovery job until completion
+  useEffect(() => {
+    if (!activeJobId) return;
+    let cancelled = false;
+
+    const poll = async () => {
+      try {
+        const res = await api.get(`/cron-leadfinder/discover-areas/${activeJobId}`);
+        if (cancelled) return;
+        const jobStatus = res.data?.status;
+        if (jobStatus === 'completed') {
+          const result = res.data?.data as DiscoveredAreasData | null;
+          setActiveJobId(null);
+          setDiscoveryError(null);
+          if (result) {
+            queryClient.setQueryData(
+              ['cron-leadfinder-areas', userProfile?.id || userProfile?.email],
+              result
+            );
+            toast.success(
+              `Discovered ${result.total_areas || result.areas.length} areas for ${result.city}.`
+            );
+          }
+        } else if (jobStatus === 'failed') {
+          const errMsg = res.data?.error || 'Area discovery failed.';
+          setActiveJobId(null);
+          setDiscoveryError(errMsg);
+          toast.error(errMsg);
+        }
+      } catch {
+        if (!cancelled) {
+          setActiveJobId(null);
+          setDiscoveryError('Lost connection while checking area discovery status.');
+        }
+      }
+    };
+
+    const interval = setInterval(poll, 2500);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [activeJobId, queryClient, userProfile?.id, userProfile?.email]);
+
+  const areasDiscovered = areasData?.areas?.length ?? 0;
 
   const activeTabMeta = useMemo(
     () => TABS.find((t) => t.id === activeTab) || TABS[0],
@@ -96,7 +381,16 @@ export default function CronLeadFinderPage() {
   );
   const ActiveTabIcon = activeTabMeta.icon;
 
-  if (!isProfileLoading && userProfile && !hasAccess) {
+  if (isProfileLoading) {
+    return (
+      <div className="w-full flex flex-col items-center justify-center py-24 px-4 bg-white border border-slate-200/70 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+        <Loader2 className="w-7 h-7 text-blue-600 animate-spin mb-3" />
+        <p className="text-xs font-medium text-slate-500">Verifying access permissions...</p>
+      </div>
+    );
+  }
+
+  if (!userProfile || !hasAccess) {
     return (
       <div className="w-full flex flex-col items-center justify-center py-24 px-4 text-center bg-white border border-slate-200/70 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
         <div className="w-14 h-14 rounded-2xl bg-sky-50 border border-sky-200/80 flex items-center justify-center text-sky-600 mb-4 shadow-2xs">
@@ -125,24 +419,6 @@ export default function CronLeadFinderPage() {
         ]}
         title="Cron LeadFinder"
         description="Automated area-wise lead discovery on a recurring schedule."
-        action={
-          <span
-            className={cn(
-              'inline-flex items-center gap-2 px-3.5 py-2 rounded-full border text-xs font-semibold',
-              isActive
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                : 'bg-amber-50 border-amber-200 text-amber-800'
-            )}
-          >
-            <span
-              className={cn(
-                'w-2 h-2 rounded-full animate-pulse',
-                isActive ? 'bg-emerald-500' : 'bg-amber-500'
-              )}
-            />
-            <span>{isActive ? 'Schedule Active' : 'Paused'}</span>
-          </span>
-        }
       />
 
       {/* Navigation Tabs */}
@@ -179,76 +455,45 @@ export default function CronLeadFinderPage() {
       {activeTab === 'overview' ? (
         <CronOverview
           config={config}
-          todayCollected={todayCollected}
-          lifetimeLeads={lifetimeLeads}
+          todayCollected={monitorData?.today_collected ?? 0}
+          lifetimeLeads={monitorData?.lifetime_leads ?? 0}
           areasDiscovered={areasDiscovered}
-          isActive={isActive}
-          onToggleActive={() => setIsActive((prev) => !prev)}
+          isActive={isRunning || isActive}
+          onToggleActive={isRunning ? handleStopNow : handleRunNow}
           onGoToConfig={() => setActiveTab('configuration')}
         />
       ) : activeTab === 'configuration' ? (
-        <SearchScrapingPreferences
-          config={config}
-          onSaveConfig={(next) => {
-            setConfig(next);
-          }}
-        />
+        <div className="space-y-5">
+          <SearchScrapingPreferences
+            config={config}
+            onSaveConfig={handleSaveConfig}
+            onResetConfig={handleResetConfig}
+            onCitySelected={triggerAreaDiscovery}
+          />
+          <DiscoveredAreasPanel
+            data={areasData ?? null}
+            isLoadingInitial={isAreasLoading}
+            isDiscovering={Boolean(activeJobId)}
+            discoveringCity={discoveringCity}
+            error={discoveryError}
+            onRetry={handleRetryDiscovery}
+            selectedAreas={config.selectedAreas ?? null}
+            onSelectionChange={(nextAreas) =>
+              handleSaveConfig({ ...config, selectedAreas: nextAreas })
+            }
+          />
+        </div>
       ) : (
-        <div className="w-full bg-white border border-slate-200/70 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden flex flex-col">
-          <div className="px-6 py-4 bg-gradient-to-br from-blue-50/90 via-indigo-50/50 to-white border-b border-slate-100 flex items-center gap-3.5">
-            <div className="w-10 h-10 rounded-full bg-white border border-blue-100 shadow-xs flex items-center justify-center text-blue-600 shrink-0">
-              <ActiveTabIcon className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 className="text-[15px] font-bold text-slate-900 leading-tight">
-                {activeTabMeta.label}
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">{activeTabMeta.desc}</p>
-            </div>
-          </div>
-
-          <div className="p-6 flex-1 flex flex-col">
-            <TabPlaceholder
-              title="Scheduled Task & Monitor"
-              message="This Automatic Area Wise LeadFinder is coming soon"
-              subtitle="Track recurring cron schedules, execution status, and task logs."
-            />
-          </div>
-        </div>
+        <ScheduledTaskMonitor
+          monitor={monitorData ?? null}
+          isLoading={isMonitorLoading}
+          isBusyAction={isBusyAction}
+          onToggleSchedule={handleToggleSchedule}
+          onRunNow={handleRunNow}
+          onStopNow={handleStopNow}
+          onRefresh={() => refetchMonitor()}
+        />
       )}
-    </div>
-  );
-}
-
-function TabPlaceholder({
-  title,
-  message,
-  subtitle,
-}: {
-  title: string;
-  message: string;
-  subtitle: string;
-}) {
-  return (
-    <div className="w-full flex flex-col items-center justify-center py-16 px-6 text-center">
-      <div className="relative mb-5">
-        <div className="w-14 h-14 rounded-2xl bg-sky-50 border border-sky-200/80 flex items-center justify-center text-sky-600 shadow-2xs">
-          <CalendarClock className="w-7 h-7" />
-        </div>
-        <div className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 shadow-xs">
-          <MapPin className="w-3 h-3" />
-        </div>
-      </div>
-
-      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 border border-amber-200/80 text-[11px] font-semibold text-amber-700 mb-3">
-        <Sparkles className="w-3 h-3" />
-        {title} — Coming Soon
-      </span>
-
-      <h3 className="text-lg font-bold text-slate-900 mb-1.5">{message}</h3>
-      <p className="text-xs text-slate-500 max-w-md leading-relaxed">
-        {subtitle}
-      </p>
     </div>
   );
 }

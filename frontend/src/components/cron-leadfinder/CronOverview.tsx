@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from 'react';
 import Link from 'next/link';
-import { HelpCircle } from 'lucide-react';
+import { HelpCircle, Play, Square } from 'lucide-react';
 import type { CronScrapingConfig } from './SearchScrapingPreferences';
 import { cn } from '@/src/lib/utils';
 
@@ -32,6 +32,10 @@ export default function CronOverview({
   const remaining = Math.max(0, dailyLimit - clampedCollected);
   const progressPercent = dailyLimit > 0 ? Math.round((clampedCollected / dailyLimit) * 100) : 0;
 
+  const tzIana = useMemo(() => {
+    return config.timezone.split(' ')[0] || 'UTC';
+  }, [config.timezone]);
+
   const tzAbbr = useMemo(() => {
     const match = config.timezone.match(/\(([^)]+)\)/);
     return match ? match[1] : config.timezone;
@@ -39,13 +43,47 @@ export default function CronOverview({
 
   const nextRunLabel = useMemo(() => {
     const now = new Date();
-    const tomorrow = new Date(now);
-    tomorrow.setDate(now.getDate() + 1);
-    const yyyy = tomorrow.getFullYear();
-    const mm = String(tomorrow.getMonth() + 1).padStart(2, '0');
-    const dd = String(tomorrow.getDate()).padStart(2, '0');
-    return `${yyyy}-${mm}-${dd} ${config.hour}:${config.minute} ${config.period} ${tzAbbr}`;
-  }, [config.hour, config.minute, config.period, tzAbbr]);
+    let year = now.getFullYear();
+    let month = now.getMonth() + 1;
+    let day = now.getDate();
+    let curHour = now.getHours();
+    let curMinute = now.getMinutes();
+
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: tzIana,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).formatToParts(now);
+      const getPart = (type: string) =>
+        Number(parts.find((p) => p.type === type)?.value ?? 0);
+      year = getPart('year') || year;
+      month = getPart('month') || month;
+      day = getPart('day') || day;
+      curHour = getPart('hour') % 24;
+      curMinute = getPart('minute');
+    } catch {
+      // Fallback to local clock if timezone is invalid
+    }
+
+    const rawHour = Number(config.hour) % 12;
+    const targetHour = config.period === 'PM' ? rawHour + 12 : rawHour;
+    const targetMinute = Number(config.minute);
+
+    const hasPassedToday =
+      curHour > targetHour || (curHour === targetHour && curMinute >= targetMinute);
+
+    const runDate = new Date(Date.UTC(year, month - 1, day + (hasPassedToday ? 1 : 0)));
+    const yyyy = runDate.getUTCFullYear();
+    const mm = String(runDate.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(runDate.getUTCDate()).padStart(2, '0');
+    const timeStr = `${yyyy}-${mm}-${dd} ${config.hour}:${config.minute} ${config.period} ${tzAbbr}`;
+    return isActive ? `Next: ${timeStr}` : `Paused · ${timeStr}`;
+  }, [config.hour, config.minute, config.period, tzAbbr, tzIana, isActive]);
 
   return (
     <div className="w-full space-y-4">
@@ -103,12 +141,7 @@ export default function CronOverview({
         </div>
 
         {/* 4. Schedule Status */}
-        <button
-          type="button"
-          onClick={onToggleActive}
-          title="Click to toggle schedule status"
-          className="text-left bg-white border border-slate-200/80 hover:border-slate-300 rounded-xl p-4 shadow-[0_2px_12px_rgba(15,23,42,0.02)] flex flex-col justify-between gap-2 transition-colors cursor-pointer"
-        >
+        <div className="bg-white border border-slate-200/80 rounded-xl p-4 shadow-[0_2px_12px_rgba(15,23,42,0.02)] flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between w-full">
             <span className="text-[11.5px] font-medium text-slate-500">
               Schedule Status
@@ -120,16 +153,40 @@ export default function CronOverview({
               )}
             />
           </div>
-          <p
-            className={cn(
-              'text-base font-bold',
-              isActive ? 'text-emerald-600' : 'text-slate-900'
-            )}
-          >
-            {isActive ? 'Active' : 'Paused'}
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p
+              className={cn(
+                'text-base font-bold',
+                isActive ? 'text-emerald-600' : 'text-slate-900'
+              )}
+            >
+              {isActive ? 'Active' : 'Paused'}
+            </p>
+            <button
+              type="button"
+              onClick={onToggleActive}
+              className={cn(
+                'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer',
+                isActive
+                  ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
+                  : 'bg-blue-600 hover:bg-blue-700 text-white shadow-2xs'
+              )}
+            >
+              {isActive ? (
+                <>
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>Stop Scraping</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-3 h-3 fill-current" />
+                  <span>Run Scraping Now</span>
+                </>
+              )}
+            </button>
+          </div>
           <p className="text-[10.5px] text-slate-400 truncate w-full">{nextRunLabel}</p>
-        </button>
+        </div>
       </div>
 
       {/* Row 2: Daily Lead Target Progress */}

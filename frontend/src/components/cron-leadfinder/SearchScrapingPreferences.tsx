@@ -12,6 +12,7 @@ import {
   Search,
   TrendingUp,
   Building2,
+  RotateCcw,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/src/lib/utils';
@@ -22,11 +23,13 @@ export interface CronScrapingConfig {
   stateCode: string;
   city: string;
   keyword: string;
+  targetCap?: string;
   dailyLimit: number;
   hour: string;
   minute: string;
   period: 'AM' | 'PM';
   timezone: string;
+  selectedAreas?: string[] | null;
 }
 
 export const DEFAULT_CRON_CONFIG: CronScrapingConfig = {
@@ -34,16 +37,50 @@ export const DEFAULT_CRON_CONFIG: CronScrapingConfig = {
   stateCode: 'GJ',
   city: 'Ahmedabad',
   keyword: 'IT Company',
+  targetCap: 'ALL',
   dailyLimit: 500,
   hour: '12',
   minute: '05',
   period: 'AM',
   timezone: 'Asia/Kolkata (IST)',
+  selectedAreas: null,
 };
+
+export const EMPTY_CRON_CONFIG: CronScrapingConfig = {
+  countryCode: '',
+  stateCode: '',
+  city: '',
+  keyword: '',
+  targetCap: 'ALL',
+  dailyLimit: 500,
+  hour: '12',
+  minute: '05',
+  period: 'AM',
+  timezone: 'Asia/Kolkata (IST)',
+  selectedAreas: null,
+};
+
+const TARGET_CAP_OPTIONS = [
+  { value: 'ALL', label: 'All Business Sizes' },
+  { value: 'SMALL_MEDIUM_CAP', label: 'Local & Mid-Market' },
+  { value: 'SMALL_CAP', label: 'Small & Micro (1–25 Staff)' },
+  { value: 'MEDIUM_CAP', label: 'Established Regional Firms' },
+  { value: 'LARGE_CAP', label: 'Large Enterprises' },
+];
+
+export interface SelectedLocationPayload {
+  country: string;
+  country_code: string;
+  state: string;
+  state_code: string;
+  city: string;
+}
 
 interface SearchScrapingPreferencesProps {
   config: CronScrapingConfig;
   onSaveConfig: (next: CronScrapingConfig) => void;
+  onResetConfig?: () => void;
+  onCitySelected?: (location: SelectedLocationPayload) => void;
 }
 
 const QUICK_NICHES = [
@@ -78,9 +115,12 @@ const MINUTES = Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, '
 export default function SearchScrapingPreferences({
   config,
   onSaveConfig,
+  onResetConfig,
+  onCitySelected,
 }: SearchScrapingPreferencesProps) {
   const [draft, setDraft] = useState<CronScrapingConfig>(config);
-  const [isEditing, setIsEditing] = useState(true);
+  const [isEditing, setIsEditing] = useState(false);
+  const [failedFlagCode, setFailedFlagCode] = useState<string | null>(null);
 
   const countries = useMemo(() => Country.getAllCountries(), []);
   const states = useMemo(
@@ -181,6 +221,17 @@ export default function SearchScrapingPreferences({
     setIsEditing(false);
   };
 
+  const handleReset = () => {
+    setDraft(EMPTY_CRON_CONFIG);
+    if (onResetConfig) {
+      onResetConfig();
+    } else {
+      onSaveConfig(EMPTY_CRON_CONFIG);
+    }
+    setIsEditing(true);
+    toast.success('Configuration cleared.');
+  };
+
   const handleSave = () => {
     if (!draft.countryCode) {
       toast.error('Please select a Country.');
@@ -260,28 +311,40 @@ export default function SearchScrapingPreferences({
           </div>
         </div>
 
-        {isEditing ? (
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={handleCancel}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11.5px] font-semibold text-slate-600 transition-colors cursor-pointer"
+            onClick={handleReset}
+            title="Reset configuration to defaults"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-[11.5px] font-semibold text-slate-600 transition-colors cursor-pointer"
           >
-            <X className="w-3.5 h-3.5" />
-            <span>Cancel</span>
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset</span>
           </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              setDraft(config);
-              setIsEditing(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-[11.5px] font-semibold text-slate-700 shadow-2xs transition-colors cursor-pointer"
-          >
-            <Pencil className="w-3 h-3 text-blue-600" />
-            <span>Edit Configuration</span>
-          </button>
-        )}
+
+          {isEditing ? (
+            <button
+              type="button"
+              onClick={handleCancel}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11.5px] font-semibold text-slate-600 transition-colors cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Cancel</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setDraft(config);
+                setIsEditing(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-[11.5px] font-semibold text-slate-700 shadow-2xs transition-colors cursor-pointer"
+            >
+              <Pencil className="w-3 h-3 text-blue-600" />
+              <span>Edit Configuration</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Saved Summary View vs Edit Form */}
@@ -308,7 +371,7 @@ export default function SearchScrapingPreferences({
               <span>Keyword / Niche</span>
             </div>
             <p className="text-sm font-bold text-slate-900 truncate">
-              {config.keyword}
+              {config.keyword || 'Not set'}
             </p>
             <p className="text-[11px] text-slate-500">Active search query</p>
           </div>
@@ -356,7 +419,6 @@ export default function SearchScrapingPreferences({
             <div className="space-y-1">
               <label className="text-[11px] font-semibold text-slate-600">Country</label>
               <SearchableSelect
-                disabled={!isEditing}
                 options={countryOptions}
                 value={draft.countryCode}
                 onChange={handleCountryChange}
@@ -370,7 +432,7 @@ export default function SearchScrapingPreferences({
                 State / Province
               </label>
               <SearchableSelect
-                disabled={!isEditing || !draft.countryCode || states.length === 0}
+                disabled={!draft.countryCode || states.length === 0}
                 options={stateOptions}
                 value={draft.stateCode}
                 onChange={handleStateChange}
@@ -390,14 +452,24 @@ export default function SearchScrapingPreferences({
               <label className="text-[11px] font-semibold text-slate-600">City</label>
               <SearchableSelect
                 disabled={
-                  !isEditing ||
                   !draft.countryCode ||
                   !draft.stateCode ||
                   cities.length === 0
                 }
                 options={cityOptions}
                 value={draft.city}
-                onChange={(val) => setDraft((prev) => ({ ...prev, city: val }))}
+                onChange={(val) => {
+                  setDraft((prev) => ({ ...prev, city: val }));
+                  if (val && onCitySelected) {
+                    onCitySelected({
+                      country: selectedCountry?.name || draft.countryCode,
+                      country_code: draft.countryCode,
+                      state: selectedState?.name || draft.stateCode,
+                      state_code: draft.stateCode,
+                      city: val,
+                    });
+                  }
+                }}
                 itemIcon={<MapPin className="w-3.5 h-3.5 text-blue-500/80" />}
                 placeholder={
                   !draft.countryCode
@@ -414,10 +486,11 @@ export default function SearchScrapingPreferences({
           </div>
 
           <div className="px-3 py-2 rounded-lg bg-blue-50/70 border border-blue-200/70 flex items-center gap-2 text-[11.5px] font-semibold text-blue-600">
-            {selectedCountry?.isoCode ? (
+            {selectedCountry?.isoCode && failedFlagCode !== selectedCountry.isoCode ? (
               <img
                 src={`https://flagcdn.com/w40/${selectedCountry.isoCode.toLowerCase()}.png`}
                 alt={selectedCountry.isoCode}
+                onError={() => setFailedFlagCode(selectedCountry.isoCode)}
                 className="w-4 h-3 rounded-[2px] object-cover border border-blue-200/80 shrink-0"
               />
             ) : (
@@ -441,34 +514,71 @@ export default function SearchScrapingPreferences({
 
             <div className="space-y-1">
               <label className="text-[11px] font-semibold text-slate-600">
-                Industry Keyword / Niche
+                Industry Keywords / Niche (comma-separated for multiple)
               </label>
               <input
                 type="text"
-                disabled={!isEditing}
                 value={draft.keyword}
                 onChange={(e) =>
                   setDraft((prev) => ({ ...prev, keyword: e.target.value }))
                 }
-                placeholder="e.g. IT Company"
+                placeholder="e.g. IT Company, Digital Marketing"
                 className={inputClass}
               />
             </div>
 
-            <div className="space-y-1">
-              <label className="text-[11px] font-semibold text-slate-600">
-                Daily Limit (Quota)
-              </label>
-              <SearchableSelect
-                disabled={!isEditing}
-                searchable={false}
-                options={dailyLimitOptions}
-                value={String(draft.dailyLimit)}
-                onChange={(val) =>
-                  setDraft((prev) => ({ ...prev, dailyLimit: Number(val) }))
-                }
-                itemIcon={<TrendingUp className="w-3.5 h-3.5 text-blue-500/80" />}
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-slate-600">
+                  Daily Limit (Leads / Day)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={50000}
+                  value={draft.dailyLimit || ''}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      dailyLimit: Math.max(1, Number(e.target.value) || 1),
+                    }))
+                  }
+                  placeholder="e.g. 500"
+                  className={inputClass}
+                />
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {DAILY_LIMIT_OPTIONS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setDraft((prev) => ({ ...prev, dailyLimit: preset }))}
+                      className={cn(
+                        'px-2 py-0.5 rounded-md border text-[10px] font-semibold cursor-pointer transition-colors',
+                        draft.dailyLimit === preset
+                          ? 'bg-blue-50 border-blue-300 text-blue-700'
+                          : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'
+                      )}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-slate-600">
+                  Targeting Criteria (Business Size)
+                </label>
+                <SearchableSelect
+                  searchable={false}
+                  options={TARGET_CAP_OPTIONS}
+                  value={draft.targetCap || 'ALL'}
+                  onChange={(val) =>
+                    setDraft((prev) => ({ ...prev, targetCap: val }))
+                  }
+                  itemIcon={<TrendingUp className="w-3.5 h-3.5 text-blue-500/80" />}
+                />
+              </div>
             </div>
 
             <div className="space-y-1.5 pt-0.5">
@@ -482,12 +592,11 @@ export default function SearchScrapingPreferences({
                     <button
                       key={niche}
                       type="button"
-                      disabled={!isEditing}
                       onClick={() =>
                         setDraft((prev) => ({ ...prev, keyword: niche }))
                       }
                       className={cn(
-                        'px-2.5 py-1 rounded-full border text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed',
+                        'px-2.5 py-1 rounded-full border text-[11px] font-medium transition-colors cursor-pointer',
                         isSelected
                           ? 'bg-blue-50 border-blue-300 text-blue-700 font-semibold'
                           : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
@@ -526,7 +635,6 @@ export default function SearchScrapingPreferences({
               <div className="flex items-center gap-1.5">
                 <div className="flex-1 min-w-0">
                   <SearchableSelect
-                    disabled={!isEditing}
                     searchable={false}
                     options={hourOptions}
                     value={draft.hour}
@@ -538,7 +646,6 @@ export default function SearchScrapingPreferences({
                 <span className="text-xs font-bold text-slate-400">:</span>
                 <div className="flex-1 min-w-0">
                   <SearchableSelect
-                    disabled={!isEditing}
                     searchable={false}
                     options={minuteOptions}
                     value={draft.minute}
@@ -555,10 +662,9 @@ export default function SearchScrapingPreferences({
                       <button
                         key={p}
                         type="button"
-                        disabled={!isEditing}
                         onClick={() => setDraft((prev) => ({ ...prev, period: p }))}
                         className={cn(
-                          'px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed',
+                          'px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer',
                           active
                             ? 'bg-blue-600 text-white'
                             : 'text-slate-500 hover:text-slate-800'
@@ -582,7 +688,6 @@ export default function SearchScrapingPreferences({
                     <button
                       key={preset.label}
                       type="button"
-                      disabled={!isEditing}
                       onClick={() =>
                         setDraft((prev) => ({
                           ...prev,
@@ -592,7 +697,7 @@ export default function SearchScrapingPreferences({
                         }))
                       }
                       className={cn(
-                        'px-2 py-0.5 rounded-md border text-[10.5px] font-medium transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed',
+                        'px-2 py-0.5 rounded-md border text-[10.5px] font-medium transition-colors cursor-pointer',
                         isActive
                           ? 'bg-blue-50 border-blue-300 text-blue-700 font-semibold'
                           : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
@@ -610,7 +715,6 @@ export default function SearchScrapingPreferences({
                 Timezone
               </label>
               <SearchableSelect
-                disabled={!isEditing}
                 options={timezoneOptions}
                 value={draft.timezone}
                 onChange={(val) =>
@@ -634,22 +738,32 @@ export default function SearchScrapingPreferences({
           </div>
 
           {/* Compact Footer */}
-          <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/40 flex items-center justify-end gap-2.5 rounded-b-2xl">
+          <div className="px-5 py-3 border-t border-slate-100 bg-slate-50/40 flex items-center justify-between gap-2.5 rounded-b-2xl">
             <button
               type="button"
-              onClick={handleCancel}
-              className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+              onClick={handleReset}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-xs font-semibold text-slate-600 transition-colors cursor-pointer"
             >
-              Cancel
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset to Default</span>
             </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition-all active:scale-[0.98] cursor-pointer"
-            >
-              <Check className="w-3.5 h-3.5" />
-              <span>Save Configuration</span>
-            </button>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleCancel}
+                className="px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSave}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>Save Configuration</span>
+              </button>
+            </div>
           </div>
         </>
       )}

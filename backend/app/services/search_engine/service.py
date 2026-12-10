@@ -440,10 +440,11 @@ class SearchService:
                 from app.db.database import get_db as _get_db
                 _db = _get_db()
                 if _db is not None and hasattr(_db["leads"], "find"):
+                    _dedup_filter = {"user_id": str(user_id)} if user_id else {}
                     _cursor = _db["leads"].find(
-                        {},
+                        _dedup_filter,
                         {"google_maps_url": 1, "phone_digits": 1, "normalized_domain": 1, "_id": 0},
-                    )
+                    ).sort("_id", -1).limit(10000)
                     async for _doc in _cursor:
                         _u = _doc.get("google_maps_url")
                         if _u:
@@ -490,6 +491,14 @@ class SearchService:
                 await self._set_target_state(job_id, search_query, "PROCESSING")
                 await self.progress.update_status(job_id, "RUNNING", stage="OPENING_GOOGLE_MAPS", message=nav_message)
                 logger.info(f"[TARGET] Query {query_idx}/{total_queries}: {search_query} | Current Progress: {counters['saved']}/{limit}")
+
+                if query_idx > 1:
+                    import random as _rand
+                    from app.core.search_config import search_config as _sc
+                    _qj_min = max(0.0, float(getattr(_sc, "QUERY_JITTER_MIN_MS", 250) or 250) / 1000.0)
+                    _qj_max = max(_qj_min, float(getattr(_sc, "QUERY_JITTER_MAX_MS", 650) or 650) / 1000.0)
+                    if _qj_max > 0:
+                        await asyncio.sleep(_rand.uniform(_qj_min, _qj_max))
 
                 try:
                     await engine.navigate_to_maps(search_query)

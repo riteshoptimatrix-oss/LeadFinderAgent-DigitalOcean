@@ -46,7 +46,7 @@ import { Country, State, City } from 'country-state-city';
 
 const searchSchema = z
   .object({
-    keyword: z.string().min(2, 'Keyword must be at least 2 characters'),
+    keyword: z.string().trim().min(2, 'Keyword must be at least 2 characters'),
     country: z.string().min(2, 'Country is required'),
     state: z.string().optional(),
     city: z.string().optional(),
@@ -186,6 +186,7 @@ interface SearchableSelectProps {
   label?: string;
   labelIcon?: React.ReactNode;
   required?: boolean;
+  allowClear?: boolean;
 }
 
 function SearchableSelect({
@@ -199,7 +200,8 @@ function SearchableSelect({
   error,
   label,
   labelIcon,
-  required = false
+  required = false,
+  allowClear = false
 }: SearchableSelectProps) {
   const generatedId = useId();
   const controlId = id || generatedId;
@@ -241,7 +243,7 @@ function SearchableSelect({
     if (isOpen) {
       setSearch('');
       const idx = options.findIndex((opt) => opt.value === value);
-      setFocusedIndex(idx >= 0 ? idx : 0);
+      setFocusedIndex(idx >= 0 && idx < 100 ? idx : 0);
     } else {
       setFocusedIndex(-1);
     }
@@ -282,10 +284,12 @@ function SearchableSelect({
         setIsOpen(false);
         break;
       case 'Home':
+        if ((e.target as HTMLElement)?.tagName === 'INPUT') break;
         setFocusedIndex(0);
         e.preventDefault();
         break;
       case 'End':
+        if ((e.target as HTMLElement)?.tagName === 'INPUT') break;
         setFocusedIndex(displayedOptions.length - 1);
         e.preventDefault();
         break;
@@ -335,7 +339,23 @@ function SearchableSelect({
               placeholder
             )}
           </span>
-          <ChevronDown className={`w-4 h-4 text-slate-400 shrink-0 ml-2 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
+          <div className="flex items-center gap-1.5 shrink-0 ml-2">
+            {allowClear && value && !disabled && (
+              <span
+                role="button"
+                tabIndex={-1}
+                aria-label={`Clear ${label || 'selection'}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onChange('');
+                }}
+                className="p-0.5 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-200/70 transition-colors"
+              >
+                <X className="w-3.5 h-3.5" />
+              </span>
+            )}
+            <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
+          </div>
         </button>
 
         {isOpen && (
@@ -568,7 +588,7 @@ function SearchPageContent() {
         if (maxLeads == null || Number.isNaN(maxLeads) || maxLeads <= 0) {
           payload.limit = 100;
         } else {
-          payload.limit = maxLeads;
+          payload.limit = Math.floor(maxLeads);
         }
       }
 
@@ -717,6 +737,7 @@ function SearchPageContent() {
                       id="state-select"
                       label="State / Region"
                       labelIcon={<Landmark className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
+                      allowClear
                       options={stateOptions}
                       value={field.value || ''}
                       onChange={field.onChange}
@@ -736,6 +757,7 @@ function SearchPageContent() {
                       id="city-select"
                       label="City"
                       labelIcon={<Building2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
+                      allowClear
                       options={cityOptions}
                       value={field.value || ''}
                       onChange={field.onChange}
@@ -861,6 +883,8 @@ function SearchPageContent() {
                       <input
                         id="max_leads"
                         type="number"
+                        min={1}
+                        step={1}
                         {...register('max_leads', { valueAsNumber: true })}
                         disabled={searchMutation.isPending}
                         className="w-full h-9 px-3 bg-slate-50/70 focus:bg-white border border-slate-200/80 rounded-lg text-[13px] text-slate-900 placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/20 focus-visible:border-blue-500 transition-all duration-200"
@@ -921,7 +945,10 @@ function SearchPageContent() {
                   className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-rose-50/80 border border-rose-200/70 text-xs font-medium text-rose-600"
                 >
                   <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>Failed to start search. Please check your inputs and try again.</span>
+                  <span>
+                    {(searchMutation.error as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+                      'Failed to start search. Please check your inputs and try again.'}
+                  </span>
                 </div>
               )}
             </div>

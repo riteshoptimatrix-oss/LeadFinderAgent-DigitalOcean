@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect, useMemo, useId } from 'react';
 import { ChevronDown, Search, Check, X } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 
@@ -64,6 +64,7 @@ export default function SearchableSelect({
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [highlightedIndex, setHighlightedIndex] = useState(0);
+  const listboxId = useId();
 
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -105,16 +106,16 @@ export default function SearchableSelect({
   // Focus search input when opened
   useEffect(() => {
     if (isOpen) {
-      const idx = visibleOptions.findIndex((o) => o.value === value);
-      setHighlightedIndex(idx >= 0 ? idx : 0);
       requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [isOpen]);
 
-  // Reset highlight when search query changes
-  useEffect(() => {
-    setHighlightedIndex(0);
-  }, [query]);
+  const openDropdown = () => {
+    if (disabled) return;
+    const idx = visibleOptions.findIndex((o) => o.value === value);
+    setHighlightedIndex(idx >= 0 ? idx : 0);
+    setIsOpen(true);
+  };
 
   // Scroll highlighted option into view
   useEffect(() => {
@@ -135,7 +136,7 @@ export default function SearchableSelect({
     if (!isOpen) {
       if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
         e.preventDefault();
-        if (!disabled) setIsOpen(true);
+        openDropdown();
       }
       return;
     }
@@ -170,8 +171,20 @@ export default function SearchableSelect({
       {/* Trigger */}
       <button
         type="button"
+        role="combobox"
+        aria-controls={listboxId}
+        aria-expanded={isOpen}
+        aria-haspopup="listbox"
         disabled={disabled}
-        onClick={() => !disabled && setIsOpen((prev) => !prev)}
+        onClick={() => {
+          if (disabled) return;
+          if (isOpen) {
+            setIsOpen(false);
+            setQuery('');
+          } else {
+            openDropdown();
+          }
+        }}
         className={cn(
           'w-full px-3 py-2 rounded-xl border bg-white text-xs font-medium flex items-center justify-between gap-2 text-left transition-all',
           disabled
@@ -223,7 +236,10 @@ export default function SearchableSelect({
                 ref={inputRef}
                 type="text"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setHighlightedIndex(0);
+                }}
                 placeholder={searchPlaceholder}
                 className="w-full bg-transparent text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none py-0.5"
               />
@@ -232,6 +248,7 @@ export default function SearchableSelect({
                   type="button"
                   onClick={() => {
                     setQuery('');
+                    setHighlightedIndex(0);
                     inputRef.current?.focus();
                   }}
                   className="p-0.5 rounded text-slate-400 hover:text-slate-600 cursor-pointer"
@@ -253,7 +270,9 @@ export default function SearchableSelect({
 
           {/* Options List */}
           <div
+            id={listboxId}
             ref={listRef}
+            role="listbox"
             className="max-h-56 overflow-y-auto divide-y divide-slate-100/80"
           >
             {visibleOptions.length === 0 ? (
@@ -269,6 +288,8 @@ export default function SearchableSelect({
                   <button
                     key={`${opt.value}-${idx}`}
                     type="button"
+                    role="option"
+                    aria-selected={isSelected}
                     data-index={idx}
                     onMouseEnter={() => setHighlightedIndex(idx)}
                     onClick={() => handleSelect(opt.value)}

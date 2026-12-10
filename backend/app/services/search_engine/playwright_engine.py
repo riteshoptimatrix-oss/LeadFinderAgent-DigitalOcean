@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import functools
+import random
 import sys
 import threading
 from typing import AsyncGenerator, Dict, Any, Tuple, Optional, Callable
@@ -9,6 +10,30 @@ from playwright.async_api import Browser, BrowserContext, Page, Playwright, Erro
 from app.core.search_config import search_config
 
 logger = logging.getLogger(__name__)
+
+_USER_AGENTS = [
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
+]
+
+_STEALTH_INIT_SCRIPT = """
+Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
+window.chrome = window.chrome || { runtime: {} };
+"""
+
+
+def _canonical_place_key(url: str) -> str:
+    """Normalize a Google Maps /maps/place/... URL for fast deduplication."""
+    if not url:
+        return ""
+    base = url.split("?")[0].split("#")[0].rstrip("/")
+    idx = base.find("/maps/place/")
+    return base[idx:] if idx != -1 else base
 
 def async_retry(retries=3, base_delay=2.0, max_delay=15.0):
     """Exponential backoff decorator for async functions."""
@@ -95,8 +120,11 @@ class PlaywrightEngine:
 
         self.context = await self.browser.new_context(
             viewport={'width': 1280, 'height': 800},
-            user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+            user_agent=random.choice(_USER_AGENTS),
+            locale='en-US',
+            extra_http_headers={'Accept-Language': 'en-US,en;q=0.9'},
         )
+        await self.context.add_init_script(_STEALTH_INIT_SCRIPT)
 
         # Abort images, media, fonts, map tiles, and trackers at network layer across all tabs
         async def _block_heavy_resources(route):
@@ -108,10 +136,13 @@ class PlaywrightEngine:
             url_low = req.url.lower()
             if any(blocked in url_low for blocked in (
                 "google-analytics.com", "analytics.google.com", "doubleclick.net",
-                "googletagmanager.com", "play.google.com/log", "ggpht.com",
-                "lh3.googleusercontent.com", "lh4.googleusercontent.com", "lh5.googleusercontent.com",
+                "googletagmanager.com", "play.google.com", "ggpht.com",
+                "lh3.googleusercontent.com", "lh4.googleusercontent.com",
+                "lh5.googleusercontent.com", "lh6.googleusercontent.com",
                 "streetviewpixels", "photometa", "/maps/vt", "khms",
-                "/maps/preview/log204", "gen_204",
+                "/maps/preview/log204", "gen_204", "accounts.google.com",
+                "apis.google.com", "youtube.com", "ytimg.com",
+                "staticmapservice", "gstatic.com/og",
                 "fonts.googleapis.com", "fonts.gstatic.com", "ogs.google.com", "csp.withgoogle.com"
             )):
                 await route.abort()
@@ -341,16 +372,21 @@ class PlaywrightEngine:
 
     async def _scroll_feed(self, feed_locator) -> bool:
         """
-        Scrolls the Google Maps results feed using fast JS evaluation first,
-        falling back to mouse wheel / keyboard only if scroll position didn't move.
+        Scrolls the Google Maps results feed using a single combined JS evaluation
+        (capturing before/after scroll state in one IPC roundtrip), falling back to
+        mouse wheel / keyboard only if scroll position didn't move.
         """
-        before = await self._snapshot_scroll_state()
-
-        # Fast combined JS scroll: scrollIntoView on last card + scroll feed & ancestors
         try:
-            await self.page.evaluate(
+            moved = await self.page.evaluate(
                 '''() => {
                     const feed = document.querySelector('div[role="feed"]');
+                    const candidates = [];
+                    if (feed) candidates.push(feed);
+                    let p = feed ? feed.parentElement : null;
+                    while (p) { candidates.push(p); p = p.parentElement; }
+                    candidates.push(document.scrollingElement, document.documentElement, document.body);
+                    const before = candidates.map(el => el ? [el.scrollTop, el.scrollHeight] : null);
+
                     const cards = document.querySelectorAll('div[role="feed"] a[href*="/maps/place"]');
                     if (cards.length > 0) {
                         cards[cards.length - 1].scrollIntoView({ behavior: "instant", block: "end" });
@@ -365,14 +401,23 @@ class PlaywrightEngine:
                             parent = parent.parentElement;
                         }
                     }
+
+                    for (let i = 0; i < candidates.length; i++) {
+                        const el = candidates[i];
+                        const b = before[i];
+                        if (el && b && (el.scrollTop > b[0] || el.scrollHeight > b[1])) {
+                            return true;
+                        }
+                    }
+                    return false;
                 }'''
             )
+            if moved:
+                return True
         except PlaywrightError:
             pass
 
-        after = await self._snapshot_scroll_state()
-        if self._did_scroll_move(before, after):
-            return True
+        before = await self._snapshot_scroll_state()
 
         # Fallback: hover + mouse wheel + keyboard End/PageDown
         try:
@@ -651,11 +696,12 @@ class PlaywrightEngine:
 
         feed_locator = self.page.locator('div[role="feed"]')
         processed_links = set()
+        seen_canonical = {_canonical_place_key(u) for u in seen_urls} if seen_urls else set()
 
         # Direct single place page
         if "/maps/place/" in self.page.url:
             current_place_url = self.page.url
-            processed_links.add(current_place_url)
+            processed_links.add(_canonical_place_key(current_place_url))
             logger.info(f"[ENGINE] Detected direct single place view ({current_place_url}). Extracting directly...")
             if extract_data:
                 data = await self.page.evaluate(self._JS_EXTRACT_BUSINESS)
@@ -678,14 +724,18 @@ class PlaywrightEngine:
         href_queue: asyncio.Queue = asyncio.Queue()
         result_queue: asyncio.Queue = asyncio.Queue()
         scroller_done = asyncio.Event()
+        rate_limit_error: Dict[str, Optional[Exception]] = {"exc": None}
         if stop_event is None:
             stop_event = asyncio.Event()
 
-        max_empty_cycles = max(1, int(getattr(search_config, "MAX_CONSECUTIVE_EMPTY_CYCLES", 5) or 5))
-        max_unmoved_cycles = max(1, int(getattr(search_config, "MIN_UNMOVED_CYCLES", 3) or 3))
+        max_empty_cycles = max(1, int(getattr(search_config, "MAX_CONSECUTIVE_EMPTY_CYCLES", 4) or 4))
+        max_unmoved_cycles = max(1, int(getattr(search_config, "MIN_UNMOVED_CYCLES", 2) or 2))
         scroll_sleep = max(0.08, float(getattr(search_config, "SCROLL_SPEED_MS", 180) or 180) / 1000.0)
-        worker_goto_timeout = int(getattr(search_config, "WORKER_GOTO_TIMEOUT_MS", 8000) or 8000)
-        worker_sel_timeout = int(getattr(search_config, "WORKER_SELECTOR_TIMEOUT_MS", 2500) or 2500)
+        scroll_idle_wait = max(scroll_sleep, float(getattr(search_config, "SCROLL_IDLE_WAIT_MS", 420) or 420) / 1000.0)
+        worker_goto_timeout = int(getattr(search_config, "WORKER_GOTO_TIMEOUT_MS", 9000) or 9000)
+        worker_sel_timeout = int(getattr(search_config, "WORKER_SELECTOR_TIMEOUT_MS", 1800) or 1800)
+        jitter_min = max(0.0, float(getattr(search_config, "WORKER_JITTER_MIN_MS", 35) or 35) / 1000.0)
+        jitter_max = max(jitter_min, float(getattr(search_config, "WORKER_JITTER_MAX_MS", 110) or 110) / 1000.0)
 
         async def _scroller_loop():
             consecutive_empty_cycles = 0
@@ -693,21 +743,63 @@ class PlaywrightEngine:
             try:
                 while not stop_event.is_set():
                     try:
-                        all_hrefs = await self.page.evaluate(
-                            '''() => Array.from(document.querySelectorAll('div[role="feed"] a[href*="/maps/place"]'))
-                                .map(a => a.getAttribute('href'))
-                                .filter(Boolean)'''
+                        feed_cards = await self.page.evaluate(
+                            '''() => {
+                                const out = [];
+                                const links = document.querySelectorAll('div[role="feed"] a[href*="/maps/place"]');
+                                for (const a of links) {
+                                    const href = a.getAttribute('href');
+                                    if (!href) continue;
+                                    const card = a.closest('div[jsaction]') || a.parentElement?.parentElement;
+                                    let name = a.getAttribute('aria-label') || '';
+                                    let phone = null;
+                                    let website = null;
+                                    if (card) {
+                                        const wLink = card.querySelector('a[data-value="Website"], a[aria-label*="Website" i]');
+                                        if (wLink) {
+                                            const wh = wLink.getAttribute('href') || '';
+                                            if (wh.startsWith('http') && !wh.includes('google.com')) website = wh;
+                                        }
+                                        const txt = card.innerText || '';
+                                        const pMatch = txt.match(/(?:\\+?\\d[\\d\\s\\-().]{6,}\\d)/);
+                                        if (pMatch) phone = pMatch[0].trim();
+                                    }
+                                    out.push({ href, name: name.trim(), phone, website });
+                                }
+                                return out;
+                            }'''
                         )
                     except PlaywrightError:
-                        all_hrefs = []
+                        feed_cards = []
 
                     new_count = 0
-                    for href in all_hrefs:
-                        if href in processed_links or (seen_urls is not None and href in seen_urls):
+                    for card in feed_cards:
+                        href = card.get("href")
+                        if not href:
                             continue
-                        processed_links.add(href)
-                        await href_queue.put(href)
+                        ckey = _canonical_place_key(href)
+                        if ckey in processed_links or ckey in seen_canonical or (seen_urls is not None and href in seen_urls):
+                            continue
+                        processed_links.add(ckey)
                         new_count += 1
+
+                        # Fast-path: if feed card already has name + phone + website, extract coordinates from href
+                        # and yield immediately without a worker tab page load.
+                        if extract_data and card.get("name") and card.get("phone") and card.get("website"):
+                            import re as _re
+                            coords = None
+                            cm = _re.search(r'!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)', href)
+                            if cm:
+                                coords = {"latitude": float(cm.group(1)), "longitude": float(cm.group(2))}
+                            await result_queue.put(({
+                                "name": card["name"],
+                                "phone": card["phone"],
+                                "website": card["website"],
+                                "url": href,
+                                "coordinates": coords,
+                            }, href))
+                        else:
+                            await href_queue.put(href)
 
                     # Check explicit end-of-list marker
                     try:
@@ -738,7 +830,7 @@ class PlaywrightEngine:
                         status_callback("SCROLLING")
 
                     scroll_moved = await self._scroll_feed(feed_locator)
-                    await asyncio.sleep(scroll_sleep)
+                    await asyncio.sleep(scroll_sleep if new_count > 0 else scroll_idle_wait)
 
                     if not scroll_moved:
                         consecutive_unmoved_cycles += 1
@@ -769,6 +861,10 @@ class PlaywrightEngine:
                     if stop_event.is_set():
                         break
 
+                    # Micro-jitter prevents all worker tabs from hitting Google simultaneously
+                    if jitter_max > 0:
+                        await asyncio.sleep(random.uniform(jitter_min, jitter_max))
+
                     extracted_ok = False
                     for attempt in range(2):
                         if stop_event.is_set():
@@ -777,6 +873,11 @@ class PlaywrightEngine:
                             wp = await self.context.new_page()
                         try:
                             await wp.goto(target_href, wait_until="commit", timeout=worker_goto_timeout)
+                            c_url = wp.url or ""
+                            if "sorry/index" in c_url:
+                                rate_limit_error["exc"] = Exception("RATE_LIMIT_DETECTED: Google has temporarily blocked this IP address (CAPTCHA).")
+                                stop_event.set()
+                                break
                             try:
                                 await wp.wait_for_selector(
                                     'h1.DUwDvf, div[role="main"] h1, [data-item-id^="phone:"]',
@@ -786,6 +887,10 @@ class PlaywrightEngine:
                                 pass
 
                             c_url = wp.url
+                            if "sorry/index" in (c_url or ""):
+                                rate_limit_error["exc"] = Exception("RATE_LIMIT_DETECTED: Google has temporarily blocked this IP address (CAPTCHA).")
+                                stop_event.set()
+                                break
                             if extract_data:
                                 extracted = await wp.evaluate(self._JS_EXTRACT_BUSINESS)
                                 if extracted:
@@ -819,12 +924,16 @@ class PlaywrightEngine:
 
         try:
             while True:
+                if rate_limit_error["exc"] is not None:
+                    raise rate_limit_error["exc"]
                 if stop_event.is_set():
                     break
                 try:
-                    payload, d_url = await asyncio.wait_for(result_queue.get(), timeout=0.35)
+                    payload, d_url = await asyncio.wait_for(result_queue.get(), timeout=0.3)
                     yield payload, d_url
                 except asyncio.TimeoutError:
+                    if rate_limit_error["exc"] is not None:
+                        raise rate_limit_error["exc"]
                     if scroller_done.is_set() and href_queue.empty() and all(t.done() for t in worker_tasks) and result_queue.empty():
                         break
         finally:

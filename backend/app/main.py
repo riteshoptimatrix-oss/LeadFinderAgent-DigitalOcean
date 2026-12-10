@@ -610,7 +610,7 @@ app.include_router(admin_users.router, prefix="/api/admin/users", tags=["admin-u
 app.include_router(admin_activity.router, prefix=f"{app_settings.API_V1_STR}/admin", tags=["admin"])
 app.include_router(admin_credit_control.router, prefix=f"{app_settings.API_V1_STR}/admin/credit-control", tags=["admin-credit-control"])
 app.include_router(admin_credit_control.router, prefix="/api/admin/credit-control", tags=["admin-credit-control"])
-from app.api.routes import crm, whatsapp_ai, email_ai, email_ai_analytics, ai_content, easyadserver, media as media_routes
+from app.api.routes import crm, whatsapp_ai, email_ai, email_ai_analytics, ai_content, easyadserver, cron_leadfinder, media as media_routes
 app.include_router(crm.router, prefix=f"{app_settings.API_V1_STR}/crm", tags=["crm"])
 app.include_router(whatsapp_ai.router, prefix=f"{app_settings.API_V1_STR}/whatsapp-ai", tags=["whatsapp-ai"])
 app.include_router(email_ai.router, prefix=f"{app_settings.API_V1_STR}/email-ai", tags=["email-ai"])
@@ -620,6 +620,8 @@ app.include_router(ai_content.router, prefix=f"{app_settings.API_V1_STR}/ai-cont
 app.include_router(ai_content.router, prefix="/api/ai-content", tags=["ai-content"])
 app.include_router(easyadserver.router, prefix=f"{app_settings.API_V1_STR}/easyadserver", tags=["easyadserver"])
 app.include_router(easyadserver.router, prefix="/api/easyadserver", tags=["easyadserver"])
+app.include_router(cron_leadfinder.router, prefix=f"{app_settings.API_V1_STR}/cron-leadfinder", tags=["cron-leadfinder"])
+app.include_router(cron_leadfinder.router, prefix="/api/cron-leadfinder", tags=["cron-leadfinder"])
 from app.services.supervisor.dashboard import router as supervisor_router
 app.include_router(supervisor_router, prefix="", tags=["supervisor"])
 app.include_router(advanced_analysis.router, prefix="/api/advanced-analysis", tags=["advanced-analysis"])

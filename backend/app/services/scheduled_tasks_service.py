@@ -470,3 +470,10 @@ async def sync_all_schedules_from_db(scheduler):
     except Exception as e:
         logger.error(f"[SCHEDULER_SYNC] Failed syncing EAS schedules: {e}", exc_info=True)
 
+    # Sync Cron LeadFinder area-wise schedules
+    try:
+        from app.services.cron_leadfinder_runner import sync_cron_leadfinder_schedules
+        await sync_cron_leadfinder_schedules(scheduler)
+    except Exception as e:
+        logger.error(f"[SCHEDULER_SYNC] Failed syncing Cron LeadFinder schedules: {e}", exc_info=True)
+

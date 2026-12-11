@@ -592,7 +592,7 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
                     limit=per_kw_limit,
                     provider="Auto LeadFinder",
                     user_id=uid,
-                    exhaustive=False,
+                    exhaustive=True,
                     grid_size=3,
                     target_cap=config.get("target_cap", "ALL"),
                     auto_resume=False,
@@ -619,11 +619,11 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
                             limit=per_kw_limit,
                             provider="Auto LeadFinder",
                             user_id=uid,
-                            exhaustive=False,
+                            exhaustive=True,
                             grid_size=3,
                             target_cap=config.get("target_cap", "ALL"),
-                            max_consecutive_zero_queries=2,
-                            max_consecutive_skipped=20,
+                            max_consecutive_zero_queries=None,
+                            max_consecutive_skipped=None,
                             auto_resume=False,
                         ),
                         timeout=seconds_left,
@@ -718,13 +718,14 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
             # Brief anti-block cooldown between areas
             await asyncio.sleep(random.uniform(1.5, 3.0))
 
-        # Log shortfall if all areas finished without hitting the daily target
+        # Never mark the run as COMPLETED if the daily target was not reached
         if final_status == "COMPLETED":
             today_end = await get_user_daily_auto_leads_count(db, uid, tz_label)
             if today_end < daily_limit:
+                final_status = "PARTIALLY_COMPLETED"
                 logger.warning(
-                    f"[CRON_LF] Run {run_id} completed all {len(ordered_areas)} areas with shortfall: "
-                    f"{today_end}/{daily_limit} leads collected today."
+                    f"[CRON_LF] Run {run_id} finished all {len(ordered_areas)} areas with shortfall: "
+                    f"{today_end}/{daily_limit} leads collected today (marked PARTIALLY_COMPLETED)."
                 )
 
     except Exception as exc:

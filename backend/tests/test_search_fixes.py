@@ -114,6 +114,69 @@ def test_playwright_close_releases_semaphore_on_context_error():
     asyncio.run(_run())
 
 
+def test_scroller_continues_past_seen_urls_to_extract_new_leads():
+    engine = PlaywrightEngine()
+    engine._needs_proactor = False
+
+    seen_url_1 = "https://www.google.com/maps/place/Old+Biz+1"
+    seen_url_2 = "https://www.google.com/maps/place/Old+Biz+2"
+    new_url_1 = "https://www.google.com/maps/place/New+Biz+1"
+
+    cycle_state = {"n": 0}
+
+    async def fake_page_evaluate(script):
+        if "You've reached the end" in script:
+            return cycle_state["n"] >= 3
+        cycle_state["n"] += 1
+        if cycle_state["n"] == 1:
+            return [{"href": seen_url_1, "name": "Old Biz 1", "phone": None, "website": None}]
+        if cycle_state["n"] == 2:
+            return [
+                {"href": seen_url_1, "name": "Old Biz 1", "phone": None, "website": None},
+                {"href": seen_url_2, "name": "Old Biz 2", "phone": None, "website": None},
+            ]
+        return [
+            {"href": seen_url_1, "name": "Old Biz 1", "phone": None, "website": None},
+            {"href": seen_url_2, "name": "Old Biz 2", "phone": None, "website": None},
+            {
+                "href": new_url_1,
+                "name": "New Biz 1",
+                "phone": "+91 9876543210",
+                "website": "https://newbiz1.example.com",
+            },
+        ]
+
+    mock_page = MagicMock()
+    mock_page.url = "https://www.google.com/maps/search/travel+agency"
+    mock_page.evaluate = AsyncMock(side_effect=fake_page_evaluate)
+    mock_locator = MagicMock()
+    mock_locator.count = AsyncMock(return_value=1)
+    mock_page.locator.return_value = mock_locator
+    engine.page = mock_page
+    engine._scroll_feed = AsyncMock(return_value=True)
+
+    mock_worker_page = MagicMock()
+    mock_worker_page.is_closed.return_value = False
+    mock_ctx = MagicMock()
+    mock_ctx.new_page = AsyncMock(return_value=mock_worker_page)
+    engine.context = mock_ctx
+
+    async def _run():
+        results = []
+        async for item, url in engine.scroll_and_extract(
+            limit=10,
+            seen_urls={seen_url_1, seen_url_2},
+        ):
+            results.append((item, url))
+        return results
+
+    extracted = asyncio.run(_run())
+    assert len(extracted) == 1
+    assert extracted[0][1] == new_url_1
+    assert extracted[0][0]["name"] == "New Biz 1"
+
+
+
 
 def test_playwright_engine_init():
     eng = PlaywrightEngine()

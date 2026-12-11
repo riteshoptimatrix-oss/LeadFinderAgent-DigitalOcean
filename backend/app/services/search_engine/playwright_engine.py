@@ -48,7 +48,12 @@ def async_retry(retries=3, base_delay=2.0, max_delay=15.0):
                 except Exception as e:
                     last_exception = e
                     err_msg = str(e)
-                    if "NO_RESULTS_FOUND" in err_msg or "RATE_LIMIT_DETECTED" in err_msg:
+                    err_low = err_msg.lower()
+                    if (
+                        "NO_RESULTS_FOUND" in err_msg
+                        or "RATE_LIMIT_DETECTED" in err_msg
+                        or any(tok in err_low for tok in ("closed", "targetclosed", "disconnected"))
+                    ):
                         raise
                     if attempt < retries - 1:
                         logger.warning(f"[RETRY] Attempt {attempt + 1}/{retries} failed for {func.__name__}: {str(e)}. Retrying in {delay}s...")
@@ -291,6 +296,8 @@ class PlaywrightEngine:
                     pass
             return True
         except PlaywrightError as e:
+            if any(tok in str(e).lower() for tok in ("closed", "targetclosed", "disconnected")):
+                raise
             last_error = e
 
         # Fast-exit if Google Maps explicitly rendered a "No results" state (avoid 15s+ reload/retry)
@@ -325,6 +332,8 @@ class PlaywrightEngine:
             await self.handle_popups()
             return True
         except PlaywrightError as e:
+            if any(tok in str(e).lower() for tok in ("closed", "targetclosed", "disconnected")):
+                raise
             last_error = e
 
         logger.error(f"[ENGINE] Feed container not found. DOM might have changed or page didn't load properly: {last_error}")
@@ -339,6 +348,8 @@ class PlaywrightEngine:
 
     @async_retry(retries=2, base_delay=0.8, max_delay=3.0)
     async def _navigate_to_maps_internal(self, query: str) -> bool:
+        if not self.page or self.page.is_closed():
+            raise Exception("TargetClosed: browser page is closed")
         url = f"https://www.google.com/maps/search/{query.replace(' ', '+')}"
         nav_timeout = int(getattr(search_config, "NAVIGATION_TIMEOUT_MS", 20000) or 20000)
         

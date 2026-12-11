@@ -148,14 +148,21 @@ export default function CronLeadFinderPage() {
       try {
         const res = await api.get('/cron-leadfinder/monitor');
         return res.data?.data ?? null;
-      } catch {
+      } catch (err: unknown) {
+        const status = (err as { response?: { status?: number } })?.response?.status;
+        if (status === 401 || status === 403) {
+          throw err;
+        }
         return null;
       }
     },
     enabled: Boolean(userProfile && hasAccess),
     retry: false,
     refetchOnWindowFocus: true,
-    refetchInterval: (query) => (query.state.data?.is_running ? 1500 : 5000),
+    refetchInterval: (query) => {
+      if (query.state.error) return false;
+      return query.state.data?.is_running ? 1500 : 5000;
+    },
   });
 
   const config: CronScrapingConfig = useMemo(() => {

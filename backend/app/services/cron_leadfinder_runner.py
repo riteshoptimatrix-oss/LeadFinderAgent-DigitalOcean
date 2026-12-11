@@ -763,6 +763,110 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
     }
 
 
+def _iso_str(val: Any) -> Optional[str]:
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val.isoformat()
+    return str(val)
+
+
+def _map_legacy_auto_run_to_cron_record(
+    legacy_doc: Dict[str, Any],
+    default_keywords: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Map a legacy `auto_leadfinder_runs` document (read-only) to CronRunRecord shape."""
+    area_results: List[Dict[str, Any]] = []
+    for loc in legacy_doc.get("localities_processed") or []:
+        if not isinstance(loc, dict):
+            continue
+        raw_st = str(loc.get("status") or "COMPLETED").upper()
+        mapped_st = "EXHAUSTED" if raw_st == "ZERO_LEADS" else ("COMPLETED" if raw_st in ("COMPLETED", "PARTIAL") else raw_st)
+        st_iso = _iso_str(loc.get("actual_started_at") or loc.get("started_at"))
+        end_iso = _iso_str(loc.get("completed_at"))
+        dur_sec = 0
+        if st_iso and end_iso:
+            try:
+                dt1 = datetime.fromisoformat(st_iso.replace("Z", "+00:00"))
+                dt2 = datetime.fromisoformat(end_iso.replace("Z", "+00:00"))
+                dur_sec = max(0, int((dt2 - dt1).total_seconds()))
+            except Exception:
+                dur_sec = 0
+        area_results.append({
+            "area": loc.get("area") or loc.get("locality") or "",
+            "status": mapped_st,
+            "leads_saved": int(loc.get("leads_collected") or 0),
+            "job_id": str(loc["job_id"]) if loc.get("job_id") else None,
+            "keyword": legacy_doc.get("current_keyword"),
+            "started_at": st_iso,
+            "completed_at": end_iso,
+            "duration_seconds": dur_sec,
+        })
+
+    kw = legacy_doc.get("current_keyword")
+    keywords = [kw] if kw else list(default_keywords or [])
+    total_areas = max(
+        len(area_results),
+        len(legacy_doc.get("areas_scheduled") or []),
+        len(legacy_doc.get("area_queue_items") or []),
+    )
+    return {
+        "run_id": str(legacy_doc.get("_id") or uuid.uuid4()),
+        "trigger_type": str(legacy_doc.get("trigger_type") or "legacy").lower(),
+        "status": str(legacy_doc.get("status") or "COMPLETED").upper(),
+        "city": str(legacy_doc.get("target_city") or legacy_doc.get("city") or ""),
+        "keywords": keywords,
+        "daily_limit": int(legacy_doc.get("daily_limit_target") or legacy_doc.get("target_for_this_run") or 500),
+        "leads_collected": int(legacy_doc.get("total_collected") or 0),
+        "current_area": legacy_doc.get("current_area"),
+        "current_keyword": kw,
+        "total_areas": total_areas,
+        "completed_areas": len(area_results),
+        "area_results": area_results,
+        "started_at": _iso_str(legacy_doc.get("started_at")),
+        "completed_at": _iso_str(legacy_doc.get("completed_at")),
+        "error": legacy_doc.get("error_message"),
+        "is_legacy": True,
+    }
+
+
+def _map_legacy_search_job_to_cron_record(job_doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Map a historical `auto_leadfinder` `search_jobs` document (read-only) to CronRunRecord shape."""
+    job_id = str(job_doc.get("_id") or "")
+    saved = int(job_doc.get("completed_leads") or 0)
+    area_name = str(job_doc.get("area") or job_doc.get("city") or "Area")
+    kw = str(job_doc.get("keyword") or "")
+    st_iso = _iso_str(job_doc.get("created_at") or job_doc.get("started_at"))
+    end_iso = _iso_str(job_doc.get("completed_at") or job_doc.get("updated_at"))
+    return {
+        "run_id": f"legacy-job-{job_id}",
+        "trigger_type": "legacy",
+        "status": str(job_doc.get("status") or "COMPLETED").upper(),
+        "city": str(job_doc.get("city") or ""),
+        "keywords": [kw] if kw else [],
+        "daily_limit": int(job_doc.get("limit") or 500),
+        "leads_collected": saved,
+        "current_area": area_name,
+        "current_keyword": kw,
+        "total_areas": 1,
+        "completed_areas": 1,
+        "area_results": [{
+            "area": area_name,
+            "status": str(job_doc.get("status") or "COMPLETED").upper(),
+            "leads_saved": saved,
+            "job_id": job_id,
+            "keyword": kw,
+            "started_at": st_iso,
+            "completed_at": end_iso,
+            "duration_seconds": int(job_doc.get("duration_seconds") or 0),
+        }],
+        "started_at": st_iso,
+        "completed_at": end_iso,
+        "error": job_doc.get("error_message"),
+        "is_legacy": True,
+    }
+
+
 async def get_user_cron_monitor(user_id: str) -> Dict[str, Any]:
     """Return live stats, active run details, area queue, and recent run history for a user."""
     uid = str(user_id)
@@ -776,8 +880,9 @@ async def get_user_cron_monitor(user_id: str) -> Dict[str, Any]:
 
     active_run = None
     recent_runs: List[Dict[str, Any]] = []
+    known_job_ids = set()
     if db is not None:
-        cursor = db["cron_leadfinder_runs"].find({"user_id": uid}, {"_id": 0}).sort("started_at", -1).limit(10)
+        cursor = db["cron_leadfinder_runs"].find({"user_id": uid}, {"_id": 0}).sort("started_at", -1).limit(15)
         async for doc in cursor:
             if doc.get("status") == "RUNNING":
                 # Enrich live leads_saved & elapsed duration for the currently running area
@@ -816,12 +921,46 @@ async def get_user_cron_monitor(user_id: str) -> Dict[str, Any]:
                     total_live += int(item.get("leads_saved") or 0)
                 doc["leads_collected"] = max(int(doc.get("leads_collected") or 0), total_live)
 
+            for item in doc.get("area_results") or []:
+                if item.get("job_id"):
+                    known_job_ids.add(str(item["job_id"]))
+
             for dt_field in ("started_at", "completed_at", "updated_at"):
                 if isinstance(doc.get(dt_field), datetime):
                     doc[dt_field] = doc[dt_field].isoformat()
             if doc.get("status") == "RUNNING" and active_run is None:
                 active_run = doc
             recent_runs.append(doc)
+
+        # Read-only merge of legacy Auto LeadFinder runs & jobs strictly isolated by user_id
+        legacy_settings_kws: List[str] = []
+        legacy_settings_doc = await db["auto_leadfinder_settings"].find_one({"user_id": uid})
+        if legacy_settings_doc:
+            legacy_settings_kws = normalize_keywords(
+                legacy_settings_doc.get("keyword"),
+                legacy_settings_doc.get("industry_keywords"),
+            )
+            if not config:
+                daily_limit = int(legacy_settings_doc.get("daily_limit") or daily_limit)
+
+        legacy_runs_cursor = db["auto_leadfinder_runs"].find({"user_id": uid}).sort("started_at", -1).limit(15)
+        async for l_run in legacy_runs_cursor:
+            mapped_run = _map_legacy_auto_run_to_cron_record(l_run, default_keywords=legacy_settings_kws)
+            for item in mapped_run.get("area_results") or []:
+                if item.get("job_id"):
+                    known_job_ids.add(str(item["job_id"]))
+            recent_runs.append(mapped_run)
+
+        legacy_jobs_cursor = db["search_jobs"].find(
+            {"user_id": uid, "$or": AUTO_LEAD_MATCH_OR}
+        ).sort("created_at", -1).limit(20)
+        async for l_job in legacy_jobs_cursor:
+            jid = str(l_job.get("_id") or "")
+            if jid and jid not in known_job_ids:
+                recent_runs.append(_map_legacy_search_job_to_cron_record(l_job))
+
+        recent_runs.sort(key=lambda r: str(r.get("started_at") or ""), reverse=True)
+        recent_runs = recent_runs[:25]
 
     stop_requested = bool(_active_stop_events.get(uid) and _active_stop_events[uid].is_set())
     task_alive = uid in _active_run_tasks and not _active_run_tasks[uid].done()

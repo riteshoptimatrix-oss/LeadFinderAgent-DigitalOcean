@@ -6,6 +6,8 @@ from app.services.cron_leadfinder_runner import (
     AREA_MAX_DURATION_SECONDS,
     _build_ordered_areas,
     _finalize_running_area_results,
+    _map_legacy_auto_run_to_cron_record,
+    _map_legacy_search_job_to_cron_record,
     compute_area_quota,
     compute_next_area_cursor,
     normalize_keywords,
@@ -71,3 +73,55 @@ def test_compute_next_area_cursor_handles_stop_and_rotation():
     assert compute_next_area_cursor(all_raw, "Adhewada", "STOPPED", fallback_idx=0) == 1
     # Completed last area -> wraps around to 0
     assert compute_next_area_cursor(all_raw, "Aksharwadi", "COMPLETED", fallback_idx=3) == 0
+
+
+def test_legacy_auto_run_and_job_mapping():
+    legacy_run = {
+        "_id": "6b18f631df82f89ae595d406",
+        "trigger_type": "MANUAL",
+        "status": "CANCELLED",
+        "target_city": "Mahesana",
+        "daily_limit_target": 500,
+        "total_collected": 2,
+        "started_at": datetime(2026, 12, 9, 6, 33, 21, tzinfo=timezone.utc),
+        "completed_at": datetime(2026, 12, 9, 6, 43, 16, tzinfo=timezone.utc),
+        "localities_processed": [
+            {
+                "area": "Aalampur",
+                "status": "ZERO_LEADS",
+                "leads_collected": 0,
+                "actual_started_at": "2026-12-09T06:33:21+00:00",
+                "completed_at": "2026-12-09T06:34:38+00:00",
+            },
+            {
+                "area": "Aanandpura (Nandasan)",
+                "status": "PARTIAL",
+                "leads_collected": 2,
+                "actual_started_at": "2026-12-09T06:34:38+00:00",
+                "completed_at": "2026-12-09T06:39:33+00:00",
+            },
+        ],
+    }
+    mapped_run = _map_legacy_auto_run_to_cron_record(legacy_run, default_keywords=["Travel Agency"])
+    assert mapped_run["is_legacy"] is True
+    assert mapped_run["city"] == "Mahesana"
+    assert mapped_run["leads_collected"] == 2
+    assert mapped_run["completed_areas"] == 2
+    assert mapped_run["area_results"][0]["status"] == "EXHAUSTED"
+    assert mapped_run["area_results"][1]["status"] == "COMPLETED"
+    assert mapped_run["area_results"][1]["leads_saved"] == 2
+
+    legacy_job = {
+        "_id": "6b18f0000000000000000001",
+        "city": "Mahesana",
+        "area": "Adesar",
+        "keyword": "Travel Agency",
+        "status": "COMPLETED",
+        "completed_leads": 15,
+        "limit": 500,
+        "created_at": datetime(2026, 12, 9, 5, 0, 0, tzinfo=timezone.utc),
+    }
+    mapped_job = _map_legacy_search_job_to_cron_record(legacy_job)
+    assert mapped_job["is_legacy"] is True
+    assert mapped_job["leads_collected"] == 15
+    assert mapped_job["area_results"][0]["job_id"] == "6b18f0000000000000000001"

@@ -47,6 +47,7 @@ export interface CronRunRecord {
   started_at?: string | null;
   completed_at?: string | null;
   error?: string | null;
+  is_legacy?: boolean;
 }
 
 export interface QueuedAreaItem {
@@ -391,7 +392,12 @@ export default function ScheduledTaskMonitor({
                 (monitor?.recent_runs ?? []).map((run) => (
                   <tr key={run.run_id} className="hover:bg-slate-50/60">
                     <td className="py-2.5 px-4 font-medium text-slate-700 capitalize">
-                      {run.trigger_type}
+                      <span>{run.trigger_type}</span>
+                      {run.is_legacy && (
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[9.5px] font-semibold text-slate-500 uppercase">
+                          Legacy
+                        </span>
+                      )}
                     </td>
                     <td className="py-2.5 px-4 text-slate-700">
                       <div className="font-semibold">{run.city}</div>

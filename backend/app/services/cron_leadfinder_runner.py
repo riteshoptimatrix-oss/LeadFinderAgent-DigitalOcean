@@ -6,7 +6,7 @@ import re
 import uuid
 import zoneinfo
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from apscheduler.triggers.cron import CronTrigger
 from bson import ObjectId
@@ -19,11 +19,12 @@ from app.services.search_engine.service import SearchService
 logger = logging.getLogger("cron_leadfinder.runner")
 
 AREA_MAX_DURATION_SECONDS = 15 * 60  # 15 minutes max per area
+AREA_PARALLEL_CONCURRENCY = 2  # Run up to 2 areas concurrently with dynamic quota splitting
 
 # In-memory cooperative stop events & active tasks keyed by user_id
 _active_stop_events: Dict[str, asyncio.Event] = {}
 _active_run_tasks: Dict[str, asyncio.Task] = {}
-_active_job_ids: Dict[str, str] = {}
+_active_job_ids: Dict[str, Set[str]] = {}
 
 AUTO_LEAD_MATCH_OR = [
     {"is_auto_lead": True},
@@ -89,12 +90,16 @@ def normalize_keywords(keyword: Optional[str] = None, keywords: Optional[List[st
     return result
 
 
-def compute_area_quota(remaining_daily: int, remaining_areas: int = 1) -> int:
+def compute_area_quota(remaining_daily: int, active_slots: int = 1) -> int:
     """
-    Each area scrapes toward the full remaining daily target (up to its 15-minute window),
-    never artificially capping an area below the remaining daily goal.
+    Dynamically split remaining daily quota across currently active parallel area slots
+    (e.g., remaining_daily / 2 when 2 areas run simultaneously).
     """
-    return max(0, int(remaining_daily))
+    rem = max(0, int(remaining_daily))
+    if rem <= 0:
+        return 0
+    slots = max(1, int(active_slots or 1))
+    return max(1, math.ceil(rem / slots))
 
 
 def _start_of_today_utc(tz_label: Optional[str]) -> datetime:
@@ -409,8 +414,8 @@ async def stop_user_auto_leadfinder(user_id: str) -> Dict[str, Any]:
     if evt:
         evt.set()
 
-    current_job_id = _active_job_ids.get(uid)
-    if current_job_id:
+    active_jobs = list(_active_job_ids.get(uid) or ())
+    for current_job_id in active_jobs:
         try:
             await SearchEngineAPI().stop_job(current_job_id)
         except Exception as exc:
@@ -524,199 +529,224 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
         from app.services.credit_service import FEATURE_LEAD_SEARCH
         from app.services.credit_pricing_service import validate_credits_for_feature
 
-        for idx, area_name in enumerate(ordered_areas):
-            if stop_event.is_set():
-                final_status = "STOPPED"
-                break
+        state_lock = asyncio.Lock()
+        next_idx_box = [0]
+        completed_count_box = [0]
+        active_areas_set: Set[str] = set()
+        worker_count = max(1, min(AREA_PARALLEL_CONCURRENCY, len(ordered_areas)))
+        _active_job_ids[uid] = set()
 
-            today_now = await get_user_daily_auto_leads_count(db, uid, tz_label)
-            remaining_daily = max(0, daily_limit - today_now)
-            if remaining_daily <= 0:
-                break
+        async def _area_worker(worker_num: int) -> None:
+            nonlocal run_leads_collected, final_status, final_error
 
-            # Credit check before each area
-            try:
-                await validate_credits_for_feature(db, user_id=uid, feature_key=FEATURE_LEAD_SEARCH, quantity=1)
-            except Exception as cred_err:
-                final_status = "STOPPED"
-                final_error = f"Stopped due to credit/access limit: {cred_err}"
-                break
+            while not stop_event.is_set():
+                async with state_lock:
+                    if stop_event.is_set() or next_idx_box[0] >= len(ordered_areas):
+                        return
 
-            area_target = compute_area_quota(remaining_daily, len(ordered_areas) - idx)
-            area_saved_total = 0
-            area_started_at = datetime.now(timezone.utc)
-            area_deadline = asyncio.get_running_loop().time() + AREA_MAX_DURATION_SECONDS
-            area_timed_out = False
-            area_results[idx]["status"] = "RUNNING"
-            area_results[idx]["started_at"] = area_started_at.isoformat()
+                    today_now = await get_user_daily_auto_leads_count(db, uid, tz_label)
+                    remaining_daily = max(0, daily_limit - today_now)
+                    if remaining_daily <= 0:
+                        return
 
-            await db["cron_leadfinder_runs"].update_one(
-                {"run_id": run_id},
-                {"$set": {
-                    "current_area": area_name,
-                    "area_results": area_results,
-                    "updated_at": datetime.now(timezone.utc),
-                }},
-            )
-
-            for kw in keywords:
-                if stop_event.is_set() or area_saved_total >= area_target:
-                    break
-
-                seconds_left = area_deadline - asyncio.get_running_loop().time()
-                if seconds_left <= 1.0:
-                    area_timed_out = True
-                    break
-
-                today_now = await get_user_daily_auto_leads_count(db, uid, tz_label)
-                remaining_daily = max(0, daily_limit - today_now)
-                if remaining_daily <= 0:
-                    break
-
-                per_kw_limit = min(remaining_daily, area_target - area_saved_total)
-                if per_kw_limit <= 0:
-                    break
-
-                area_results[idx]["keyword"] = kw
-                await db["cron_leadfinder_runs"].update_one(
-                    {"run_id": run_id},
-                    {"$set": {"current_keyword": kw, "updated_at": datetime.now(timezone.utc)}},
-                )
-
-                job_id = await search_api.progress.create_job(
-                    keyword=kw,
-                    area=area_name,
-                    city=config.get("city", ""),
-                    state=config.get("state", ""),
-                    country=config.get("country", ""),
-                    limit=per_kw_limit,
-                    provider="Auto LeadFinder",
-                    user_id=uid,
-                    exhaustive=True,
-                    grid_size=3,
-                    target_cap=config.get("target_cap", "ALL"),
-                    auto_resume=False,
-                )
-                _active_job_ids[uid] = job_id
-                area_results[idx]["job_id"] = job_id
-                await db["cron_leadfinder_runs"].update_one(
-                    {"run_id": run_id},
-                    {"$set": {
-                        "area_results": area_results,
-                        "updated_at": datetime.now(timezone.utc),
-                    }},
-                )
-
-                try:
-                    await asyncio.wait_for(
-                        search_service.execute_job(
-                            job_id=job_id,
-                            keyword=kw,
-                            area=area_name,
-                            city=config.get("city", ""),
-                            state=config.get("state", ""),
-                            country=config.get("country", ""),
-                            limit=per_kw_limit,
-                            provider="Auto LeadFinder",
-                            user_id=uid,
-                            exhaustive=True,
-                            grid_size=3,
-                            target_cap=config.get("target_cap", "ALL"),
-                            max_consecutive_zero_queries=None,
-                            max_consecutive_skipped=None,
-                            auto_resume=False,
-                        ),
-                        timeout=seconds_left,
-                    )
-                except asyncio.TimeoutError:
-                    area_timed_out = True
-                    logger.info(
-                        f"[CRON_LF] 15-minute window expired for area '{area_name}' (job {job_id}); stopping area cleanly and advancing."
-                    )
+                    # Credit check before claiming next area
                     try:
-                        await search_api.stop_job(job_id)
-                    except Exception as stop_exc:
-                        logger.warning(f"[CRON_LF] Failed stopping timed-out job {job_id}: {stop_exc}")
-                    # Recycle shared Chromium after a forced area timeout if no other job holds a slot,
-                    # preventing hung/leaked renderer tabs from stalling the next area.
-                    try:
-                        from app.core.browser import shared_browser_manager
-                        from app.core.config import settings as _app_settings
-                        max_conc = max(1, int(_app_settings.BROWSER_MAX_CONCURRENCY))
-                        if shared_browser_manager.semaphore._value >= max_conc:
-                            await shared_browser_manager.restart()
-                    except Exception as restart_exc:
-                        logger.warning(f"[CRON_LF] Shared browser restart skipped after timeout: {restart_exc}")
-                except Exception as job_exc:
-                    err_str = str(job_exc)
-                    if "RATE_LIMIT_DETECTED" in err_str:
-                        final_status = "FAILED"
-                        final_error = err_str
-                        area_results[idx]["status"] = "FAILED"
+                        await validate_credits_for_feature(db, user_id=uid, feature_key=FEATURE_LEAD_SEARCH, quantity=1)
+                    except Exception as cred_err:
+                        final_status = "STOPPED"
+                        final_error = f"Stopped due to credit/access limit: {cred_err}"
                         stop_event.set()
+                        return
+
+                    idx = next_idx_box[0]
+                    next_idx_box[0] += 1
+                    area_name = ordered_areas[idx]
+
+                    # Split remaining daily leads dynamically across active parallel slots
+                    active_slots = max(1, min(worker_count, len(ordered_areas) - idx))
+                    area_target = compute_area_quota(remaining_daily, active_slots)
+                    area_started_at = datetime.now(timezone.utc)
+                    area_results[idx]["status"] = "RUNNING"
+                    area_results[idx]["started_at"] = area_started_at.isoformat()
+                    active_areas_set.add(area_name)
+
+                    await db["cron_leadfinder_runs"].update_one(
+                        {"run_id": run_id},
+                        {"$set": {
+                            "current_area": ", ".join(sorted(active_areas_set)),
+                            "active_areas": sorted(active_areas_set),
+                            "area_results": area_results,
+                            "updated_at": datetime.now(timezone.utc),
+                        }},
+                    )
+
+                area_saved_total = 0
+                area_deadline = asyncio.get_running_loop().time() + AREA_MAX_DURATION_SECONDS
+                area_timed_out = False
+
+                for kw in keywords:
+                    if stop_event.is_set() or area_saved_total >= area_target:
                         break
-                    logger.warning(f"[CRON_LF] Area '{area_name}' keyword '{kw}' error: {err_str}")
-                finally:
-                    _active_job_ids.pop(uid, None)
 
-                saved_for_job = await db["leads"].count_documents({"source_job_id": job_id})
-                area_saved_total += int(saved_for_job)
-                run_leads_collected += int(saved_for_job)
+                    seconds_left = area_deadline - asyncio.get_running_loop().time()
+                    if seconds_left <= 1.0:
+                        area_timed_out = True
+                        break
 
-                if area_timed_out:
-                    break
+                    today_now = await get_user_daily_auto_leads_count(db, uid, tz_label)
+                    remaining_daily = max(0, daily_limit - today_now)
+                    if remaining_daily <= 0:
+                        break
 
-            area_ended_at = datetime.now(timezone.utc)
-            area_results[idx]["completed_at"] = area_ended_at.isoformat()
-            area_results[idx]["duration_seconds"] = int((area_ended_at - area_started_at).total_seconds())
+                    per_kw_limit = min(remaining_daily, area_target - area_saved_total)
+                    if per_kw_limit <= 0:
+                        break
 
-            if area_results[idx]["status"] == "RUNNING":
+                    job_id = await search_api.progress.create_job(
+                        keyword=kw,
+                        area=area_name,
+                        city=config.get("city", ""),
+                        state=config.get("state", ""),
+                        country=config.get("country", ""),
+                        limit=per_kw_limit,
+                        provider="Auto LeadFinder",
+                        user_id=uid,
+                        exhaustive=True,
+                        grid_size=3,
+                        target_cap=config.get("target_cap", "ALL"),
+                        auto_resume=False,
+                    )
+                    _active_job_ids.setdefault(uid, set()).add(job_id)
+
+                    async with state_lock:
+                        area_results[idx]["keyword"] = kw
+                        area_results[idx]["job_id"] = job_id
+                        await db["cron_leadfinder_runs"].update_one(
+                            {"run_id": run_id},
+                            {"$set": {
+                                "current_keyword": kw,
+                                "area_results": area_results,
+                                "updated_at": datetime.now(timezone.utc),
+                            }},
+                        )
+
+                    try:
+                        await asyncio.wait_for(
+                            search_service.execute_job(
+                                job_id=job_id,
+                                keyword=kw,
+                                area=area_name,
+                                city=config.get("city", ""),
+                                state=config.get("state", ""),
+                                country=config.get("country", ""),
+                                limit=per_kw_limit,
+                                provider="Auto LeadFinder",
+                                user_id=uid,
+                                exhaustive=True,
+                                grid_size=3,
+                                target_cap=config.get("target_cap", "ALL"),
+                                max_consecutive_zero_queries=None,
+                                max_consecutive_skipped=None,
+                                auto_resume=False,
+                            ),
+                            timeout=seconds_left,
+                        )
+                    except asyncio.TimeoutError:
+                        area_timed_out = True
+                        logger.info(
+                            f"[CRON_LF] 15-minute window expired for area '{area_name}' (job {job_id}); stopping area cleanly and advancing."
+                        )
+                        try:
+                            await search_api.stop_job(job_id)
+                        except Exception as stop_exc:
+                            logger.warning(f"[CRON_LF] Failed stopping timed-out job {job_id}: {stop_exc}")
+                        # Recycle shared Chromium after a forced area timeout only if no other job holds a slot
+                        try:
+                            from app.core.browser import shared_browser_manager
+                            from app.core.config import settings as _app_settings
+                            max_conc = max(1, int(_app_settings.BROWSER_MAX_CONCURRENCY))
+                            if shared_browser_manager.semaphore._value >= max_conc:
+                                await shared_browser_manager.restart()
+                        except Exception as restart_exc:
+                            logger.warning(f"[CRON_LF] Shared browser restart skipped after timeout: {restart_exc}")
+                    except Exception as job_exc:
+                        err_str = str(job_exc)
+                        if "RATE_LIMIT_DETECTED" in err_str:
+                            async with state_lock:
+                                final_status = "FAILED"
+                                final_error = err_str
+                                area_results[idx]["status"] = "FAILED"
+                                stop_event.set()
+                            break
+                        logger.warning(f"[CRON_LF] Area '{area_name}' keyword '{kw}' error: {err_str}")
+                    finally:
+                        _active_job_ids.get(uid, set()).discard(job_id)
+
+                    saved_for_job = await db["leads"].count_documents({"source_job_id": job_id})
+                    area_saved_total += int(saved_for_job)
+                    async with state_lock:
+                        run_leads_collected += int(saved_for_job)
+
+                    if area_timed_out:
+                        break
+
+                area_ended_at = datetime.now(timezone.utc)
+                async with state_lock:
+                    area_results[idx]["completed_at"] = area_ended_at.isoformat()
+                    area_results[idx]["duration_seconds"] = int((area_ended_at - area_started_at).total_seconds())
+
+                    if area_results[idx]["status"] == "RUNNING":
+                        if stop_event.is_set():
+                            area_results[idx]["status"] = "STOPPED"
+                            if final_status == "COMPLETED":
+                                final_status = "STOPPED"
+                        elif area_timed_out:
+                            area_results[idx]["status"] = "COMPLETED"
+                        elif area_saved_total == 0:
+                            area_results[idx]["status"] = "EXHAUSTED"
+                            exhausted_set.add(area_name.strip().casefold())
+                        else:
+                            area_results[idx]["status"] = "COMPLETED"
+                    area_results[idx]["leads_saved"] = area_saved_total
+                    active_areas_set.discard(area_name)
+                    completed_count_box[0] += 1
+
+                    # Advance cursor using the area's true index in all_raw so resume continues accurately
+                    all_raw = list((stored_areas or {}).get("areas") or [])
+                    next_cursor = compute_next_area_cursor(
+                        all_raw=all_raw,
+                        area_name=area_name,
+                        area_status=area_results[idx]["status"],
+                        fallback_idx=idx,
+                    )
+                    await db["cron_leadfinder_configs"].update_one(
+                        {"user_id": uid},
+                        {"$set": {
+                            "area_cursor_index": next_cursor,
+                            "exhausted_areas": list(exhausted_set),
+                            "updated_at": datetime.now(timezone.utc),
+                        }},
+                    )
+
+                    await db["cron_leadfinder_runs"].update_one(
+                        {"run_id": run_id},
+                        {"$set": {
+                            "current_area": ", ".join(sorted(active_areas_set)) if active_areas_set else None,
+                            "active_areas": sorted(active_areas_set),
+                            "leads_collected": run_leads_collected,
+                            "completed_areas": completed_count_box[0],
+                            "area_results": area_results,
+                            "updated_at": datetime.now(timezone.utc),
+                        }},
+                    )
+
                 if stop_event.is_set():
-                    area_results[idx]["status"] = "STOPPED"
-                    final_status = "STOPPED"
-                elif area_timed_out:
-                    area_results[idx]["status"] = "COMPLETED"
-                elif area_saved_total == 0:
-                    area_results[idx]["status"] = "EXHAUSTED"
-                    exhausted_set.add(area_name.strip().casefold())
-                else:
-                    area_results[idx]["status"] = "COMPLETED"
-            area_results[idx]["leads_saved"] = area_saved_total
+                    return
 
-            # Advance cursor using the area's true index in all_raw so resume continues accurately:
-            # - If STOPPED mid-area, keep cursor on this area so Resume retries it.
-            # - If COMPLETED/EXHAUSTED, advance cursor to the next area in all_raw.
-            all_raw = list((stored_areas or {}).get("areas") or [])
-            next_cursor = compute_next_area_cursor(
-                all_raw=all_raw,
-                area_name=area_name,
-                area_status=area_results[idx]["status"],
-                fallback_idx=idx,
-            )
-            await db["cron_leadfinder_configs"].update_one(
-                {"user_id": uid},
-                {"$set": {
-                    "area_cursor_index": next_cursor,
-                    "exhausted_areas": list(exhausted_set),
-                    "updated_at": datetime.now(timezone.utc),
-                }},
-            )
+                # Brief anti-block cooldown before claiming next area
+                await asyncio.sleep(random.uniform(1.0, 2.5))
 
-            await db["cron_leadfinder_runs"].update_one(
-                {"run_id": run_id},
-                {"$set": {
-                    "leads_collected": run_leads_collected,
-                    "completed_areas": idx + 1,
-                    "area_results": area_results,
-                    "updated_at": datetime.now(timezone.utc),
-                }},
-            )
-
-            if stop_event.is_set():
-                break
-
-            # Brief anti-block cooldown between areas
-            await asyncio.sleep(random.uniform(1.5, 3.0))
+        await asyncio.gather(*[_area_worker(w) for w in range(worker_count)])
 
         # Never mark the run as COMPLETED if the daily target was not reached
         if final_status == "COMPLETED":
@@ -902,6 +932,7 @@ async def get_user_cron_monitor(user_id: str) -> Dict[str, Any]:
                 total_live = 0
                 now_utc = datetime.now(timezone.utc)
                 any_child_active = False
+                active_area_names: List[str] = []
                 for item in doc.get("area_results") or []:
                     if item.get("job_id") and item.get("status") in ("RUNNING", "STOPPED"):
                         live_cnt = await db["leads"].count_documents({"source_job_id": item["job_id"]})
@@ -927,7 +958,8 @@ async def get_user_cron_monitor(user_id: str) -> Dict[str, Any]:
                                 item["current_step"] = job_doc.get("current_step")
                                 item["discovered"] = int(job_doc.get("total_found") or 0)
                                 doc["status"] = "RUNNING"
-                                doc["current_area"] = item.get("area")
+                                if item.get("area"):
+                                    active_area_names.append(str(item["area"]))
                                 doc["current_step"] = job_doc.get("current_step")
                                 doc["current_stage"] = job_doc.get("current_stage")
                             elif item.get("status") == "STOPPED" and j_status in ("COMPLETED", "PARTIALLY_COMPLETED"):
@@ -941,6 +973,9 @@ async def get_user_cron_monitor(user_id: str) -> Dict[str, Any]:
                             except Exception:
                                 pass
                     total_live += int(item.get("leads_saved") or 0)
+                if active_area_names:
+                    doc["current_area"] = ", ".join(active_area_names)
+                    doc["active_areas"] = active_area_names
                 doc["leads_collected"] = max(int(doc.get("leads_collected") or 0), total_live)
                 if any_child_active:
                     doc["error"] = None

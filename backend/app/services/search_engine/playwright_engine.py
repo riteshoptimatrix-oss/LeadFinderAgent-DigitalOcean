@@ -750,6 +750,15 @@ class PlaywrightEngine:
             return
 
         desired_workers = max(1, int(getattr(search_config, "EXTRACTION_WORKERS", 8) or 8))
+        try:
+            from app.core.browser import shared_browser_manager
+            from app.core.config import settings as _app_settings
+            max_conc = max(1, int(getattr(_app_settings, "BROWSER_MAX_CONCURRENCY", 1) or 1))
+            active_slots = max_conc - int(shared_browser_manager.semaphore._value)
+            if active_slots >= 2:
+                desired_workers = min(desired_workers, 2)
+        except Exception:
+            pass
         while len(self._worker_pages) < desired_workers:
             try:
                 wp = await self.context.new_page()

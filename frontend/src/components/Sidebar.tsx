@@ -166,7 +166,6 @@ export default function Sidebar() {
       items: [
         ...(hasCronLeadFinderAccess ? [{
           name: 'Cron LeadFinder',
-          status: 'Coming Soon',
           href: '/dashboard/cron-leadfinder',
           icon: CalendarClock,
           badgeBox: {

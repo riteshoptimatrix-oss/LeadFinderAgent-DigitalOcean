@@ -55,6 +55,16 @@ body {
   animation: fade-up 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes filter-bar-indeterminate {
+  0% { transform: translateX(-100%) scaleX(0.35); }
+  50% { transform: translateX(35%) scaleX(0.6); }
+  100% { transform: translateX(120%) scaleX(0.35); }
+}
+
+.animate-filter-bar {
+  animation: filter-bar-indeterminate 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @keyframes float-slow {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-14px); }
@@ -417,7 +427,8 @@ body {
   .page-aurora-3,
   .page-wave-1,
   .page-wave-2,
-  .page-particle {
+  .page-particle,
+  .animate-filter-bar {
     animation: none !important;
     will-change: auto;
   }

@@ -1113,7 +1113,7 @@ function LeadsPageContent() {
   });
 
   // Main leads query with automatic backend sync
-  const { data, isLoading, isError, refetch: refetchLeads } = useQuery({
+  const { data, isLoading, isFetching, isPlaceholderData, isError, refetch: refetchLeads } = useQuery({
     queryKey: [
       'leads',
       page,
@@ -1158,6 +1158,7 @@ function LeadsPageContent() {
 
   const leads = data?.data || [];
   const total = data?.total || 0;
+  const isFiltering = isLoading || (isFetching && isPlaceholderData);
   const totalPages = Math.ceil(total / limit) || 1;
 
   const toggleSelectAll = () => {
@@ -2628,7 +2629,7 @@ function LeadsPageContent() {
         viewMode={viewMode}
         onViewModeChange={setViewMode}
         totalLeads={total}
-        isLoading={isLoading}
+        isLoading={isFiltering}
         onClearAll={clearAllFilters}
         activeSessionLabel={
           activeSession
@@ -2875,7 +2876,13 @@ function LeadsPageContent() {
         /* ENTERPRISE 7-COLUMN TABLE (DESKTOP/TABLET) + CARD LIST (MOBILE) */
         <>
           {/* Desktop & Tablet Table (Zero unnecessary horizontal overflow) */}
-          <div className="hidden md:block bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-visible">
+          <div className={`relative hidden md:block bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-visible transition-opacity duration-200 ${isFetching && isPlaceholderData ? 'opacity-60 pointer-events-none' : 'opacity-100'}`}>
+            {isFetching && isPlaceholderData && (
+              <div className="absolute top-3 right-3 z-20 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/95 border border-blue-200 shadow-md text-xs font-semibold text-blue-700">
+                <span className="w-3.5 h-3.5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                <span>Updating results...</span>
+              </div>
+            )}
             <div tabIndex={0} role="region" aria-label="Leads directory table" className="w-full focus:outline-none">
               <table className="w-full text-left border-separate border-spacing-0">
                 <thead className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs text-[11px] font-bold text-slate-500 uppercase tracking-wider">

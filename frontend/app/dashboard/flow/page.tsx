@@ -39,10 +39,13 @@ import {
   Move,
   Play,
   Pause,
+  Loader2,
+  LayoutGrid,
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 
 type ExecutionType = 'Automated' | 'External Provider' | 'Human Review';
+type InspectorTab = 'output' | 'input' | 'status';
 
 interface FlowStep {
   id: number;
@@ -55,6 +58,8 @@ interface FlowStep {
   iconBg: string;
   iconColor: string;
   nodeBorder: string;
+  sampleDurationMs: number;
+  sampleOutput: Record<string, unknown>;
 }
 
 interface FlowDefinition {
@@ -111,6 +116,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-blue-50/70',
         iconColor: 'text-blue-600',
         nodeBorder: 'border-blue-200/80',
+        sampleDurationMs: 420,
+        sampleOutput: { query: 'Dental Clinics', city: 'Austin, TX', raw_discovered: 48, source: 'google_maps' },
       },
       {
         id: 2,
@@ -123,6 +130,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-indigo-50/70',
         iconColor: 'text-indigo-600',
         nodeBorder: 'border-indigo-200/80',
+        sampleDurationMs: 65,
+        sampleOutput: { normalized_records: 48, valid_e164_phones: 44, normalized_urls: 41 },
       },
       {
         id: 3,
@@ -135,6 +144,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-purple-50/70',
         iconColor: 'text-purple-600',
         nodeBorder: 'border-purple-200/80',
+        sampleDurationMs: 310,
+        sampleOutput: { reachable_domains: 39, mx_verified_emails: 31, bounced: 3 },
       },
       {
         id: 4,
@@ -147,6 +158,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-pink-50/70',
         iconColor: 'text-pink-600',
         nodeBorder: 'border-pink-200/80',
+        sampleDurationMs: 120,
+        sampleOutput: { avg_completeness: 84, flagged_for_review: 5, auto_approved: 34 },
       },
       {
         id: 5,
@@ -159,6 +172,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-rose-50/70',
         iconColor: 'text-rose-600',
         nodeBorder: 'border-rose-200/80',
+        sampleDurationMs: 48,
+        sampleOutput: { inserted: 36, duplicates_skipped: 3, collection: 'leads' },
       },
       {
         id: 6,
@@ -171,6 +186,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-amber-50/70',
         iconColor: 'text-amber-600',
         nodeBorder: 'border-amber-200/80',
+        sampleDurationMs: 18,
+        sampleOutput: { ws_event: 'job.completed', saved_leads: 36, status: 'streamed' },
       },
     ],
   },
@@ -200,6 +217,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-emerald-50/70',
         iconColor: 'text-emerald-600',
         nodeBorder: 'border-emerald-200/80',
+        sampleDurationMs: 390,
+        sampleOutput: { url: 'https://smilecare-austin.com', html_kb: 142, status_code: 200 },
       },
       {
         id: 2,
@@ -212,6 +231,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-cyan-50/70',
         iconColor: 'text-cyan-600',
         nodeBorder: 'border-cyan-200/80',
+        sampleDurationMs: 42,
+        sampleOutput: { clean_tokens: 1240, sections: ['services', 'about', 'contact'] },
       },
       {
         id: 3,
@@ -224,6 +245,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-violet-50/70',
         iconColor: 'text-violet-600',
         nodeBorder: 'border-violet-200/80',
+        sampleDurationMs: 280,
+        sampleOutput: { emails: ['hello@smilecare-austin.com'], socials: ['linkedin', 'instagram'] },
       },
       {
         id: 4,
@@ -236,6 +259,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-pink-50/70',
         iconColor: 'text-pink-600',
         nodeBorder: 'border-pink-200/80',
+        sampleDurationMs: 210,
+        sampleOutput: { segment: 'B2C Healthcare', tone: 'Professional', relevance: 'High' },
       },
       {
         id: 5,
@@ -248,6 +273,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-amber-50/70',
         iconColor: 'text-amber-600',
         nodeBorder: 'border-amber-200/80',
+        sampleDurationMs: 35,
+        sampleOutput: { lead_score: 88, tier: 'Hot', factors: { contact: 35, web: 23, ai: 30 } },
       },
       {
         id: 6,
@@ -260,6 +287,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-blue-50/70',
         iconColor: 'text-blue-600',
         nodeBorder: 'border-blue-200/80',
+        sampleDurationMs: 28,
+        sampleOutput: { stage: 'Enriched', ready_for_outreach: true, audit_logged: true },
       },
     ],
   },
@@ -289,6 +318,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-sky-50/70',
         iconColor: 'text-sky-600',
         nodeBorder: 'border-sky-200/80',
+        sampleDurationMs: 90,
+        sampleOutput: { format: 'Cold Email', audience: 'Dental Clinics', goal: 'Book Demo' },
       },
       {
         id: 2,
@@ -301,6 +332,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-blue-50/70',
         iconColor: 'text-blue-600',
         nodeBorder: 'border-blue-200/80',
+        sampleDurationMs: 25,
+        sampleOutput: { endpoint: '/ai-content/generate', tone: 'Concise', max_words: 140 },
       },
       {
         id: 3,
@@ -313,6 +346,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-indigo-50/70',
         iconColor: 'text-indigo-600',
         nodeBorder: 'border-indigo-200/80',
+        sampleDurationMs: 460,
+        sampleOutput: { subject: 'Quick idea for SmileCare Austin', variants: 2, status: 'generated' },
       },
       {
         id: 4,
@@ -325,6 +360,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-violet-50/70',
         iconColor: 'text-violet-600',
         nodeBorder: 'border-violet-200/80',
+        sampleDurationMs: 110,
+        sampleOutput: { action: 'shorten_cta', endpoint: '/ai-content/modify', approved_draft: true },
       },
       {
         id: 5,
@@ -337,6 +374,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-teal-50/70',
         iconColor: 'text-teal-600',
         nodeBorder: 'border-teal-200/80',
+        sampleDurationMs: 22,
+        sampleOutput: { saved_to_history: true, revision: 2 },
       },
       {
         id: 6,
@@ -349,6 +388,8 @@ const FLOWS: FlowDefinition[] = [
         iconBg: 'bg-emerald-50/70',
         iconColor: 'text-emerald-600',
         nodeBorder: 'border-emerald-200/80',
+        sampleDurationMs: 15,
+        sampleOutput: { channel: 'Email AI Agent', ready_to_send: true },
       },
     ],
   },
@@ -356,22 +397,53 @@ const FLOWS: FlowDefinition[] = [
 
 // 3 independent horizontal workflow swimlanes (no connections between the 3 flows)
 const CANVAS_WIDTH = 1380;
-const CANVAS_HEIGHT = 670;
+const CANVAS_HEIGHT = 684;
 const LANE_WIDTH = 1320;
-const LANE_HEIGHT = 196;
+const LANE_HEIGHT = 204;
 const LANE_X = 30;
 const LANE_Y: Record<string, number> = {
-  'search-leads': 24,
-  'ai-analysis': 238,
-  'ai-content': 452,
+  'search-leads': 22,
+  'ai-analysis': 240,
+  'ai-content': 458,
 };
+
+const NODE_WIDTH = 186;
+const NODE_HEIGHT = 82;
+
+function getDefaultNodePos(idx: number): { x: number; y: number } {
+  return {
+    x: 20 + idx * 218,
+    y: 78 + (idx % 2 === 0 ? -12 : 12),
+  };
+}
 
 export default function FlowOfLeadFinderPage() {
   const [activeFlowId, setActiveFlowId] = useState<string>(FLOWS[0].id);
   const [selectedStep, setSelectedStep] = useState<{ flowId: string; stepId: number } | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(false);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('output');
   const [isAnimating, setIsAnimating] = useState<boolean>(true);
   const [activePulseStep, setActivePulseStep] = useState<number>(1);
+
+  // Per-pipeline interactive simulation state
+  const [simState, setSimState] = useState<{
+    flowId: string | null;
+    runningStep: number | null;
+    completedSteps: number[];
+  }>({ flowId: null, runningStep: null, completedSteps: [] });
+
+  // Draggable node offsets: key = `${flowId}:${stepId}`
+  const [nodeOffsets, setNodeOffsets] = useState<Record<string, { dx: number; dy: number }>>({});
+  const nodeDragRef = useRef<{
+    key: string;
+    flowId: string;
+    stepId: number;
+    startX: number;
+    startY: number;
+    origDx: number;
+    origDy: number;
+    moved: boolean;
+  } | null>(null);
 
   // Canvas zoom & pan state
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -393,14 +465,14 @@ export default function FlowOfLeadFinderPage() {
     refetchOnWindowFocus: false,
   });
 
-  // Subtle step-by-step execution pulse across nodes 1 -> 6
+  // Subtle ambient step pulse across nodes 1 -> 6
   useEffect(() => {
-    if (!isAnimating) return;
+    if (!isAnimating || simState.flowId !== null) return;
     const timer = setInterval(() => {
       setActivePulseStep((prev) => (prev >= 6 ? 1 : prev + 1));
     }, 1100);
     return () => clearInterval(timer);
-  }, [isAnimating]);
+  }, [isAnimating, simState.flowId]);
 
   const activeFlow = FLOWS.find((f) => f.id === activeFlowId) || FLOWS[0];
   const liveFlow = flowStatusData?.flows?.[activeFlow.id];
@@ -411,6 +483,32 @@ export default function FlowOfLeadFinderPage() {
   const selectedStepObj = selectedStep
     ? FLOWS.find((f) => f.id === selectedStep.flowId)?.steps.find((s) => s.id === selectedStep.stepId) || null
     : null;
+
+  const previousStepObj =
+    selectedStep && selectedStep.stepId > 1
+      ? FLOWS.find((f) => f.id === selectedStep.flowId)?.steps.find((s) => s.id === selectedStep.stepId - 1) || null
+      : null;
+
+  // Run sequential simulation for a pipeline
+  const runFlowSimulation = useCallback((flowId: string) => {
+    setActiveFlowId(flowId);
+    setSimState({ flowId, runningStep: 1, completedSteps: [] });
+
+    const stepDelay = 420;
+    for (let step = 1; step <= 6; step++) {
+      setTimeout(() => {
+        setSimState((prev) => {
+          if (prev.flowId !== flowId) return prev;
+          const nextCompleted = Array.from({ length: step }, (_, i) => i + 1);
+          return {
+            flowId,
+            runningStep: step < 6 ? step + 1 : null,
+            completedSteps: nextCompleted,
+          };
+        });
+      }, step * stepDelay);
+    }
+  }, []);
 
   // Fit all 3 independent workflows cleanly inside available viewport
   const fitToScreen = useCallback(() => {
@@ -435,7 +533,7 @@ export default function FlowOfLeadFinderPage() {
   }, [fitToScreen]);
 
   // Smoothly focus a specific independent workflow lane
-  const focusStage = (flowId: string) => {
+  const focusStage = useCallback((flowId: string) => {
     setActiveFlowId(flowId);
     setSelectedStep(null);
     const el = viewportRef.current;
@@ -447,9 +545,61 @@ export default function FlowOfLeadFinderPage() {
     const targetY = rect.height / 2 - (laneY + LANE_HEIGHT / 2) * targetZoom;
     setZoom(targetZoom);
     setPan({ x: targetX, y: targetY });
-  };
+  }, []);
 
-  // Pointer panning handlers (drag-free node click, background drag to pan)
+  const handleStepZoom = useCallback(
+    (delta: number) => {
+      const el = viewportRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const cx = rect.width / 2;
+      const cy = rect.height / 2;
+      const nextZoom = Math.max(0.4, Math.min(1.6, Number((zoom + delta).toFixed(2))));
+      const ratio = nextZoom / zoom;
+      setPan((prev) => ({
+        x: cx - (cx - prev.x) * ratio,
+        y: cy - (cy - prev.y) * ratio,
+      }));
+      setZoom(nextZoom);
+    },
+    [zoom]
+  );
+
+  // Keyboard shortcuts: Esc, 0, +, -, ArrowLeft, ArrowRight
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.key === 'Escape') {
+        setInspectorOpen(false);
+        setSelectedStep(null);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        fitToScreen();
+      } else if (e.key === '=' || e.key === '+') {
+        e.preventDefault();
+        handleStepZoom(0.12);
+      } else if (e.key === '-') {
+        e.preventDefault();
+        handleStepZoom(-0.12);
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const dir = e.key === 'ArrowRight' ? 1 : -1;
+        setInspectorOpen(true);
+        setSelectedStep((prev) => {
+          const fId = prev?.flowId || activeFlowId;
+          const cur = prev?.stepId ?? (dir === 1 ? 0 : 7);
+          const next = Math.max(1, Math.min(6, cur + dir));
+          return { flowId: fId, stepId: next };
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeFlowId, fitToScreen, handleStepZoom]);
+
+  // Pointer panning handlers (background drag to pan)
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('[data-canvas-interactive="true"]')) {
       return;
@@ -465,6 +615,24 @@ export default function FlowOfLeadFinderPage() {
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (nodeDragRef.current) {
+      const drag = nodeDragRef.current;
+      const dxScreen = e.clientX - drag.startX;
+      const dyScreen = e.clientY - drag.startY;
+      if (Math.abs(dxScreen) > 4 || Math.abs(dyScreen) > 4) {
+        drag.moved = true;
+      }
+      if (drag.moved) {
+        const nextDx = Math.max(-40, Math.min(40, drag.origDx + dxScreen / zoom));
+        const nextDy = Math.max(-22, Math.min(24, drag.origDy + dyScreen / zoom));
+        setNodeOffsets((prev) => ({
+          ...prev,
+          [drag.key]: { dx: nextDx, dy: nextDy },
+        }));
+      }
+      return;
+    }
+
     if (!isPanning || !panStartRef.current) return;
     const dx = e.clientX - panStartRef.current.x;
     const dy = e.clientY - panStartRef.current.y;
@@ -475,6 +643,17 @@ export default function FlowOfLeadFinderPage() {
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (nodeDragRef.current) {
+      const drag = nodeDragRef.current;
+      nodeDragRef.current = null;
+      if (!drag.moved) {
+        setActiveFlowId(drag.flowId);
+        setSelectedStep({ flowId: drag.flowId, stepId: drag.stepId });
+        setInspectorOpen(true);
+      }
+      return;
+    }
+
     if (!isPanning) return;
     setIsPanning(false);
     panStartRef.current = null;
@@ -504,20 +683,7 @@ export default function FlowOfLeadFinderPage() {
     setZoom(nextZoom);
   };
 
-  const handleStepZoom = (delta: number) => {
-    const el = viewportRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const cx = rect.width / 2;
-    const cy = rect.height / 2;
-    const nextZoom = Math.max(0.4, Math.min(1.6, Number((zoom + delta).toFixed(2))));
-    const ratio = nextZoom / zoom;
-    setPan({
-      x: cx - (cx - pan.x) * ratio,
-      y: cy - (cy - pan.y) * ratio,
-    });
-    setZoom(nextZoom);
-  };
+  const hasCustomLayout = Object.keys(nodeOffsets).length > 0;
 
   return (
     <div className="w-full h-[calc(100dvh-118px)] min-h-[540px] flex flex-col overflow-hidden">
@@ -541,7 +707,7 @@ export default function FlowOfLeadFinderPage() {
             { label: 'Flow of LeadFinder' },
           ]}
           title="Flow of LeadFinder"
-          description="Three independent n8n-style workflow pipelines with live operational status."
+          description="Three independent n8n-style workflow pipelines with live simulation and payload inspection."
           action={
             <div className="flex items-center gap-2 flex-wrap">
               <button
@@ -650,9 +816,23 @@ export default function FlowOfLeadFinderPage() {
               </button>
             );
           })}
+          {hasCustomLayout && (
+            <>
+              <div className="w-px h-4 bg-slate-200" />
+              <button
+                type="button"
+                onClick={() => setNodeOffsets({})}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 transition-colors cursor-pointer whitespace-nowrap"
+                title="Reset dragged nodes"
+              >
+                <LayoutGrid className="w-3 h-3" />
+                <span>Reset Nodes</span>
+              </button>
+            </>
+          )}
         </div>
 
-        {/* Bottom-Left Floating Execution Legend & Pan Hint */}
+        {/* Bottom-Left Floating Execution Legend & Shortcuts Hint */}
         <div
           data-canvas-interactive="true"
           className="absolute bottom-3 left-3 z-20 hidden sm:flex items-center gap-3 bg-white/95 backdrop-blur-xs border border-slate-200/90 rounded-xl px-3 py-1.5 shadow-sm text-[11px] text-slate-600"
@@ -672,7 +852,7 @@ export default function FlowOfLeadFinderPage() {
           <span className="w-px h-3.5 bg-slate-200" />
           <span className="inline-flex items-center gap-1 text-slate-400">
             <Move className="w-3 h-3" />
-            Drag to pan · Scroll to zoom
+            Drag nodes · Pan · Scroll zoom · ←/→ Step · 0 Fit
           </span>
         </div>
 
@@ -719,49 +899,49 @@ export default function FlowOfLeadFinderPage() {
           </div>
 
           <div className="inline-flex items-center gap-1 bg-white/95 backdrop-blur-xs border border-slate-200/90 rounded-xl p-1 shadow-sm">
-          <button
-            type="button"
-            onClick={() => handleStepZoom(-0.12)}
-            aria-label="Zoom out"
-            title="Zoom out"
-            className="p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
-          >
-            <ZoomOut className="w-3.5 h-3.5" />
-          </button>
-          <span className="w-11 text-center text-[11px] font-bold tabular-nums text-slate-700">
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            type="button"
-            onClick={() => handleStepZoom(0.12)}
-            aria-label="Zoom in"
-            title="Zoom in"
-            className="p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
-          >
-            <ZoomIn className="w-3.5 h-3.5" />
-          </button>
-          <div className="w-px h-4 bg-slate-200 mx-0.5" />
-          <button
-            type="button"
-            onClick={fitToScreen}
-            aria-label="Fit workflow to screen"
-            title="Fit to screen"
-            className="p-1.5 rounded-lg text-slate-600 hover:text-blue-600 hover:bg-blue-50 cursor-pointer"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setZoom(1);
-              setPan({ x: 24, y: 56 });
-            }}
-            aria-label="Reset zoom to 100%"
-            title="Reset 100%"
-            className="p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
+            <button
+              type="button"
+              onClick={() => handleStepZoom(-0.12)}
+              aria-label="Zoom out"
+              title="Zoom out (-)"
+              className="p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <span className="w-11 text-center text-[11px] font-bold tabular-nums text-slate-700">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => handleStepZoom(0.12)}
+              aria-label="Zoom in"
+              title="Zoom in (+)"
+              className="p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <div className="w-px h-4 bg-slate-200 mx-0.5" />
+            <button
+              type="button"
+              onClick={fitToScreen}
+              aria-label="Fit workflow to screen"
+              title="Fit to screen (0)"
+              className="p-1.5 rounded-lg text-slate-600 hover:text-blue-600 hover:bg-blue-50 cursor-pointer"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setZoom(1);
+                setPan({ x: 24, y: 56 });
+              }}
+              aria-label="Reset zoom to 100%"
+              title="Reset 100%"
+              className="p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 
@@ -783,6 +963,14 @@ export default function FlowOfLeadFinderPage() {
             const FlowIcon = flow.icon;
             const isStageActive = flow.id === activeFlowId;
             const stageLive = flowStatusData?.flows?.[flow.id];
+            const isSimulatingThisFlow = simState.flowId === flow.id;
+
+            // Compute absolute node positions inside this lane
+            const nodePositions = flow.steps.map((step, idx) => {
+              const def = getDefaultNodePos(idx);
+              const off = nodeOffsets[`${flow.id}:${step.id}`] || { dx: 0, dy: 0 };
+              return { x: def.x + off.dx, y: def.y + off.dy };
+            });
 
             return (
               <div
@@ -800,7 +988,7 @@ export default function FlowOfLeadFinderPage() {
                   height: LANE_HEIGHT,
                 }}
                 className={cn(
-                  'absolute rounded-2xl border bg-white/85 backdrop-blur-xs px-5 py-3.5 transition-all cursor-pointer flex flex-col justify-between',
+                  'absolute rounded-2xl border bg-white/85 backdrop-blur-xs px-5 py-3.5 transition-all cursor-pointer',
                   isStageActive
                     ? 'border-blue-400 ring-2 ring-blue-500/15 shadow-md'
                     : 'border-slate-200/90 hover:border-blue-300 shadow-xs'
@@ -819,6 +1007,32 @@ export default function FlowOfLeadFinderPage() {
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        runFlowSimulation(flow.id);
+                      }}
+                      className={cn(
+                        'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer',
+                        isSimulatingThisFlow && simState.runningStep !== null
+                          ? 'bg-blue-50 text-blue-700 border-blue-200'
+                          : 'bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border-slate-200'
+                      )}
+                      title="Simulate step-by-step execution"
+                    >
+                      {isSimulatingThisFlow && simState.runningStep !== null ? (
+                        <Loader2 className="w-3 h-3 animate-spin text-blue-600" />
+                      ) : (
+                        <Play className="w-3 h-3 text-blue-600" />
+                      )}
+                      <span>
+                        {isSimulatingThisFlow && simState.runningStep !== null
+                          ? `Step ${simState.runningStep}/6`
+                          : 'Simulate Run'}
+                      </span>
+                    </button>
+
                     {stageLive && (
                       <span
                         className={cn(
@@ -837,6 +1051,7 @@ export default function FlowOfLeadFinderPage() {
                         {stageLive.provider_available ? 'Ready' : 'Setup'}
                       </span>
                     )}
+
                     <Link
                       href={flow.route}
                       onClick={(e) => e.stopPropagation()}
@@ -848,143 +1063,223 @@ export default function FlowOfLeadFinderPage() {
                   </div>
                 </div>
 
-                {/* 6 Staggered S-Curve Connected Nodes (#1 -> #2 -> #3 -> #4 -> #5 -> #6) */}
-                <div className="flex items-center justify-between pt-3 pb-1">
+                {/* Real-time Rubber-Band SVG Layer for S-Curve Connectors */}
+                <svg
+                  width={LANE_WIDTH}
+                  height={LANE_HEIGHT}
+                  className="absolute inset-0 pointer-events-none"
+                  aria-hidden="true"
+                >
                   {flow.steps.map((step, idx) => {
-                    const StepIcon = step.icon;
-                    const isNodeSelected =
-                      selectedStep?.flowId === flow.id && selectedStep?.stepId === step.id;
+                    if (idx === flow.steps.length - 1) return null;
+                    const p1 = nodePositions[idx];
+                    const p2 = nodePositions[idx + 1];
+                    const x1 = p1.x + NODE_WIDTH;
+                    const y1 = p1.y + NODE_HEIGHT / 2;
+                    const x2 = p2.x;
+                    const y2 = p2.y + NODE_HEIGHT / 2;
+                    const midX = (x1 + x2) / 2;
+                    const path = `M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}`;
+
                     const isUpstreamHighlighted =
-                      selectedStep?.flowId === flow.id && step.id <= selectedStep.stepId;
-                    const isPulseActive = isAnimating && activePulseStep === step.id;
-                    const isLast = idx === flow.steps.length - 1;
-                    const yOffset = idx % 2 === 0 ? -10 : 10;
-                    const nextYOffset = (idx + 1) % 2 === 0 ? -10 : 10;
-                    const y1 = 22 + yOffset;
-                    const y2 = 22 + nextYOffset;
-                    const bezierPath = `M 0 ${y1} C 16 ${y1}, 16 ${y2}, 30 ${y2}`;
+                      selectedStep?.flowId === flow.id && idx + 1 < selectedStep.stepId;
+                    const isSimCompleted =
+                      isSimulatingThisFlow && simState.completedSteps.includes(step.id);
 
                     return (
-                      <React.Fragment key={step.id}>
-                        <motion.button
-                          type="button"
-                          whileHover={{ y: yOffset - 3 }}
-                          whileTap={{ scale: 0.98 }}
-                          style={{ y: yOffset }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActiveFlowId(flow.id);
-                            setSelectedStep({ flowId: flow.id, stepId: step.id });
-                            setInspectorOpen(true);
-                          }}
-                          className={cn(
-                            'w-[186px] shrink-0 text-left rounded-xl bg-white border p-3 transition-all cursor-pointer relative group overflow-visible',
-                            isNodeSelected
-                              ? 'border-blue-500 ring-2 ring-blue-500/25 shadow-md'
+                      <g key={`edge-${flow.id}-${step.id}`}>
+                        <path
+                          d={path}
+                          fill="none"
+                          stroke={
+                            isSimCompleted
+                              ? '#10b981'
                               : isUpstreamHighlighted
-                                ? 'border-blue-400 bg-blue-50/20 shadow-sm'
-                                : isPulseActive
-                                  ? 'border-blue-400 shadow-sm ring-2 ring-blue-400/15'
-                                  : cn(step.nodeBorder, 'hover:border-blue-300 hover:shadow-xs')
-                          )}
-                        >
-                          {/* Input/Output Port Dots */}
-                          {idx > 0 && (
-                            <span
-                              className={cn(
-                                'absolute -left-1.5 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-white border-2 transition-colors',
-                                isPulseActive || isUpstreamHighlighted
-                                  ? 'border-blue-500'
-                                  : 'border-slate-300 group-hover:border-blue-400'
-                              )}
-                            />
-                          )}
-                          {!isLast && (
-                            <span
-                              className={cn(
-                                'absolute -right-1.5 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-white border-2 transition-colors',
-                                isPulseActive || isUpstreamHighlighted
-                                  ? 'border-blue-500'
-                                  : 'border-slate-300 group-hover:border-blue-400'
-                              )}
-                            />
-                          )}
-
-                          <div className="flex items-center justify-between gap-1.5 mb-1.5">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <div className={cn('w-6 h-6 rounded-lg flex items-center justify-center shrink-0', step.iconBg)}>
-                                <StepIcon className={cn('w-3.5 h-3.5', step.iconColor)} />
-                              </div>
-                              <span className="text-[10px] font-bold text-slate-400 uppercase">
-                                Step {step.id}
-                              </span>
-                            </div>
-                            <span
-                              className={cn(
-                                'px-1.5 py-0.5 rounded text-[9px] font-semibold border',
-                                idx === 0
-                                  ? 'bg-blue-50 text-blue-600 border-blue-200/80'
-                                  : isLast
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
-                                    : EXECUTION_BADGE_STYLES[step.executionType]
-                              )}
-                            >
-                              {idx === 0
-                                ? 'Trigger'
-                                : isLast
-                                  ? 'Output'
-                                  : step.executionType === 'External Provider'
-                                    ? 'External'
-                                    : step.executionType === 'Human Review'
-                                      ? 'Review'
-                                      : 'Auto'}
-                            </span>
-                          </div>
-
-                          <div className="text-xs font-bold text-slate-800 truncate">
-                            {step.title}
-                          </div>
-                        </motion.button>
-
-                        {/* Animated S-Curve SVG Connector between consecutive nodes */}
-                        {!isLast && (
-                          <svg
-                            width="32"
-                            height="44"
-                            viewBox="0 0 32 44"
-                            className="shrink-0 overflow-visible"
-                            aria-hidden="true"
-                          >
-                            <path
-                              d={bezierPath}
-                              fill="none"
-                              stroke={isUpstreamHighlighted ? flow.pulseColor : flow.strokeColor}
-                              strokeWidth={isUpstreamHighlighted ? '2.5' : '2'}
-                              strokeDasharray="5 4"
-                              className={cn(isAnimating && 'animate-flow-dash')}
-                            />
-                            <circle cx="30" cy={y2} r="2.5" fill={flow.pulseColor} />
-                            {isAnimating && (
-                              <circle r="2.5" fill={flow.pulseColor}>
-                                <animateMotion
-                                  dur="1.4s"
-                                  repeatCount="indefinite"
-                                  path={bezierPath}
-                                />
-                              </circle>
-                            )}
-                          </svg>
+                                ? flow.pulseColor
+                                : flow.strokeColor
+                          }
+                          strokeWidth={isSimCompleted || isUpstreamHighlighted ? '2.5' : '2'}
+                          strokeDasharray="5 4"
+                          className={cn(isAnimating && 'animate-flow-dash')}
+                        />
+                        <circle
+                          cx={x2}
+                          cy={y2}
+                          r="2.8"
+                          fill={isSimCompleted ? '#10b981' : flow.pulseColor}
+                        />
+                        {isAnimating && (
+                          <circle r="2.6" fill={isSimCompleted ? '#10b981' : flow.pulseColor}>
+                            <animateMotion dur="1.4s" repeatCount="indefinite" path={path} />
+                          </circle>
                         )}
-                      </React.Fragment>
+                      </g>
                     );
                   })}
-                </div>
+                </svg>
+
+                {/* 6 Draggable n8n-Style Step Nodes */}
+                {flow.steps.map((step, idx) => {
+                  const StepIcon = step.icon;
+                  const pos = nodePositions[idx];
+                  const isNodeSelected =
+                    selectedStep?.flowId === flow.id && selectedStep?.stepId === step.id;
+                  const isUpstreamHighlighted =
+                    selectedStep?.flowId === flow.id && step.id <= selectedStep.stepId;
+                  const isPulseActive =
+                    isAnimating && simState.flowId === null && activePulseStep === step.id;
+                  const isSimRunning = isSimulatingThisFlow && simState.runningStep === step.id;
+                  const isSimDone =
+                    isSimulatingThisFlow && simState.completedSteps.includes(step.id);
+                  const isLast = idx === flow.steps.length - 1;
+
+                  // Provider Health Overlay for External Provider nodes
+                  const hasFailure =
+                    step.executionType === 'External Provider' && Boolean(stageLive?.failure_reason);
+                  const needsSetup =
+                    step.executionType === 'External Provider' &&
+                    stageLive &&
+                    !stageLive.provider_available;
+
+                  return (
+                    <div
+                      key={step.id}
+                      data-canvas-interactive="true"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        const key = `${flow.id}:${step.id}`;
+                        const existing = nodeOffsets[key] || { dx: 0, dy: 0 };
+                        nodeDragRef.current = {
+                          key,
+                          flowId: flow.id,
+                          stepId: step.id,
+                          startX: e.clientX,
+                          startY: e.clientY,
+                          origDx: existing.dx,
+                          origDy: existing.dy,
+                          moved: false,
+                        };
+                      }}
+                      style={{
+                        left: pos.x,
+                        top: pos.y,
+                        width: NODE_WIDTH,
+                        height: NODE_HEIGHT,
+                      }}
+                      className={cn(
+                        'absolute text-left rounded-xl bg-white border p-2.5 transition-shadow cursor-grab active:cursor-grabbing group',
+                        isNodeSelected
+                          ? 'border-blue-500 ring-2 ring-blue-500/25 shadow-md z-10'
+                          : isSimRunning
+                            ? 'border-blue-500 ring-2 ring-blue-500/30 shadow-md z-10'
+                            : isSimDone
+                              ? 'border-emerald-400 bg-emerald-50/20 shadow-xs'
+                              : hasFailure
+                                ? 'border-rose-400 ring-1 ring-rose-300'
+                                : isUpstreamHighlighted
+                                  ? 'border-blue-400 bg-blue-50/20 shadow-sm'
+                                  : isPulseActive
+                                    ? 'border-blue-400 shadow-sm ring-2 ring-blue-400/15'
+                                    : cn(step.nodeBorder, 'hover:border-blue-300 hover:shadow-xs')
+                      )}
+                    >
+                      {/* Input/Output Port Dots */}
+                      {idx > 0 && (
+                        <span
+                          className={cn(
+                            'absolute -left-1.5 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-white border-2 transition-colors',
+                            isSimDone
+                              ? 'border-emerald-500'
+                              : isPulseActive || isUpstreamHighlighted
+                                ? 'border-blue-500'
+                                : 'border-slate-300 group-hover:border-blue-400'
+                          )}
+                        />
+                      )}
+                      {!isLast && (
+                        <span
+                          className={cn(
+                            'absolute -right-1.5 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-white border-2 transition-colors',
+                            isSimDone
+                              ? 'border-emerald-500'
+                              : isPulseActive || isUpstreamHighlighted
+                                ? 'border-blue-500'
+                                : 'border-slate-300 group-hover:border-blue-400'
+                          )}
+                        />
+                      )}
+
+                      <div className="flex items-center justify-between gap-1.5 mb-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <div className={cn('w-6 h-6 rounded-lg flex items-center justify-center shrink-0', step.iconBg)}>
+                            {isSimRunning ? (
+                              <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin" />
+                            ) : isSimDone ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                            ) : (
+                              <StepIcon className={cn('w-3.5 h-3.5', step.iconColor)} />
+                            )}
+                          </div>
+                          <span className="text-[10px] font-bold text-slate-400 uppercase">
+                            Step {step.id}
+                          </span>
+                        </div>
+
+                        {isSimDone ? (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200/80 text-[9px] font-bold tabular-nums">
+                            {step.sampleDurationMs}ms
+                          </span>
+                        ) : hasFailure ? (
+                          <span
+                            className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[9px] font-bold"
+                            title={stageLive?.failure_reason || 'Provider failure'}
+                          >
+                            Error
+                          </span>
+                        ) : needsSetup ? (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[9px] font-bold">
+                            Setup
+                          </span>
+                        ) : (
+                          <span
+                            className={cn(
+                              'px-1.5 py-0.5 rounded text-[9px] font-semibold border',
+                              idx === 0
+                                ? 'bg-blue-50 text-blue-600 border-blue-200/80'
+                                : isLast
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                                  : EXECUTION_BADGE_STYLES[step.executionType]
+                            )}
+                          >
+                            {idx === 0
+                              ? 'Trigger'
+                              : isLast
+                                ? 'Output'
+                                : step.executionType === 'External Provider'
+                                  ? 'External'
+                                  : step.executionType === 'Human Review'
+                                    ? 'Review'
+                                    : 'Auto'}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="text-xs font-bold text-slate-800 truncate">
+                        {step.title}
+                      </div>
+                      <div className="text-[10px] text-slate-400 truncate mt-0.5 flex items-center gap-1">
+                        <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', EXECUTION_DOT_STYLES[step.executionType])} />
+                        <span>{step.executionType}</span>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             );
           })}
         </div>
 
-        {/* Floating Right Inspector Drawer (Animated Entrance/Exit) */}
+        {/* Floating Right Inspector Drawer with n8n-style Tabs (Output | Input | Status & Retry) */}
         <AnimatePresence>
           {inspectorOpen && (
             <motion.aside
@@ -993,7 +1288,7 @@ export default function FlowOfLeadFinderPage() {
               exit={{ opacity: 0, x: 24 }}
               transition={{ duration: 0.18 }}
               data-canvas-interactive="true"
-              className="absolute top-3 right-3 bottom-14 z-30 w-80 max-w-[calc(100%-24px)] bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl flex flex-col overflow-hidden"
+              className="absolute top-3 right-3 bottom-14 z-30 w-84 max-w-[calc(100%-24px)] bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xl flex flex-col overflow-hidden"
             >
               <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
                 <div className="min-w-0">
@@ -1014,112 +1309,173 @@ export default function FlowOfLeadFinderPage() {
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
-                {selectedStepObj ? (
-                  <div className="space-y-3">
-                    <span
+              {/* Inspector Tabs when a Step Node is selected */}
+              {selectedStepObj && (
+                <div className="px-4 pt-2.5 pb-2 border-b border-slate-100 flex items-center gap-1 shrink-0">
+                  {(['output', 'input', 'status'] as const).map((tab) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setInspectorTab(tab)}
                       className={cn(
-                        'inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border',
-                        EXECUTION_BADGE_STYLES[selectedStepObj.executionType]
+                        'px-2.5 py-1 rounded-lg text-[11px] font-semibold capitalize transition-colors cursor-pointer',
+                        inspectorTab === tab
+                          ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-200/80'
+                          : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
                       )}
                     >
-                      {selectedStepObj.executionType}
-                    </span>
-                    <p className="text-slate-600 leading-relaxed">{selectedStepObj.description}</p>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedStep(null)}
-                      className="text-[11px] font-semibold text-blue-600 hover:underline cursor-pointer"
-                    >
-                      ← Back to {activeFlow.tabLabel} overview
+                      {tab === 'status' ? 'Status & Retry' : `${tab} JSON`}
                     </button>
-                  </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+                {selectedStepObj ? (
+                  <>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={cn(
+                            'inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border',
+                            EXECUTION_BADGE_STYLES[selectedStepObj.executionType]
+                          )}
+                        >
+                          {selectedStepObj.executionType}
+                        </span>
+                        <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
+                          Est. {selectedStepObj.sampleDurationMs}ms
+                        </span>
+                      </div>
+                      <p className="text-slate-600 leading-relaxed">{selectedStepObj.description}</p>
+                    </div>
+
+                    {inspectorTab === 'output' && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Sample Step Output
+                        </div>
+                        <pre className="rounded-xl bg-slate-900 text-slate-100 p-3 text-[11px] font-mono overflow-x-auto leading-relaxed">
+                          {JSON.stringify(selectedStepObj.sampleOutput, null, 2)}
+                        </pre>
+                      </div>
+                    )}
+
+                    {inspectorTab === 'input' && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          {previousStepObj ? `From Step ${previousStepObj.id}: ${previousStepObj.title}` : 'Trigger Payload'}
+                        </div>
+                        <pre className="rounded-xl bg-slate-900 text-slate-100 p-3 text-[11px] font-mono overflow-x-auto leading-relaxed">
+                          {JSON.stringify(
+                            previousStepObj
+                              ? previousStepObj.sampleOutput
+                              : { trigger: 'manual_or_scheduled', flow: activeFlow.id },
+                            null,
+                            2
+                          )}
+                        </pre>
+                      </div>
+                    )}
+                  </>
                 ) : (
                   <p className="text-slate-600 leading-relaxed">{activeFlow.subheading}</p>
                 )}
 
-                {/* Live Operational Status */}
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 space-y-2">
-                  <div className="text-[11px] font-bold text-slate-800 uppercase tracking-wider">
-                    Live Status
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500 inline-flex items-center gap-1">
-                      <Clock className="w-3 h-3" /> Last run
-                    </span>
-                    <strong className="text-slate-800">{lastRunDisplay}</strong>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-500">Version</span>
-                    <strong className="text-slate-800">
-                      {flowStatusData?.version ? `v${flowStatusData.version}` : 'Unavailable'}
-                    </strong>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-slate-500">Provider</span>
-                    {liveFlow ? (
-                      <span
-                        className={cn(
-                          'px-2 py-0.5 rounded-full text-[10px] font-semibold border truncate',
-                          liveFlow.provider_available
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
-                            : 'bg-amber-50 text-amber-700 border-amber-200/80'
+                {(!selectedStepObj || inspectorTab === 'status') && (
+                  <>
+                    {/* Live Operational Status */}
+                    <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 space-y-2">
+                      <div className="text-[11px] font-bold text-slate-800 uppercase tracking-wider">
+                        Live Status
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500 inline-flex items-center gap-1">
+                          <Clock className="w-3 h-3" /> Last run
+                        </span>
+                        <strong className="text-slate-800">{lastRunDisplay}</strong>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Version</span>
+                        <strong className="text-slate-800">
+                          {flowStatusData?.version ? `v${flowStatusData.version}` : 'Unavailable'}
+                        </strong>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500">Provider</span>
+                        {liveFlow ? (
+                          <span
+                            className={cn(
+                              'px-2 py-0.5 rounded-full text-[10px] font-semibold border truncate',
+                              liveFlow.provider_available
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                                : 'bg-amber-50 text-amber-700 border-amber-200/80'
+                            )}
+                          >
+                            {liveFlow.provider_label} · {liveFlow.provider_available ? 'Available' : 'Not Configured'}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">Not verified</span>
                         )}
-                      >
-                        {liveFlow.provider_label} · {liveFlow.provider_available ? 'Available' : 'Not Configured'}
-                      </span>
-                    ) : (
-                      <span className="text-slate-400">Not verified</span>
-                    )}
-                  </div>
-                  {liveFlow?.failure_reason && (
-                    <div className="flex items-start gap-1.5 text-rose-700 bg-rose-50 border border-rose-200/80 p-2 rounded-lg text-[11px]">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                      <span>Last failure: {liveFlow.failure_reason}</span>
+                      </div>
+                      {liveFlow?.failure_reason && (
+                        <div className="flex items-start gap-1.5 text-rose-700 bg-rose-50 border border-rose-200/80 p-2 rounded-lg text-[11px]">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                          <span>Last failure: {liveFlow.failure_reason}</span>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
 
-                {/* Dependencies & Retry */}
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 space-y-1.5">
-                  <div className="flex items-center gap-1.5 font-bold text-slate-900">
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                    <span>External Dependencies &amp; Retry</span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 font-medium">
-                    Depends on: <span className="text-slate-700">{activeFlow.providerDependency}</span>
-                  </p>
-                  <p className="text-slate-600 leading-relaxed">{activeFlow.failureAndRetry}</p>
-                </div>
+                    {/* Dependencies & Retry */}
+                    <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 space-y-1.5">
+                      <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                        <span>External Dependencies &amp; Retry</span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 font-medium">
+                        Depends on: <span className="text-slate-700">{activeFlow.providerDependency}</span>
+                      </p>
+                      <p className="text-slate-600 leading-relaxed">{activeFlow.failureAndRetry}</p>
+                    </div>
 
-                {/* Advisory Scoring */}
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 space-y-1.5">
-                  <div className="flex items-center gap-1.5 font-bold text-slate-900">
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Scoring Factors (Advisory)</span>
-                  </div>
-                  <p className="text-slate-600 leading-relaxed">
-                    Scores combine Contact Availability (35%), Website &amp; Domain Reachability (25%), AI Business Relevance (25%), and Profile Completeness (15%).
-                  </p>
-                </div>
+                    {/* Advisory Scoring */}
+                    <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 space-y-1.5">
+                      <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                        <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
+                        <span>Scoring Factors (Advisory)</span>
+                      </div>
+                      <p className="text-slate-600 leading-relaxed">
+                        Scores combine Contact Availability (35%), Website &amp; Domain Reachability (25%), AI Business Relevance (25%), and Profile Completeness (15%).
+                      </p>
+                    </div>
 
-                {/* Override & Audit Trail */}
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 space-y-1.5">
-                  <div className="flex items-center gap-1.5 font-bold text-slate-900">
-                    <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Override &amp; Audit Trail</span>
-                  </div>
-                  <p className="text-slate-600 leading-relaxed">
-                    Data Enrichment (<strong>Discovered, Enriched</strong>) is separate from Sales (<strong>Qualified, Contacted, Excluded</strong>). Users can override stages on the{' '}
-                    <Link href="/dashboard/leads" className="text-blue-600 hover:underline font-medium">
-                      Leads page
-                    </Link>
-                    .
-                  </p>
-                </div>
+                    {/* Override & Audit Trail */}
+                    <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 space-y-1.5">
+                      <div className="flex items-center gap-1.5 font-bold text-slate-900">
+                        <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Override &amp; Audit Trail</span>
+                      </div>
+                      <p className="text-slate-600 leading-relaxed">
+                        Data Enrichment (<strong>Discovered, Enriched</strong>) is separate from Sales (<strong>Qualified, Contacted, Excluded</strong>). Users can override stages on the{' '}
+                        <Link href="/dashboard/leads" className="text-blue-600 hover:underline font-medium">
+                          Leads page
+                        </Link>
+                        .
+                      </p>
+                    </div>
+                  </>
+                )}
               </div>
 
               <div className="p-3 border-t border-slate-100 bg-slate-50/70 flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => runFlowSimulation(activeFlow.id)}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <Play className="w-3 h-3 text-blue-600" />
+                  <span>Simulate</span>
+                </button>
                 <Link
                   href={liveFlow?.retry_path || activeFlow.route}
                   className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"

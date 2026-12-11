@@ -811,33 +811,33 @@ export default function UserActivityPage() {
                     tabIndex={0}
                     role="region"
                     aria-label="User activity table"
-                    className="w-full focus:outline-none"
+                    className="w-full overflow-x-auto rounded-2xl focus:outline-none"
                   >
-                    <table className="w-full text-left border-separate border-spacing-0">
+                    <table className="w-full min-w-[980px] text-left border-separate border-spacing-0">
                       <caption className="sr-only">
                         Workspace users, account status, live presence, and activity timestamps
                       </caption>
                       <thead className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                         <tr>
-                          <th scope="col" className="px-4 py-3 w-[23%] border-b border-slate-200 rounded-tl-2xl">
+                          <th scope="col" className="px-4 py-3 border-b border-slate-200 rounded-tl-2xl">
                             User
                           </th>
-                          <th scope="col" className="px-3 py-3 w-[10%] border-b border-slate-200">
+                          <th scope="col" className="px-3 py-3 border-b border-slate-200">
                             Role
                           </th>
-                          <th scope="col" className="px-3 py-3 w-[12%] border-b border-slate-200">
+                          <th scope="col" className="px-3 py-3 border-b border-slate-200">
                             Account
                           </th>
-                          <th scope="col" className="px-3 py-3 w-[14%] border-b border-slate-200">
+                          <th scope="col" className="px-3 py-3 border-b border-slate-200">
                             Live Activity
                           </th>
-                          <th scope="col" className="px-3 py-3 w-[14%] border-b border-slate-200">
+                          <th scope="col" className="px-3 py-3 border-b border-slate-200">
                             Company &amp; Location
                           </th>
-                          <th scope="col" className="px-3 py-3 w-[15%] border-b border-slate-200">
+                          <th scope="col" className="px-3 py-3 border-b border-slate-200">
                             Registered &amp; Last Login
                           </th>
-                          <th scope="col" className="px-4 py-3 w-[12%] text-right border-b border-slate-200 rounded-tr-2xl">
+                          <th scope="col" className="px-4 py-3 text-right border-b border-slate-200 rounded-tr-2xl">
                             Actions
                           </th>
                         </tr>
@@ -867,26 +867,32 @@ export default function UserActivityPage() {
                                 isPanelOpen ? 'bg-blue-50/60' : 'hover:bg-slate-50/80'
                               }`}
                             >
-                              {/* 1. User */}
-                              <td className="px-4 py-3.5 align-top">
-                                <div className="flex items-start gap-2.5">
-                                  <div
-                                    className={`w-9 h-9 rounded-lg flex items-center justify-center font-bold text-xs border ${palette} shrink-0 mt-0.5`}
-                                  >
-                                    {initial}
+                              {/* 1. User + Live Presence Dot */}
+                              <td className="px-4 py-3 align-middle">
+                                <div className="flex items-center gap-3">
+                                  <div className="relative shrink-0">
+                                    <div
+                                      className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs border ${palette}`}
+                                    >
+                                      {initial}
+                                    </div>
+                                    <span
+                                      title={`${presenceMeta.label} · Last active: ${presenceMeta.relativeLabel}`}
+                                      className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white ${presenceMeta.dotClass}`}
+                                    />
                                   </div>
-                                  <div className="min-w-0 flex-1">
-                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                  <div className="min-w-0 flex-1 max-w-[210px]">
+                                    <div className="flex items-center gap-1.5">
                                       <span className="font-semibold text-slate-900 text-sm leading-snug group-hover:text-blue-700 transition-colors truncate">
                                         {u.full_name || 'Unnamed User'}
                                       </span>
                                       {isCurrentAdmin && (
-                                        <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                        <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
                                           You
                                         </span>
                                       )}
                                     </div>
-                                    <span className="text-xs text-slate-500 block truncate mt-0.5">
+                                    <span className="text-xs text-slate-500 block truncate">
                                       {u.email}
                                     </span>
                                   </div>
@@ -894,7 +900,7 @@ export default function UserActivityPage() {
                               </td>
 
                               {/* 2. Role */}
-                              <td className="px-3 py-3.5 align-top">
+                              <td className="px-3 py-3 align-middle whitespace-nowrap">
                                 <span
                                   className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${roleMeta.badgeClass}`}
                                 >
@@ -903,7 +909,7 @@ export default function UserActivityPage() {
                               </td>
 
                               {/* 3. Account Status (Permitted / Suspended / Invited) */}
-                              <td className="px-3 py-3.5 align-top">
+                              <td className="px-3 py-3 align-middle whitespace-nowrap">
                                 <span
                                   className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${statusMeta.badgeClass}`}
                                 >
@@ -915,9 +921,9 @@ export default function UserActivityPage() {
                               </td>
 
                               {/* 4. Live Presence / Activity */}
-                              <td className="px-3 py-3.5 align-top">
+                              <td className="px-3 py-3 align-middle whitespace-nowrap">
                                 <span
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${presenceMeta.badgeClass}`}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${presenceMeta.badgeClass}`}
                                 >
                                   <span
                                     className={`w-1.5 h-1.5 rounded-full shrink-0 ${presenceMeta.dotClass}`}
@@ -930,20 +936,22 @@ export default function UserActivityPage() {
                               </td>
 
                               {/* 5. Company & Location */}
-                              <td className="px-3 py-3.5 align-top">
+                              <td className="px-3 py-3 align-middle">
                                 <div className="text-xs font-medium text-slate-800 truncate max-w-[160px]">
-                                  {u.company_name || '—'}
+                                  {u.company_name || <span className="text-slate-400">—</span>}
                                 </div>
                                 <div className="flex items-center gap-1 text-[11px] text-slate-500 mt-0.5 truncate max-w-[160px]">
                                   <MapPin className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
                                   <span className="truncate">
-                                    {[u.state, u.country].filter(Boolean).join(', ') || 'Not specified'}
+                                    {[u.state, u.country].filter(Boolean).join(', ') || (
+                                      <span className="text-slate-400">Not specified</span>
+                                    )}
                                   </span>
                                 </div>
                               </td>
 
                               {/* 6. Registered & Last Login (Timezone Normalized) */}
-                              <td className="px-3 py-3.5 align-top text-xs whitespace-nowrap">
+                              <td className="px-3 py-3 align-middle text-xs whitespace-nowrap">
                                 <div
                                   className="font-medium text-slate-800"
                                   title={formatUserDateTooltip(u.last_login, workspaceTimezone)}
@@ -960,16 +968,17 @@ export default function UserActivityPage() {
 
                               {/* 7. Actions */}
                               <td
-                                className="px-4 py-3.5 align-top text-right relative"
+                                className="px-4 py-3 align-middle text-right relative whitespace-nowrap"
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 <div className="inline-flex items-center justify-end gap-1">
                                   <button
                                     type="button"
                                     onClick={() => setSelectedUserId(userId)}
-                                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[11px] font-semibold text-blue-700 transition-colors cursor-pointer whitespace-nowrap"
                                   >
-                                    View Activity
+                                    <Eye className="w-3 h-3" aria-hidden="true" />
+                                    <span>View Activity</span>
                                   </button>
                                   {renderRowActionMenu(
                                     u,
@@ -1037,10 +1046,16 @@ export default function UserActivityPage() {
                           </div>
 
                           <div className="flex items-center gap-3">
-                            <div
-                              className={`w-11 h-11 rounded-xl flex items-center justify-center font-bold text-sm border ${palette} shrink-0`}
-                            >
-                              {initial}
+                            <div className="relative shrink-0">
+                              <div
+                                className={`w-11 h-11 rounded-xl flex items-center justify-center font-bold text-sm border ${palette}`}
+                              >
+                                {initial}
+                              </div>
+                              <span
+                                title={`${presenceMeta.label} · Last active: ${presenceMeta.relativeLabel}`}
+                                className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-white ${presenceMeta.dotClass}`}
+                              />
                             </div>
                             <div className="min-w-0">
                               <h3 className="font-bold text-slate-900 truncate text-base">

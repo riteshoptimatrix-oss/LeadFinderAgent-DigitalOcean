@@ -19,6 +19,7 @@ from app.services.search_engine.service import SearchService
 logger = logging.getLogger("cron_leadfinder.runner")
 
 AREA_MAX_DURATION_SECONDS = 10 * 60  # 10 minutes max per area
+AREA_ZERO_CHECK_SECONDS = 2 * 60   # Skip area if 0 leads after 2 minutes
 AREA_MIN_CHECK_SECONDS = 5 * 60    # Check after 5 minutes if enough leads are coming
 AREA_MIN_LEADS_THRESHOLD = 10      # Minimum leads expected within 5 minutes
 AREA_PARALLEL_CONCURRENCY = 2  # Run up to 2 areas concurrently with dynamic quota splitting
@@ -584,6 +585,7 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
 
                 area_saved_total = 0
                 area_deadline = asyncio.get_running_loop().time() + AREA_MAX_DURATION_SECONDS
+                area_zero_check_at = asyncio.get_running_loop().time() + AREA_ZERO_CHECK_SECONDS
                 area_check_at = asyncio.get_running_loop().time() + AREA_MIN_CHECK_SECONDS
                 area_timed_out = False
                 area_no_leads_available = False
@@ -616,7 +618,7 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
                         provider="Auto LeadFinder",
                         user_id=uid,
                         exhaustive=True,
-                        grid_size=3,
+                        grid_size=2,
                         target_cap=config.get("target_cap", "ALL"),
                         auto_resume=False,
                     )
@@ -638,8 +640,23 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
 
                     async def _min_leads_watchdog(target_job_id: str) -> None:
                         nonlocal area_no_leads_available
+                        zero_checked = False
                         while not job_done_evt.is_set() and not stop_event.is_set():
                             now_mono = asyncio.get_running_loop().time()
+                            if not zero_checked and now_mono >= area_zero_check_at:
+                                zero_checked = True
+                                live_cnt = await db["leads"].count_documents({"source_job_id": target_job_id})
+                                if (area_saved_total + int(live_cnt)) == 0:
+                                    area_no_leads_available = True
+                                    logger.info(
+                                        f"[CRON_LF] Area '{area_name}' yielded 0 leads in 2m; "
+                                        "marking 'Leads Are Not Available' and advancing to next area."
+                                    )
+                                    try:
+                                        await search_api.stop_job(target_job_id)
+                                    except Exception as stop_exc:
+                                        logger.warning(f"[CRON_LF] Failed stopping 0-lead job {target_job_id}: {stop_exc}")
+                                    return
                             if now_mono >= area_check_at:
                                 live_cnt = await db["leads"].count_documents({"source_job_id": target_job_id})
                                 if (area_saved_total + int(live_cnt)) < AREA_MIN_LEADS_THRESHOLD:
@@ -653,7 +670,8 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
                                     except Exception as stop_exc:
                                         logger.warning(f"[CRON_LF] Failed stopping low-yield job {target_job_id}: {stop_exc}")
                                 return
-                            wait_sec = min(10.0, max(0.5, area_check_at - now_mono))
+                            next_target = area_zero_check_at if not zero_checked else area_check_at
+                            wait_sec = min(10.0, max(0.5, next_target - now_mono))
                             try:
                                 await asyncio.wait_for(job_done_evt.wait(), timeout=wait_sec)
                             except asyncio.TimeoutError:
@@ -673,10 +691,10 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
                                 provider="Auto LeadFinder",
                                 user_id=uid,
                                 exhaustive=True,
-                                grid_size=3,
+                                grid_size=2,
                                 target_cap=config.get("target_cap", "ALL"),
-                                max_consecutive_zero_queries=None,
-                                max_consecutive_skipped=None,
+                                max_consecutive_zero_queries=2,
+                                max_consecutive_skipped=3,
                                 auto_resume=False,
                             ),
                             timeout=seconds_left,
@@ -721,6 +739,20 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
                     area_saved_total += int(saved_for_job)
                     async with state_lock:
                         run_leads_collected += int(saved_for_job)
+
+                    if area_no_leads_available or (not stop_event.is_set() and not area_timed_out and int(saved_for_job) == 0):
+                        try:
+                            j_oid = ObjectId(job_id) if ObjectId.is_valid(str(job_id)) else job_id
+                            await db["search_jobs"].update_one(
+                                {"_id": j_oid},
+                                {"$set": {
+                                    "status": "LEADS_NOT_AVAILABLE",
+                                    "current_step": "Leads Are Not Available",
+                                    "updated_at": datetime.now(timezone.utc),
+                                }},
+                            )
+                        except Exception as sj_exc:
+                            logger.warning(f"[CRON_LF] Failed updating search_jobs status for {job_id}: {sj_exc}")
 
                     if area_timed_out or area_no_leads_available:
                         break

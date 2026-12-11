@@ -36,6 +36,7 @@ const DAILY_LEAD_TARGET = 500;
 type NormalizedStatusKey =
   | 'COMPLETED'
   | 'PARTIAL'
+  | 'LEADS_NOT_AVAILABLE'
   | 'FAILED'
   | 'PROCESSING'
   | 'PENDING'
@@ -58,6 +59,12 @@ const STATUS_META_MAP: Record<NormalizedStatusKey, StatusMeta> = {
   PARTIAL: {
     key: 'PARTIAL',
     label: 'Partial Results',
+    badgeClass: 'bg-amber-50 text-amber-700 border-amber-200/80',
+    dotClass: 'bg-amber-500',
+  },
+  LEADS_NOT_AVAILABLE: {
+    key: 'LEADS_NOT_AVAILABLE',
+    label: 'Leads Are Not Available',
     badgeClass: 'bg-amber-50 text-amber-700 border-amber-200/80',
     dotClass: 'bg-amber-500',
   },
@@ -108,12 +115,19 @@ function getNormalizedStatus(job: any): StatusMeta {
   const target = getTargetCount(job);
 
   if (isAutoLeadFinderJob(job)) {
+    if (rawStatus === 'LEADS_NOT_AVAILABLE' || rawStatus === 'LEADS ARE NOT AVAILABLE') {
+      return STATUS_META_MAP.LEADS_NOT_AVAILABLE;
+    }
     if (rawStatus === 'FAILED') return STATUS_META_MAP.FAILED;
     if (rawStatus === 'CANCELLED' || rawStatus === 'STOPPED') return STATUS_META_MAP.CANCELLED;
     if (rawStatus === 'PENDING' || rawStatus === 'QUEUED') return STATUS_META_MAP.PENDING;
     if (rawStatus === 'RUNNING' || rawStatus === 'PROCESSING') return STATUS_META_MAP.PROCESSING;
     if (rawStatus === 'PARTIALLY_COMPLETED') return STATUS_META_MAP.PARTIAL;
     return STATUS_META_MAP.COMPLETED;
+  }
+
+  if (rawStatus === 'LEADS_NOT_AVAILABLE' || rawStatus === 'LEADS ARE NOT AVAILABLE') {
+    return STATUS_META_MAP.LEADS_NOT_AVAILABLE;
   }
 
   if (rawStatus === 'RUNNING' || rawStatus === 'PROCESSING') {

@@ -13,6 +13,7 @@ import {
   Clock,
   ExternalLink,
   RefreshCw,
+  AlertCircle,
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 
@@ -285,6 +286,9 @@ export default function ScheduledTaskMonitor({
                         {item.status === 'RUNNING' && <Loader2 className="w-2.5 h-2.5 animate-spin" />}
                         {item.status === 'COMPLETED' && <CheckCircle2 className="w-2.5 h-2.5" />}
                         {item.status === 'FAILED' && <XCircle className="w-2.5 h-2.5" />}
+                        {(item.status === 'EXHAUSTED' || item.status === 'Leads Are Not Available') && (
+                          <AlertCircle className="w-2.5 h-2.5" />
+                        )}
                         {item.status === 'PENDING' && <Clock className="w-2.5 h-2.5" />}
                         {item.status}
                       </span>

@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   Settings2,
   CalendarClock,
+  History,
   ShieldAlert,
   Loader2,
 } from 'lucide-react';
@@ -28,9 +29,10 @@ import DiscoveredAreasPanel, {
 import ScheduledTaskMonitor, {
   type CronMonitorData,
 } from '@/src/components/cron-leadfinder/ScheduledTaskMonitor';
+import ExecutionHistoryPanel from '@/src/components/cron-leadfinder/ExecutionHistoryPanel';
 import { cn } from '@/src/lib/utils';
 
-type Tab = 'overview' | 'configuration' | 'scheduled';
+type Tab = 'overview' | 'configuration' | 'scheduled' | 'history';
 
 const TABS = [
   {
@@ -49,7 +51,13 @@ const TABS = [
     id: 'scheduled',
     label: 'Scheduled Task & Monitor',
     icon: CalendarClock,
-    desc: 'Manage cron schedules, run history, and task monitoring',
+    desc: 'Manage cron schedules and live area monitoring',
+  },
+  {
+    id: 'history',
+    label: 'Execution History',
+    icon: History,
+    desc: 'Search, filter, and inspect past scheduler & legacy runs',
   },
 ] as const;
 
@@ -491,7 +499,7 @@ export default function CronLeadFinderPage() {
             }
           />
         </div>
-      ) : (
+      ) : activeTab === 'scheduled' ? (
         <ScheduledTaskMonitor
           monitor={monitorData ?? null}
           isLoading={isMonitorLoading}
@@ -499,6 +507,12 @@ export default function CronLeadFinderPage() {
           onToggleSchedule={handleToggleSchedule}
           onRunNow={handleRunNow}
           onStopNow={handleStopNow}
+          onRefresh={() => refetchMonitor()}
+        />
+      ) : (
+        <ExecutionHistoryPanel
+          monitor={monitorData ?? null}
+          isLoading={isMonitorLoading}
           onRefresh={() => refetchMonitor()}
         />
       )}

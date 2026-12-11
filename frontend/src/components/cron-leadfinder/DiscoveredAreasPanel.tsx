@@ -187,8 +187,8 @@ export default function DiscoveredAreasPanel({
               {isDiscovering
                 ? `Discovering all localities for ${discoveringCity || 'selected city'}...`
                 : locationSubtitle
-                ? `Stored localities for ${locationSubtitle}`
-                : 'Select a city above to automatically discover all target localities.'}
+                  ? `Stored localities for ${locationSubtitle}`
+                  : 'Select a city above to automatically discover all target localities.'}
             </p>
           </div>
         </div>
@@ -298,7 +298,7 @@ export default function DiscoveredAreasPanel({
                 Discovering areas for {discoveringCity || 'city'}...
               </p>
               <p className="text-[11px] text-slate-500 max-w-md">
-                Running background browser automation on Gemini to collect all neighborhoods, industrial estates, and suburbs.
+                Running background browser automation on Opti Scrapper to collect all neighborhoods, industrial estates, and suburbs.
               </p>
             </div>
             <div className="flex flex-wrap justify-center gap-2 max-w-2xl pt-1">

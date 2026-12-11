@@ -172,37 +172,40 @@ class PlaywrightEngine:
             await self._close_internal()
 
     async def _close_internal(self):
-        for wp in getattr(self, "_worker_pages", []):
-            try:
-                await wp.close()
-            except Exception:
-                pass
-        self._worker_pages = []
+        try:
+            for wp in getattr(self, "_worker_pages", []):
+                try:
+                    if not wp.is_closed():
+                        await asyncio.wait_for(wp.close(), timeout=3.0)
+                except Exception:
+                    pass
+            self._worker_pages = []
 
-        if self.page:
-            try:
-                await self.page.close()
-            except Exception:
-                logger.debug("[ENGINE] Page already closed.")
-            self.page = None
+            if self.page:
+                try:
+                    if not self.page.is_closed():
+                        await asyncio.wait_for(self.page.close(), timeout=3.0)
+                except Exception:
+                    logger.debug("[ENGINE] Page already closed.")
+                self.page = None
 
-        if self.context:
-            try:
-                await self.context.close()
-            except Exception:
-                logger.debug("[ENGINE] Context already closed.")
-            self.context = None
+            if self.context:
+                try:
+                    await asyncio.wait_for(self.context.close(), timeout=5.0)
+                except Exception:
+                    logger.debug("[ENGINE] Context already closed.")
+                self.context = None
+        finally:
+            self.browser = None
+            self.playwright = None
 
-        self.browser = None
-        self.playwright = None
-
-        if self._slot_acquired:
-            self._slot_acquired = False
-            try:
-                from app.core.browser import shared_browser_manager
-                shared_browser_manager.semaphore.release()
-            except Exception:
-                pass
+            if self._slot_acquired:
+                self._slot_acquired = False
+                try:
+                    from app.core.browser import shared_browser_manager
+                    shared_browser_manager.semaphore.release()
+                except Exception:
+                    pass
 
         await asyncio.sleep(0.05)
         logger.info("[ENGINE] Browser closed.")
@@ -743,33 +746,36 @@ class PlaywrightEngine:
             try:
                 while not stop_event.is_set():
                     try:
-                        feed_cards = await self.page.evaluate(
-                            '''() => {
-                                const out = [];
-                                const links = document.querySelectorAll('div[role="feed"] a[href*="/maps/place"]');
-                                for (const a of links) {
-                                    const href = a.getAttribute('href');
-                                    if (!href) continue;
-                                    const card = a.closest('div[jsaction]') || a.parentElement?.parentElement;
-                                    let name = a.getAttribute('aria-label') || '';
-                                    let phone = null;
-                                    let website = null;
-                                    if (card) {
-                                        const wLink = card.querySelector('a[data-value="Website"], a[aria-label*="Website" i]');
-                                        if (wLink) {
-                                            const wh = wLink.getAttribute('href') || '';
-                                            if (wh.startsWith('http') && !wh.includes('google.com')) website = wh;
+                        feed_cards = await asyncio.wait_for(
+                            self.page.evaluate(
+                                '''() => {
+                                    const out = [];
+                                    const links = document.querySelectorAll('div[role="feed"] a[href*="/maps/place"]');
+                                    for (const a of links) {
+                                        const href = a.getAttribute('href');
+                                        if (!href) continue;
+                                        const card = a.closest('div[jsaction]') || a.parentElement?.parentElement;
+                                        let name = a.getAttribute('aria-label') || '';
+                                        let phone = null;
+                                        let website = null;
+                                        if (card) {
+                                            const wLink = card.querySelector('a[data-value="Website"], a[aria-label*="Website" i]');
+                                            if (wLink) {
+                                                const wh = wLink.getAttribute('href') || '';
+                                                if (wh.startsWith('http') && !wh.includes('google.com')) website = wh;
+                                            }
+                                            const txt = card.innerText || '';
+                                            const pMatch = txt.match(/(?:\\+?\\d[\\d\\s\\-().]{6,}\\d)/);
+                                            if (pMatch) phone = pMatch[0].trim();
                                         }
-                                        const txt = card.innerText || '';
-                                        const pMatch = txt.match(/(?:\\+?\\d[\\d\\s\\-().]{6,}\\d)/);
-                                        if (pMatch) phone = pMatch[0].trim();
+                                        out.push({ href, name: name.trim(), phone, website });
                                     }
-                                    out.push({ href, name: name.trim(), phone, website });
-                                }
-                                return out;
-                            }'''
+                                    return out;
+                                }'''
+                            ),
+                            timeout=10.0,
                         )
-                    except PlaywrightError:
+                    except (PlaywrightError, asyncio.TimeoutError):
                         feed_cards = []
 
                     new_count = 0
@@ -803,19 +809,22 @@ class PlaywrightEngine:
 
                     # Check explicit end-of-list marker
                     try:
-                        end_visible = await self.page.evaluate(
-                            '''() => {
-                                const els = document.querySelectorAll('div[role="feed"] span, div[role="feed"] p');
-                                for (const el of els) {
-                                    if ((el.textContent || '').includes("You've reached the end of the list.")) return true;
-                                }
-                                return false;
-                            }'''
+                        end_visible = await asyncio.wait_for(
+                            self.page.evaluate(
+                                '''() => {
+                                    const els = document.querySelectorAll('div[role="feed"] span, div[role="feed"] p');
+                                    for (const el of els) {
+                                        if ((el.textContent || '').includes("You've reached the end of the list.")) return true;
+                                    }
+                                    return false;
+                                }'''
+                            ),
+                            timeout=6.0,
                         )
                         if end_visible:
                             logger.info("[ENGINE] 'End of list' marker detected. Source exhausted.")
                             break
-                    except PlaywrightError:
+                    except (PlaywrightError, asyncio.TimeoutError):
                         pass
 
                     if new_count > 0:
@@ -829,7 +838,10 @@ class PlaywrightEngine:
                     if status_callback:
                         status_callback("SCROLLING")
 
-                    scroll_moved = await self._scroll_feed(feed_locator)
+                    try:
+                        scroll_moved = await asyncio.wait_for(self._scroll_feed(feed_locator), timeout=10.0)
+                    except asyncio.TimeoutError:
+                        scroll_moved = False
                     await asyncio.sleep(scroll_sleep if new_count > 0 else scroll_idle_wait)
 
                     if not scroll_moved:
@@ -870,7 +882,7 @@ class PlaywrightEngine:
                         if stop_event.is_set():
                             break
                         if wp.is_closed():
-                            wp = await self.context.new_page()
+                            wp = await asyncio.wait_for(self.context.new_page(), timeout=8.0)
                         try:
                             await wp.goto(target_href, wait_until="commit", timeout=worker_goto_timeout)
                             c_url = wp.url or ""
@@ -892,11 +904,14 @@ class PlaywrightEngine:
                                 stop_event.set()
                                 break
                             if extract_data:
-                                extracted = await wp.evaluate(self._JS_EXTRACT_BUSINESS)
+                                extracted = await asyncio.wait_for(
+                                    wp.evaluate(self._JS_EXTRACT_BUSINESS),
+                                    timeout=8.0,
+                                )
                                 if extracted:
                                     await result_queue.put((extracted, c_url))
                             else:
-                                c_html = await wp.content()
+                                c_html = await asyncio.wait_for(wp.content(), timeout=8.0)
                                 await result_queue.put((c_html, c_url))
                             extracted_ok = True
                             break
@@ -904,12 +919,12 @@ class PlaywrightEngine:
                             # Reset dirty tab after timeout/interrupted navigation so the next URL never collides
                             try:
                                 if not wp.is_closed():
-                                    await wp.close()
+                                    await asyncio.wait_for(wp.close(), timeout=3.0)
                             except Exception:
                                 pass
                             if attempt == 0 and not stop_event.is_set():
                                 try:
-                                    wp = await self.context.new_page()
+                                    wp = await asyncio.wait_for(self.context.new_page(), timeout=8.0)
                                 except Exception:
                                     break
                             else:
@@ -922,6 +937,9 @@ class PlaywrightEngine:
         scroller_task = asyncio.create_task(_scroller_loop())
         worker_tasks = [asyncio.create_task(_worker_loop(wp)) for wp in active_workers]
 
+        loop = asyncio.get_running_loop()
+        last_activity = loop.time()
+
         try:
             while True:
                 if rate_limit_error["exc"] is not None:
@@ -930,11 +948,25 @@ class PlaywrightEngine:
                     break
                 try:
                     payload, d_url = await asyncio.wait_for(result_queue.get(), timeout=0.3)
+                    last_activity = loop.time()
                     yield payload, d_url
                 except asyncio.TimeoutError:
                     if rate_limit_error["exc"] is not None:
                         raise rate_limit_error["exc"]
                     if scroller_done.is_set() and href_queue.empty() and all(t.done() for t in worker_tasks) and result_queue.empty():
+                        break
+                    idle_secs = loop.time() - last_activity
+                    if scroller_done.is_set() and href_queue.empty() and result_queue.empty() and idle_secs > 25.0:
+                        logger.warning(
+                            f"[ENGINE] Pipeline drain stalled for {idle_secs:.1f}s after scroller finished; cancelling hung workers."
+                        )
+                        stop_event.set()
+                        break
+                    if idle_secs > 60.0:
+                        logger.warning(
+                            f"[ENGINE] Pipeline produced no results for {idle_secs:.1f}s; aborting stalled query."
+                        )
+                        stop_event.set()
                         break
         finally:
             stop_event.set()

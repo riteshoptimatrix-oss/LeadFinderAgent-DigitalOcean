@@ -89,6 +89,32 @@ def test_storage_attaches_id_on_insert():
     assert raw_data["google_maps_url"] == "https://maps.google.com/?cid=123"
 
 
+def test_playwright_close_releases_semaphore_on_context_error():
+    from app.core.browser import shared_browser_manager
+
+    engine = PlaywrightEngine()
+    engine._slot_acquired = True
+    mock_page = MagicMock()
+    mock_page.is_closed.return_value = False
+    mock_page.close = AsyncMock(return_value=None)
+    engine.page = mock_page
+
+    mock_ctx = MagicMock()
+    mock_ctx.close = AsyncMock(side_effect=RuntimeError("context hung"))
+    engine.context = mock_ctx
+
+    async def _run():
+        await shared_browser_manager.semaphore.acquire()
+        before = shared_browser_manager.semaphore._value
+        await engine._close_internal()
+        after = shared_browser_manager.semaphore._value
+        assert after == before + 1
+        assert engine._slot_acquired is False
+
+    asyncio.run(_run())
+
+
+
 def test_playwright_engine_init():
     eng = PlaywrightEngine()
     assert eng._popups_checked is False

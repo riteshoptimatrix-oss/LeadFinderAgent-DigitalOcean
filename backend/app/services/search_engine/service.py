@@ -533,8 +533,14 @@ class SearchService:
                 def status_callback(stage: str):
                     pass
 
+                query_started_at = asyncio.get_running_loop().time()
+                query_max_duration = 240.0  # 4 minutes max per single query
+
                 async for extracted_item, current_url in engine.scroll_and_extract(limit=limit, status_callback=status_callback, seen_urls=seen_urls):
                     self._raise_if_stopped(job_id)
+                    if asyncio.get_running_loop().time() - query_started_at > query_max_duration:
+                        logger.info(f"[SERVICE] Query '{search_query}' reached {query_max_duration:.0f}s cap; advancing to next query.")
+                        break
                     if current_url in seen_urls:
                         continue
                     seen_urls.add(current_url)
@@ -882,7 +888,10 @@ class SearchService:
                 )
         finally:
             if engine:
-                await engine.close()
+                try:
+                    await asyncio.wait_for(engine.close(), timeout=15.0)
+                except Exception as close_err:
+                    logger.warning(f"[SERVICE] Engine close timed out or failed: {close_err}")
             await cache_service.release_inflight_lock(search_fp, job_id)
             await self._release_job_worker(job_id, worker_id)
             stop_registry.unregister(job_id)

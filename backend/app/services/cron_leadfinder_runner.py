@@ -328,6 +328,31 @@ async def recover_stale_cron_runs() -> None:
     )
 
 
+def compute_next_area_cursor(
+    all_raw: List[str],
+    area_name: str,
+    area_status: str,
+    fallback_idx: int = 0,
+) -> int:
+    """
+    Compute the next `area_cursor_index` in `all_raw` after processing `area_name`:
+    - If the area was STOPPED mid-run, keep cursor on `area_name` so Resume retries it.
+    - Otherwise (COMPLETED/EXHAUSTED/FAILED), advance to the next area in `all_raw`.
+    """
+    total = max(1, len(all_raw))
+    raw_idx: Optional[int] = None
+    target_cf = (area_name or "").strip().casefold()
+    for i, item in enumerate(all_raw):
+        if (item or "").strip().casefold() == target_cf:
+            raw_idx = i
+            break
+    if raw_idx is None:
+        raw_idx = fallback_idx % total
+    if str(area_status or "").upper() == "STOPPED":
+        return raw_idx % total
+    return (raw_idx + 1) % total
+
+
 async def _build_ordered_areas(config: Dict[str, Any], stored_areas_doc: Optional[Dict[str, Any]]) -> List[str]:
     """Resolve user's active area list, rotating from area_cursor_index and placing exhausted areas last."""
     raw_areas: List[str] = list((stored_areas_doc or {}).get("areas") or [])
@@ -356,7 +381,15 @@ async def start_user_auto_leadfinder_run(user_id: str, trigger_type: str = "manu
     uid = str(user_id)
     existing_task = _active_run_tasks.get(uid)
     if existing_task and not existing_task.done():
-        return {"status": "already_running", "message": "Auto LeadFinder is already running."}
+        stop_evt = _active_stop_events.get(uid)
+        if stop_evt and stop_evt.is_set():
+            # Previous run is actively winding down after Stop; wait briefly for cleanup
+            try:
+                await asyncio.wait_for(asyncio.shield(existing_task), timeout=10.0)
+            except Exception:
+                return {"status": "already_running", "message": "Previous run is still stopping. Please try again in a few seconds."}
+        else:
+            return {"status": "already_running", "message": "Auto LeadFinder is already running."}
 
     db = _raw_db()
     if db is not None:
@@ -589,6 +622,8 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
                             exhaustive=False,
                             grid_size=3,
                             target_cap=config.get("target_cap", "ALL"),
+                            max_consecutive_zero_queries=3,
+                            max_consecutive_skipped=20,
                             auto_resume=False,
                         ),
                         timeout=seconds_left,
@@ -602,6 +637,16 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
                         await search_api.stop_job(job_id)
                     except Exception as stop_exc:
                         logger.warning(f"[CRON_LF] Failed stopping timed-out job {job_id}: {stop_exc}")
+                    # Recycle shared Chromium after a forced area timeout if no other job holds a slot,
+                    # preventing hung/leaked renderer tabs from stalling the next area.
+                    try:
+                        from app.core.browser import shared_browser_manager
+                        from app.core.config import settings as _app_settings
+                        max_conc = max(1, int(_app_settings.BROWSER_MAX_CONCURRENCY))
+                        if shared_browser_manager.semaphore._value >= max_conc:
+                            await shared_browser_manager.restart()
+                    except Exception as restart_exc:
+                        logger.warning(f"[CRON_LF] Shared browser restart skipped after timeout: {restart_exc}")
                 except Exception as job_exc:
                     err_str = str(job_exc)
                     if "RATE_LIMIT_DETECTED" in err_str:
@@ -638,9 +683,16 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
                     area_results[idx]["status"] = "COMPLETED"
             area_results[idx]["leads_saved"] = area_saved_total
 
-            # Advance cursor so next run continues from next area
+            # Advance cursor using the area's true index in all_raw so resume continues accurately:
+            # - If STOPPED mid-area, keep cursor on this area so Resume retries it.
+            # - If COMPLETED/EXHAUSTED, advance cursor to the next area in all_raw.
             all_raw = list((stored_areas or {}).get("areas") or [])
-            next_cursor = (idx + 1) % max(1, len(all_raw))
+            next_cursor = compute_next_area_cursor(
+                all_raw=all_raw,
+                area_name=area_name,
+                area_status=area_results[idx]["status"],
+                fallback_idx=idx,
+            )
             await db["cron_leadfinder_configs"].update_one(
                 {"user_id": uid},
                 {"$set": {
@@ -752,7 +804,9 @@ async def get_user_cron_monitor(user_id: str) -> Dict[str, Any]:
                 active_run = doc
             recent_runs.append(doc)
 
-    is_running = active_run is not None or (uid in _active_run_tasks and not _active_run_tasks[uid].done())
+    stop_requested = bool(_active_stop_events.get(uid) and _active_stop_events[uid].is_set())
+    task_alive = uid in _active_run_tasks and not _active_run_tasks[uid].done()
+    is_running = active_run is not None or (task_alive and not stop_requested)
     is_active = bool((config or {}).get("is_active", False))
 
     if active_run is not None:

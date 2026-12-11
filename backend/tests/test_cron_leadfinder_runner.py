@@ -7,6 +7,7 @@ from app.services.cron_leadfinder_runner import (
     _build_ordered_areas,
     _finalize_running_area_results,
     compute_area_quota,
+    compute_next_area_cursor,
     normalize_keywords,
     parse_iana_timezone,
     parse_schedule_to_24h,
@@ -60,3 +61,13 @@ def test_finalize_running_area_results_marks_running_as_terminal():
     assert result[1]["completed_at"] == ended.isoformat()
     assert result[1]["duration_seconds"] == 600
     assert result[2]["status"] == "PENDING"
+
+
+def test_compute_next_area_cursor_handles_stop_and_rotation():
+    all_raw = ["Abhilasha Township", "Adhewada", "Ajabpura", "Aksharwadi"]
+    # Completed Adhewada -> advances to Ajabpura (index 2), even if ordered_areas was rotated (fallback_idx=0)
+    assert compute_next_area_cursor(all_raw, "Adhewada", "COMPLETED", fallback_idx=0) == 2
+    # Stopped mid-way on Adhewada -> stays on Adhewada (index 1) so Resume retries it
+    assert compute_next_area_cursor(all_raw, "Adhewada", "STOPPED", fallback_idx=0) == 1
+    # Completed last area -> wraps around to 0
+    assert compute_next_area_cursor(all_raw, "Aksharwadi", "COMPLETED", fallback_idx=3) == 0

@@ -326,7 +326,7 @@ export default function JobProgressPage() {
         } else if (ws.readyState === WebSocket.CONNECTING) {
           const prevWs = ws;
           prevWs.onopen = () => {
-            try { prevWs.close(); } catch {}
+            try { prevWs.close(); } catch { }
           };
         }
         ws = null;
@@ -658,7 +658,7 @@ export default function JobProgressPage() {
           socketToClose.onopen = () => {
             try {
               socketToClose.close(1000, 'Component unmounted');
-            } catch {}
+            } catch { }
           };
         }
         ws = null;
@@ -1096,13 +1096,13 @@ export default function JobProgressPage() {
                     return !d
                       ? '—'
                       : new Intl.DateTimeFormat('en-US', {
-                          month: 'short',
-                          day: '2-digit',
-                          year: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                          hour12: true
-                        }).format(d);
+                        month: 'short',
+                        day: '2-digit',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hour12: true
+                      }).format(d);
                   })()}
                 </span>
                 {(() => {
@@ -1248,12 +1248,12 @@ export default function JobProgressPage() {
             </div>
           )}
 
-          {leadsPerMin && (
+          {/* {leadsPerMin && (
             <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50/70 border border-blue-200/60 text-blue-700 font-medium ml-auto">
               <Zap className="w-3.5 h-3.5 text-blue-600" />
               <span>Velocity: <strong>{leadsPerMin}</strong> leads/min</span>
             </div>
-          )}
+          )} */}
         </div>
       </div>
 
@@ -1310,17 +1310,17 @@ export default function JobProgressPage() {
                 {!isTerminalStatus && <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 shrink-0" />}
                 {job.status === 'COMPLETED'
                   ? (completedLeads === 0
-                      ? 'Search Completed — 0 Results Found'
-                      : (job.current_step || 'Target Reached — All Requested Leads Collected'))
+                    ? 'Search Completed — 0 Results Found'
+                    : (job.current_step || 'Target Reached — All Requested Leads Collected'))
                   : job.status === 'PARTIALLY_COMPLETED'
-                  ? (job.current_step || 'Source Exhausted — Partially Completed')
-                  : job.status === 'STOPPED'
-                  ? (job.current_step || 'Search Stopped by User')
-                  : job.status === 'FAILED'
-                  ? (job.error_message || job.current_step || 'Search Failed')
-                  : (job.status === 'QUEUED' || job.status === 'PENDING')
-                  ? 'Initializing Scraper & Browser Engine...'
-                  : (job.current_step || job.current_action || 'Executing Scraper & Extracting Leads...')}
+                    ? (job.current_step || 'Source Exhausted — Partially Completed')
+                    : job.status === 'STOPPED'
+                      ? (job.current_step || 'Search Stopped by User')
+                      : job.status === 'FAILED'
+                        ? (job.error_message || job.current_step || 'Search Failed')
+                        : (job.status === 'QUEUED' || job.status === 'PENDING')
+                          ? 'Initializing Scraper & Browser Engine...'
+                          : (job.current_step || job.current_action || 'Executing Scraper & Extracting Leads...')}
               </p>
             </div>
 
@@ -1337,15 +1337,14 @@ export default function JobProgressPage() {
           {/* Sleek Progress Bar */}
           <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
             <div
-              className={`h-full rounded-full transition-all duration-500 ease-out relative ${
-                job.status === 'FAILED'
-                  ? 'bg-rose-500'
-                  : job.status === 'PARTIALLY_COMPLETED'
+              className={`h-full rounded-full transition-all duration-500 ease-out relative ${job.status === 'FAILED'
+                ? 'bg-rose-500'
+                : job.status === 'PARTIALLY_COMPLETED'
                   ? 'bg-amber-500'
                   : job.status === 'COMPLETED'
-                  ? 'bg-emerald-500'
-                  : 'bg-blue-600'
-              }`}
+                    ? 'bg-emerald-500'
+                    : 'bg-blue-600'
+                }`}
               style={{ width: `${progressPercent}%` }}
             >
               {!isTerminalStatus && (
@@ -1390,14 +1389,14 @@ export default function JobProgressPage() {
                 job.status === 'COMPLETED'
                   ? 'Completed run'
                   : job.status === 'PARTIALLY_COMPLETED'
-                  ? 'Partially completed run'
-                  : job.status === 'STOPPED'
-                  ? 'Stopped run'
-                  : job.status === 'FAILED'
-                  ? 'Failed run'
-                  : isTerminalStatus
-                  ? 'Finished run'
-                  : 'Real-time scraper',
+                    ? 'Partially completed run'
+                    : job.status === 'STOPPED'
+                      ? 'Stopped run'
+                      : job.status === 'FAILED'
+                        ? 'Failed run'
+                        : isTerminalStatus
+                          ? 'Finished run'
+                          : 'Real-time scraper',
               icon: Clock,
               iconClass: 'bg-indigo-50 text-indigo-600',
               mono: true
@@ -1466,11 +1465,10 @@ export default function JobProgressPage() {
           <div
             onMouseEnter={() => setActiveScrollPanel('discoveries')}
             onMouseLeave={() => setActiveScrollPanel((prev) => (prev === 'discoveries' ? null : prev))}
-            className={`bg-white rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden flex flex-col h-[640px] border transition-all ${
-              activeScrollPanel === 'discoveries'
-                ? 'border-blue-300 ring-2 ring-blue-500/10'
-                : 'border-slate-200/70'
-            }`}
+            className={`bg-white rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden flex flex-col h-[640px] border transition-all ${activeScrollPanel === 'discoveries'
+              ? 'border-blue-300 ring-2 ring-blue-500/10'
+              : 'border-slate-200/70'
+              }`}
           >
             {/* Discoveries Header */}
             <div className="p-4 lg:p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-white sticky top-0 z-10">
@@ -1515,22 +1513,20 @@ export default function JobProgressPage() {
                 <div className="flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200/60">
                   <button
                     onClick={() => setViewMode('cards')}
-                    className={`p-1.5 rounded-lg text-xs transition-all ${
-                      viewMode === 'cards'
-                        ? 'bg-white text-slate-900 shadow-2xs font-semibold'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
+                    className={`p-1.5 rounded-lg text-xs transition-all ${viewMode === 'cards'
+                      ? 'bg-white text-slate-900 shadow-2xs font-semibold'
+                      : 'text-slate-500 hover:text-slate-800'
+                      }`}
                     title="Card View"
                   >
                     <LayoutGrid className="w-3.5 h-3.5" />
                   </button>
                   <button
                     onClick={() => setViewMode('table')}
-                    className={`p-1.5 rounded-lg text-xs transition-all ${
-                      viewMode === 'table'
-                        ? 'bg-white text-slate-900 shadow-2xs font-semibold'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
+                    className={`p-1.5 rounded-lg text-xs transition-all ${viewMode === 'table'
+                      ? 'bg-white text-slate-900 shadow-2xs font-semibold'
+                      : 'text-slate-500 hover:text-slate-800'
+                      }`}
                     title="Table View"
                   >
                     <List className="w-3.5 h-3.5" />
@@ -1735,11 +1731,10 @@ export default function JobProgressPage() {
           <div
             onMouseEnter={() => setActiveScrollPanel('logs')}
             onMouseLeave={() => setActiveScrollPanel((prev) => (prev === 'logs' ? null : prev))}
-            className={`bg-white rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden flex flex-col h-[640px] border transition-all relative ${
-              activeScrollPanel === 'logs'
-                ? 'border-blue-300 ring-2 ring-blue-500/10'
-                : 'border-slate-200/70'
-            }`}
+            className={`bg-white rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden flex flex-col h-[640px] border transition-all relative ${activeScrollPanel === 'logs'
+              ? 'border-blue-300 ring-2 ring-blue-500/10'
+              : 'border-slate-200/70'
+              }`}
           >
             {/* Terminal Header */}
             <div className="p-4 lg:p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-br from-blue-50/60 via-indigo-50/30 to-white sticky top-0 z-10">
@@ -1770,11 +1765,10 @@ export default function JobProgressPage() {
                       jumpToLatestLogs();
                     }
                   }}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] border transition-all ${
-                    autoScrollLogs
-                      ? 'bg-blue-50 text-blue-700 border-blue-200 font-semibold'
-                      : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold hover:bg-amber-100/70'
-                  }`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] border transition-all ${autoScrollLogs
+                    ? 'bg-blue-50 text-blue-700 border-blue-200 font-semibold'
+                    : 'bg-amber-50 text-amber-700 border-amber-200 font-semibold hover:bg-amber-100/70'
+                    }`}
                   title={autoScrollLogs ? 'Auto-scroll is active (scroll up to pause)' : 'Auto-scroll paused (click to jump to latest)'}
                 >
                   {autoScrollLogs ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
@@ -1802,16 +1796,14 @@ export default function JobProgressPage() {
                 <button
                   key={tab.id}
                   onClick={() => setLogFilter(tab.id as any)}
-                  className={`px-2.5 py-1 rounded-lg font-semibold uppercase tracking-wider transition-all flex items-center gap-1.5 ${
-                    logFilter === tab.id
-                      ? 'bg-white text-slate-900 shadow-2xs border border-slate-200'
-                      : 'text-slate-400 hover:text-slate-700'
-                  }`}
+                  className={`px-2.5 py-1 rounded-lg font-semibold uppercase tracking-wider transition-all flex items-center gap-1.5 ${logFilter === tab.id
+                    ? 'bg-white text-slate-900 shadow-2xs border border-slate-200'
+                    : 'text-slate-400 hover:text-slate-700'
+                    }`}
                 >
                   <span>{tab.label}</span>
-                  <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-md ${
-                    logFilter === tab.id ? 'bg-slate-100 text-slate-800' : 'bg-slate-200/60 text-slate-500'
-                  }`}>
+                  <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-md ${logFilter === tab.id ? 'bg-slate-100 text-slate-800' : 'bg-slate-200/60 text-slate-500'
+                    }`}>
                     {tab.count}
                   </span>
                 </button>
@@ -1861,17 +1853,16 @@ export default function JobProgressPage() {
                   return (
                     <div
                       key={`${log.originalIndex}-${log.timeStr}-${i}`}
-                      className={`flex items-start gap-2.5 leading-relaxed rounded px-2.5 py-1.5 transition-colors ${
-                        isLifecycle
-                          ? 'text-sky-900 bg-sky-50 border border-sky-200 font-semibold'
-                          : isError
+                      className={`flex items-start gap-2.5 leading-relaxed rounded px-2.5 py-1.5 transition-colors ${isLifecycle
+                        ? 'text-sky-900 bg-sky-50 border border-sky-200 font-semibold'
+                        : isError
                           ? 'text-rose-900 bg-rose-50 border border-rose-200 font-semibold'
                           : isRejected
-                          ? 'text-amber-900 bg-amber-50 border border-amber-200'
-                          : isSuccess
-                          ? 'text-emerald-900 bg-emerald-50 border border-emerald-200 font-semibold'
-                          : 'text-slate-700 bg-white border border-slate-200/60 hover:bg-slate-100/70'
-                      }`}
+                            ? 'text-amber-900 bg-amber-50 border border-amber-200'
+                            : isSuccess
+                              ? 'text-emerald-900 bg-emerald-50 border border-emerald-200 font-semibold'
+                              : 'text-slate-700 bg-white border border-slate-200/60 hover:bg-slate-100/70'
+                        }`}
                     >
                       {log.timeStr && (
                         <span className="text-slate-400 shrink-0 select-none text-[10px] mt-0.5 font-bold">
@@ -2042,20 +2033,18 @@ export default function JobProgressPage() {
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Pipeline Data Integrity</h4>
-                    <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                      consistencyReport.is_consistent
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                        : 'bg-red-50 text-red-700 border border-red-200'
-                    }`}>
+                    <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${consistencyReport.is_consistent
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : 'bg-red-50 text-red-700 border border-red-200'
+                      }`}>
                       {consistencyReport.is_consistent ? 'VERIFIED' : 'MISMATCH'}
                     </span>
                   </div>
 
-                  <div className={`p-4 rounded-xl border ${
-                    consistencyReport.is_consistent
-                      ? 'bg-emerald-50/60 border-emerald-200/80 text-emerald-800'
-                      : 'bg-red-50/60 border-red-200/80 text-red-800'
-                  }`}>
+                  <div className={`p-4 rounded-xl border ${consistencyReport.is_consistent
+                    ? 'bg-emerald-50/60 border-emerald-200/80 text-emerald-800'
+                    : 'bg-red-50/60 border-red-200/80 text-red-800'
+                    }`}>
                     <p className="text-xs font-bold">{consistencyReport.verdict}</p>
                   </div>
 
@@ -2132,11 +2121,10 @@ export default function JobProgressPage() {
             </button>
 
             <div className="text-center space-y-2 mb-5">
-              <div className={`w-11 h-11 mx-auto rounded-full flex items-center justify-center ${
-                job.status === 'PARTIALLY_COMPLETED'
-                  ? 'bg-amber-50 text-amber-600'
-                  : 'bg-emerald-50 text-emerald-600'
-              }`}>
+              <div className={`w-11 h-11 mx-auto rounded-full flex items-center justify-center ${job.status === 'PARTIALLY_COMPLETED'
+                ? 'bg-amber-50 text-amber-600'
+                : 'bg-emerald-50 text-emerald-600'
+                }`}>
                 {job.status === 'PARTIALLY_COMPLETED' ? (
                   <AlertTriangle className="w-5 h-5" />
                 ) : (

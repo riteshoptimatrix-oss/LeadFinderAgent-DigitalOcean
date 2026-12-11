@@ -101,15 +101,15 @@ export default function CampaignBuilderPage() {
 
   return (
     <div className="w-full max-w-5xl mx-auto space-y-6 pb-20">
-      <div className="flex items-center gap-4 mb-8">
-        <Link href="/dashboard/campaigns" className="p-2 text-[#6B7280] hover:text-[#111827] bg-white rounded-xl transition-colors">
-          <ArrowLeft className="w-5 h-5" />
-        </Link>
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight text-[#111827]">Campaign Builder</h1>
-          <p className="text-[#6B7280] text-sm mt-1">Configure and launch a new outreach campaign.</p>
-        </div>
-      </div>
+      <PageHeader
+        breadcrumbs={[
+          { label: 'Outreach', href: '#' },
+          { label: 'Campaigns', href: '/dashboard/campaigns' },
+          { label: 'Campaign Builder' },
+        ]}
+        title="Campaign Builder"
+        description="Configure and launch a new outreach campaign."
+      />
 
       <div className="space-y-8">
         

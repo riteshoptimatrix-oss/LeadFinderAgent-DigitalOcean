@@ -19,6 +19,7 @@ import { useQuery } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 import { useAuthStore } from '@/src/features/auth/store';
 import { isWorkspaceAdminRole } from '@/src/components/admin/userMeta';
+import { PageHeader } from '@/src/components/common/PageHeader';
 
 const ProfileSettings = React.lazy(() => import('@/components/settings/ProfileSettings'));
 const AccountSettings = React.lazy(() => import('@/components/settings/AccountSettings'));
@@ -137,20 +138,15 @@ export default function SettingsDashboard() {
 
   return (
     <div className="w-full space-y-5 pb-12">
-      {/* TOP HEADER (Matches Leads Page minimal white card theme) */}
-      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center shrink-0">
-            <Settings2 className="w-4 h-4" />
-          </div>
-          <div>
-            <h1 className="text-lg lg:text-xl font-bold text-slate-900 tracking-tight">Settings</h1>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Manage your profile and workspace. Changes apply only after you press Save.
-            </p>
-          </div>
-        </div>
-      </div>
+      {/* TOP HEADER */}
+      <PageHeader
+        breadcrumbs={[
+          { label: 'Account Management', href: '#' },
+          { label: 'Settings' },
+        ]}
+        title="Settings"
+        description="Manage your profile and workspace. Changes apply only after you press Save."
+      />
 
       {/* CLEAN HORIZONTAL TAB BAR */}
       <div className="bg-white border border-slate-200/70 rounded-2xl px-3 sm:px-4 py-1.5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">

@@ -52,20 +52,22 @@ export default function CampaignsPage() {
 
   return (
     <div className="w-full space-y-6 pb-12">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <PageHeader
-          title="Campaign Engine"
-          description="Manage your automated outreach campaigns."
-        />
-        <div className="flex items-center gap-2">
+      <PageHeader
+        breadcrumbs={[
+          { label: 'Outreach', href: '#' },
+          { label: 'Campaign Engine' },
+        ]}
+        title="Campaign Engine"
+        description="Manage your automated outreach campaigns."
+        action={
           <Link
             href="/dashboard/campaigns/builder"
             className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5"
           >
             <Plus className="w-3.5 h-3.5" /> New Outreach Campaign
           </Link>
-        </div>
-      </div>
+        }
+      />
 
       {/* Outreach Stats Summary */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">

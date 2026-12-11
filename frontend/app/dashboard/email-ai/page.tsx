@@ -382,55 +382,52 @@ export default function EmailAIPage() {
   return (
     <div className="w-full space-y-5 pb-12">
 
-      {/* TOP HEADER (Matches Leads Page minimal card header) */}
-      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center shrink-0">
-            <Mail className="w-4 h-4" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-lg lg:text-xl font-bold text-slate-900 tracking-tight">Email AI Agent</h1>
+      {/* TOP HEADER */}
+      <PageHeader
+        breadcrumbs={[
+          { label: 'AI & Automation', href: '#' },
+          { label: 'Email AI Agent' },
+        ]}
+        title={
+          <span className="inline-flex items-center gap-2.5 flex-wrap">
+            <span>Email AI Agent</span>
 
-              {/* Admin User-Wise Selector Pill */}
-              {isAdmin && (
-                <div className="inline-flex items-center gap-1.5 bg-slate-50/80 hover:bg-slate-100 border border-slate-200/80 rounded-full px-3 py-1 text-xs font-semibold text-slate-700 transition-colors">
-                  <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                  <select
-                    value={selectedUserId}
-                    onChange={(e) => setSelectedUserId(e.target.value)}
-                    className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none cursor-pointer pr-1 max-w-[180px]"
-                    title="View Email AI Agent user-wise (no combined admin stats)"
-                  >
-                    <option value="">
-                      {userProfile?.email ? `${userProfile.email} (My Account)` : 'My Account'}
-                    </option>
-                    {usersList
-                      .filter((u: any) => {
-                        const uid = String(u._id || u.id || '');
-                        const myId = String(userProfile?.id || userProfile?._id || '');
-                        return uid && uid !== myId;
-                      })
-                      .map((u: any) => {
-                        const uid = String(u._id || u.id);
-                        const label = u.full_name ? `${u.full_name} (${u.email})` : u.email;
-                        return (
-                          <option key={uid} value={uid}>
-                            {label}
-                          </option>
-                        );
-                      })}
-                  </select>
-                </div>
-              )}
-            </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Reliable email outreach with verified sender readiness, event-level telemetry, and campaign controls.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+            {/* Admin User-Wise Selector Pill */}
+            {isAdmin && (
+              <div className="inline-flex items-center gap-1.5 bg-white hover:bg-slate-50 border border-slate-200/80 rounded-full px-3 py-1 text-xs font-semibold text-slate-700 transition-colors tracking-normal">
+                <Users className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                <select
+                  value={selectedUserId}
+                  onChange={(e) => setSelectedUserId(e.target.value)}
+                  className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none cursor-pointer pr-1 max-w-[180px]"
+                  title="View Email AI Agent user-wise (no combined admin stats)"
+                >
+                  <option value="">
+                    {userProfile?.email ? `${userProfile.email} (My Account)` : 'My Account'}
+                  </option>
+                  {usersList
+                    .filter((u: any) => {
+                      const uid = String(u._id || u.id || '');
+                      const myId = String(userProfile?.id || userProfile?._id || '');
+                      return uid && uid !== myId;
+                    })
+                    .map((u: any) => {
+                      const uid = String(u._id || u.id);
+                      const label = u.full_name ? `${u.full_name} (${u.email})` : u.email;
+                      return (
+                        <option key={uid} value={uid}>
+                          {label}
+                        </option>
+                      );
+                    })}
+                </select>
+              </div>
+            )}
+          </span>
+        }
+        description="Reliable email outreach with verified sender readiness, event-level telemetry, and campaign controls."
+        action={
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
           <button
             type="button"
             onClick={() => router.push('/dashboard/settings?tab=email')}
@@ -472,7 +469,8 @@ export default function EmailAIPage() {
             <span>New Campaign</span>
           </button>
         </div>
-      </div>
+        }
+      />
 
       {/* MINIMAL PILL NAVIGATION BAR */}
       <div className="bg-white border border-slate-200/70 rounded-2xl p-2.5 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">

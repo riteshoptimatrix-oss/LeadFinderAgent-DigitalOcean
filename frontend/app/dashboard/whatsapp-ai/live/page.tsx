@@ -313,6 +313,11 @@ export default function LiveCampaignDashboard() {
     <div className="w-full flex flex-col pb-12 animate-in fade-in">
       <div className="flex-none mb-6">
         <PageHeader
+          breadcrumbs={[
+            { label: 'AI & Automation', href: '#' },
+            { label: 'WhatsApp Automation', href: '/dashboard/whatsapp-ai' },
+            { label: 'Live Campaign Dashboard' },
+          ]}
           title="Live Campaign Dashboard"
           description="Enterprise WhatsApp bulk messaging powered by Meta Cloud API"
         />

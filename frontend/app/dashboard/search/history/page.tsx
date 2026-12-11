@@ -30,6 +30,7 @@ import {
   Target,
 } from 'lucide-react';
 import Link from 'next/link';
+import { PageHeader } from '@/src/components/common/PageHeader';
 
 const DAILY_LEAD_TARGET = 500;
 
@@ -870,50 +871,39 @@ export default function SearchHistoryPage() {
 
   return (
     <div className="w-full space-y-6 flex flex-col pb-12">
-      {/* Header Card */}
-      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <Link
-            href="/dashboard/search"
-            className="w-10 h-10 rounded-full bg-blue-50 hover:bg-blue-100/80 border border-blue-100/80 text-blue-600 flex items-center justify-center transition-all group shrink-0"
-            title="Back to Search"
-          >
-            <ArrowLeft className="w-4 h-4 group-hover:-translate-x-0.5 transition-transform" />
-          </Link>
-          <div>
-            <h1 className="text-lg lg:text-xl font-bold tracking-tight text-slate-900">
-              Search History
-            </h1>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Monitor, filter, export, and manage your lead generation search jobs.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2.5 flex-wrap">
-          {selectedJobs.size > 0 && (
-            <button
-              onClick={handleBulkDelete}
-              disabled={bulkDeleteMutation.isPending}
-              className="px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-full text-xs font-semibold flex items-center gap-1.5 border border-rose-200/80 transition-colors cursor-pointer disabled:opacity-50"
+      <PageHeader
+        breadcrumbs={[
+          { label: 'Leads Management', href: '#' },
+          { label: 'Search History' },
+        ]}
+        title="Search History"
+        description="Monitor, filter, export, and manage your lead generation search jobs."
+        action={
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {selectedJobs.size > 0 && (
+              <button
+                onClick={handleBulkDelete}
+                disabled={bulkDeleteMutation.isPending}
+                className="px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-full text-xs font-semibold flex items-center gap-1.5 border border-rose-200/80 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {bulkDeleteMutation.isPending ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                Delete Selected ({selectedJobs.size})
+              </button>
+            )}
+            <Link
+              href="/dashboard/search"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm shadow-blue-600/20 transition-all"
             >
-              {bulkDeleteMutation.isPending ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Trash2 className="w-3.5 h-3.5" />
-              )}
-              Delete Selected ({selectedJobs.size})
-            </button>
-          )}
-          <Link
-            href="/dashboard/search"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm shadow-blue-600/20 transition-all"
-          >
-            <Search className="w-3.5 h-3.5" />
-            New Search
-          </Link>
-        </div>
-      </div>
+              <Search className="w-3.5 h-3.5" />
+              New Search
+            </Link>
+          </div>
+        }
+      />
 
       {/* Today's Daily Lead Progress */}
       <section

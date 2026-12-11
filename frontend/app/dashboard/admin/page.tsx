@@ -79,16 +79,23 @@ export default function AdminDashboardPage() {
 
   return (
     <div className="w-full space-y-6 pb-12">
-      <div className="flex justify-between items-center">
-        <PageHeader title="System Monitoring" description="Real-time infrastructure health and queue status." />
-        <button 
-          onClick={handleRefresh}
-          className="px-4 py-2 bg-white border border-[#E7E5E4] hover:bg-[#FCFCFA] text-[#111827] rounded-lg text-sm font-medium transition-colors flex items-center gap-2"
-        >
-          <RefreshCw className={`w-4 h-4 ${(loadingSystem || loadingDb || loadingQueues) ? 'animate-spin' : ''}`} />
-          Refresh
-        </button>
-      </div>
+      <PageHeader
+        breadcrumbs={[
+          { label: 'Admin', href: '#' },
+          { label: 'System Monitoring' },
+        ]}
+        title="System Monitoring"
+        description="Real-time infrastructure health and queue status."
+        action={
+          <button
+            onClick={handleRefresh}
+            className="px-4 py-2 bg-white border border-[#E7E5E4] hover:bg-[#FCFCFA] text-[#111827] rounded-lg text-sm font-medium transition-colors flex items-center gap-2"
+          >
+            <RefreshCw className={`w-4 h-4 ${(loadingSystem || loadingDb || loadingQueues) ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        }
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* System Health */}

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
 import { Loader2, Plus, Trash2, Mail } from 'lucide-react';
+import { PageHeader } from '@/src/components/common/PageHeader';
 
 export default function TemplatesPage() {
   const queryClient = useQueryClient();
@@ -36,15 +37,20 @@ export default function TemplatesPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#111827]">Email Templates</h1>
-          <p className="text-[#6B7280] mt-1 text-sm">Create templates to use in your campaigns. Use {'{{name}}'} to insert the lead's name.</p>
-        </div>
-        <button onClick={() => setShowModal(true)} className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-[#111827] rounded-xl text-sm font-medium flex items-center gap-2 transition-colors">
-          <Plus className="w-4 h-4" /> New Template
-        </button>
-      </div>
+      <PageHeader
+        breadcrumbs={[
+          { label: 'Outreach', href: '#' },
+          { label: 'Campaigns', href: '/dashboard/campaigns' },
+          { label: 'Email Templates' },
+        ]}
+        title="Email Templates"
+        description="Create templates to use in your campaigns. Use {{name}} to insert the lead's name."
+        action={
+          <button onClick={() => setShowModal(true)} className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-sm font-medium flex items-center gap-2 transition-colors">
+            <Plus className="w-4 h-4" /> New Template
+          </button>
+        }
+      />
 
       {isLoading ? (
         <div className="flex justify-center p-12"><Loader2 className="w-8 h-8 animate-spin text-blue-500" /></div>

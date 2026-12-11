@@ -16,24 +16,18 @@ import {
   Coins,
   ShieldAlert,
   RefreshCw,
-  Power,
   X,
   Loader2,
   AlertTriangle,
-  Calculator,
   Minus,
-  Check,
   RotateCcw,
-  LayoutGrid,
-  List,
-  Sparkles,
-  ArrowRight,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/src/lib/axios';
 import { useAuthStore } from '@/src/features/auth/store';
 import { isWorkspaceAdminRole } from '@/src/components/admin/userMeta';
 import { useCreditPricing, CreditPricingRuleItem } from '@/src/hooks/useCreditPricing';
+import { PageHeader } from '@/src/components/common/PageHeader';
 
 interface AuditLogItem {
   id: string;
@@ -119,16 +113,12 @@ export default function CreditControlCenterPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [unitFilter, setUnitFilter] = useState<string>('ALL');
-  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [historyFeatureFilter, setHistoryFeatureFilter] = useState<string>('');
 
   // Inline quick-adjust cost drafts & saving state
   const [draftCosts, setDraftCosts] = useState<Record<string, number>>({});
   const [savingCostId, setSavingCostId] = useState<string | null>(null);
-
-  // Live Credit Simulator quantities (ruleId -> quantity)
-  const [simQuantities, setSimQuantities] = useState<Record<string, number>>({});
 
   // Create/Edit modal state
   const [editingRule, setEditingRule] = useState<CreditPricingRuleItem | null>(null);
@@ -182,17 +172,6 @@ export default function CreditControlCenterPage() {
     enabled: isAdmin,
   });
 
-  const { data: recentTimelineData, isLoading: loadingTimeline } = useQuery({
-    queryKey: ['adminCreditRecentTimeline'],
-    queryFn: async () => {
-      const res = await api.get('/admin/credit-control/audit-logs', {
-        params: { limit: 6 },
-      });
-      return res.data as { logs: AuditLogItem[]; total: number };
-    },
-    enabled: isAdmin,
-  });
-
   const allRules = rulesData?.rules ?? [];
   const summary = rulesData?.summary ?? {
     total_features: 0,
@@ -227,26 +206,6 @@ export default function CreditControlCenterPage() {
     });
   }, [allRules, searchQuery, statusFilter, unitFilter]);
 
-  const activeSimRules = useMemo(
-    () => allRules.filter((r) => r.status === 'active'),
-    [allRules]
-  );
-
-  const simulatorSummary = useMemo(() => {
-    let totalCredits = 0;
-    let selectedFeatures = 0;
-    for (const r of activeSimRules) {
-      const rid = r.id || r.feature_key;
-      const qty = simQuantities[rid] ?? 0;
-      if (qty > 0) {
-        const unitCost = draftCosts[rid] ?? r.credit_cost;
-        totalCredits += qty * unitCost;
-        selectedFeatures += 1;
-      }
-    }
-    return { totalCredits, selectedFeatures };
-  }, [activeSimRules, simQuantities, draftCosts]);
-
   const openCreateModal = () => {
     setEditingRule(null);
     setFormName('');
@@ -272,7 +231,6 @@ export default function CreditControlCenterPage() {
       refetchRules(),
       refreshPricing(),
       queryClient.invalidateQueries({ queryKey: ['adminCreditAuditLogs'] }),
-      queryClient.invalidateQueries({ queryKey: ['adminCreditRecentTimeline'] }),
     ]);
   };
 
@@ -410,54 +368,48 @@ export default function CreditControlCenterPage() {
   return (
     <div className="w-full space-y-5 pb-12 animate-in fade-in">
       {/* Header */}
-      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-full bg-amber-50 text-amber-600 border border-amber-200/70 flex items-center justify-center shrink-0">
-            <SlidersHorizontal className="w-4 h-4" />
+      <PageHeader
+        breadcrumbs={[
+          { label: 'Admin', href: '#' },
+          { label: 'Credit Control Center' },
+        ]}
+        title="Credit Control Center"
+        description="Dynamically configure feature credit pricing, availability, and audit history across the entire platform."
+        action={
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => {
+                setHistoryFeatureFilter('');
+                setShowHistoryModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 transition-colors cursor-pointer"
+            >
+              <History className="w-3.5 h-3.5 text-slate-500" />
+              <span>View Change History</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => refetchRules()}
+              disabled={isRefetching}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefetching ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-all cursor-pointer active:scale-95"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add New Credit Rule</span>
+            </button>
           </div>
-          <div>
-            <h1 className="text-lg lg:text-xl font-bold text-slate-900 tracking-tight">
-              Credit Control Center
-            </h1>
-            <p className="text-xs text-slate-500">
-              Dynamically configure feature credit pricing, availability, and audit history across the entire platform.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => {
-              setHistoryFeatureFilter('');
-              setShowHistoryModal(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 transition-colors cursor-pointer"
-          >
-            <History className="w-3.5 h-3.5 text-slate-500" />
-            <span>View Change History</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => refetchRules()}
-            disabled={isRefetching}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 transition-colors cursor-pointer disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isRefetching ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-all cursor-pointer active:scale-95"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Add New Credit Rule</span>
-          </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* Overview Statistics (Clickable Quick Filters) */}
       <section aria-label="Credit pricing overview" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -532,72 +484,39 @@ export default function CreditControlCenterPage() {
         </div>
       </section>
 
-      {/* SPLIT COMMAND CENTER */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        {/* LEFT MAIN: Pricing Rules Workspace */}
-        <div className="xl:col-span-8 space-y-4">
-          {/* Unified Search, Status, View Toggle & Unit Filter Chips */}
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search features, keys, or units..."
-                  className="w-full h-9 pl-9 pr-3 rounded-xl border border-slate-200 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                />
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0 justify-between sm:justify-end">
-                <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
-                  {(['all', 'active', 'inactive'] as const).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setStatusFilter(st)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold capitalize transition-all cursor-pointer ${
-                        statusFilter === st
-                          ? 'bg-white text-blue-700 shadow-2xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {st}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('cards')}
-                    title="Pricing Cards View"
-                    aria-label="Pricing Cards View"
-                    className={`p-1.5 rounded-lg transition-all cursor-pointer ${
-                      viewMode === 'cards'
-                        ? 'bg-white text-blue-600 shadow-2xs'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('table')}
-                    title="Table View"
-                    aria-label="Table View"
-                    className={`p-1.5 rounded-lg transition-all cursor-pointer ${
-                      viewMode === 'table'
-                        ? 'bg-white text-blue-600 shadow-2xs'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
-                  >
-                    <List className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
+      {/* Minimal Full-Width Pricing Rules Workspace */}
+      <div className="space-y-4">
+        {/* Search, Status & Unit Filter Bar */}
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search features..."
+                className="w-full h-9 pl-9 pr-3 rounded-xl border border-slate-200 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+              />
             </div>
+
+            <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0 self-start sm:self-auto">
+              {(['all', 'active', 'inactive'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStatusFilter(st)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold capitalize transition-all cursor-pointer ${
+                    statusFilter === st
+                      ? 'bg-white text-blue-700 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          </div>
 
             {/* Unit Filter Chips */}
             {availableUnits.length > 0 && (
@@ -651,14 +570,11 @@ export default function CreditControlCenterPage() {
             )}
           </div>
 
-          {/* Rules Content: Loading / Empty / Cards / Table */}
+          {/* Rules Content: Loading / Empty / Compact Table */}
           {loadingRules ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 animate-pulse">
-              {Array.from({ length: 6 }).map((_, idx) => (
-                <div
-                  key={idx}
-                  className="h-48 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs"
-                />
+            <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-2.5 animate-pulse">
+              {Array.from({ length: 5 }).map((_, idx) => (
+                <div key={idx} className="h-11 rounded-xl bg-slate-100" />
               ))}
             </div>
           ) : filteredRules.length === 0 ? (
@@ -683,228 +599,17 @@ export default function CreditControlCenterPage() {
                 </button>
               )}
             </div>
-          ) : viewMode === 'cards' ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              {filteredRules.map((rule) => {
-                const rid = rule.id || rule.feature_key;
-                const isActive = rule.status === 'active';
-                const isToggling = togglingId === rid;
-                const currentDraft = draftCosts[rid];
-                const displayCost = currentDraft !== undefined ? currentDraft : rule.credit_cost;
-                const hasPendingCost = currentDraft !== undefined && currentDraft !== rule.credit_cost;
-                const isSavingThisCost = savingCostId === rid;
-
-                return (
-                  <div
-                    key={rid}
-                    className={`bg-white rounded-2xl border p-4 shadow-2xs transition-all flex flex-col justify-between gap-3.5 ${
-                      isActive
-                        ? 'border-slate-200/90 hover:border-blue-300 hover:shadow-sm'
-                        : 'border-slate-200/70 bg-slate-50/40 opacity-85'
-                    }`}
-                  >
-                    {/* Card Top: Unit + Core Tag + Switch */}
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200/80">
-                            {rule.credit_unit}
-                          </span>
-                          {rule.is_system_feature ? (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/70">
-                              Core
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200/70">
-                              Custom
-                            </span>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={isActive}
-                          aria-label={`Toggle ${rule.feature_name}`}
-                          disabled={isToggling}
-                          onClick={() => handleToggleStatus(rule)}
-                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 disabled:opacity-50 ${
-                            isActive ? 'bg-emerald-600' : 'bg-slate-300'
-                          }`}
-                          title={isActive ? 'Active (click to disable)' : 'Inactive (click to enable)'}
-                        >
-                          <span
-                            className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-2xs transition duration-200 ${
-                              isActive ? 'translate-x-4' : 'translate-x-0'
-                            }`}
-                          />
-                        </button>
-                      </div>
-
-                      <div>
-                        <h3 className="font-bold text-slate-900 text-sm leading-snug">
-                          {rule.feature_name}
-                        </h3>
-                        <p className="text-[10px] font-mono text-slate-400 mt-0.5 truncate">
-                          {rule.feature_key}
-                        </p>
-                        <p className="text-xs text-slate-600 mt-1.5 line-clamp-2 min-h-[2rem]">
-                          {rule.feature_description || 'No description provided.'}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Inline +/- Cost Stepper Box */}
-                    <div className="space-y-2.5">
-                      <div
-                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition-colors ${
-                          hasPendingCost
-                            ? 'bg-blue-50/70 border-blue-300'
-                            : 'bg-slate-50/80 border-slate-200/70'
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <Coins className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                          <span className="text-[11px] font-semibold text-slate-600">Cost</span>
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={displayCost <= 1 || isSavingThisCost}
-                            onClick={() =>
-                              setDraftCosts((prev) => ({
-                                ...prev,
-                                [rid]: Math.max(1, displayCost - 1),
-                              }))
-                            }
-                            aria-label="Decrease credit cost"
-                            className="w-6 h-6 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 flex items-center justify-center disabled:opacity-40 cursor-pointer"
-                          >
-                            <Minus className="w-3 h-3" />
-                          </button>
-
-                          <input
-                            type="number"
-                            min={1}
-                            step={1}
-                            value={displayCost}
-                            onChange={(e) => {
-                              const val = parseInt(e.target.value, 10);
-                              setDraftCosts((prev) => ({
-                                ...prev,
-                                [rid]: Number.isNaN(val) ? 1 : Math.max(1, val),
-                              }));
-                            }}
-                            aria-label={`Credit cost for ${rule.feature_name}`}
-                            className="w-12 text-center text-xs font-bold text-slate-900 bg-white border border-slate-200 rounded-lg py-1 tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                          />
-
-                          <button
-                            type="button"
-                            disabled={isSavingThisCost}
-                            onClick={() =>
-                              setDraftCosts((prev) => ({
-                                ...prev,
-                                [rid]: displayCost + 1,
-                              }))
-                            }
-                            aria-label="Increase credit cost"
-                            className="w-6 h-6 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 flex items-center justify-center disabled:opacity-40 cursor-pointer"
-                          >
-                            <Plus className="w-3 h-3" />
-                          </button>
-
-                          {hasPendingCost && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={isSavingThisCost}
-                                onClick={() => handleQuickSaveCost(rule)}
-                                title="Save new cost"
-                                className="px-2 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                              >
-                                {isSavingThisCost ? (
-                                  <Loader2 className="w-3 h-3 animate-spin" />
-                                ) : (
-                                  <Check className="w-3 h-3" />
-                                )}
-                                <span>Save</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isSavingThisCost}
-                                onClick={() =>
-                                  setDraftCosts((prev) => {
-                                    const copy = { ...prev };
-                                    delete copy[rid];
-                                    return copy;
-                                  })
-                                }
-                                title="Reset cost"
-                                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-white cursor-pointer"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Card Footer */}
-                      <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-slate-400">
-                        <span className="truncate" title={rule.updated_by_email || ''}>
-                          {formatDateTime(rule.updated_at)}
-                        </span>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(rule)}
-                            title="Full edit"
-                            className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-blue-50 hover:border-blue-200 text-slate-600 hover:text-blue-700 transition-colors cursor-pointer"
-                          >
-                            <Pencil className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setHistoryFeatureFilter(rule.feature_key);
-                              setShowHistoryModal(true);
-                            }}
-                            title="View rule history"
-                            className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 transition-colors cursor-pointer"
-                          >
-                            <History className="w-3 h-3" />
-                          </button>
-                          {!rule.is_system_feature && (
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget(rule)}
-                              title="Delete custom rule"
-                              className="p-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
           ) : (
-            /* TABLE VIEW */
+            /* MINIMAL COMPACT TABLE VIEW */
             <div className="bg-white border border-slate-200/80 rounded-2xl shadow-2xs overflow-hidden">
               <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Credit pricing rules table">
                 <table className="w-full text-left text-xs border-separate border-spacing-0">
-                  <thead className="bg-slate-50/90 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                  <thead className="sticky top-0 z-10 bg-slate-50/95 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
                     <tr>
-                      <th className="px-4 py-3 border-b border-slate-200">Feature</th>
-                      <th className="px-3 py-3 border-b border-slate-200">Unit</th>
-                      <th className="px-3 py-3 border-b border-slate-200">Credit Cost</th>
-                      <th className="px-3 py-3 border-b border-slate-200 text-center">Status</th>
-                      <th className="px-4 py-3 border-b border-slate-200 text-right">Actions</th>
+                      <th scope="col" className="px-4 py-3 border-b border-slate-200">Feature</th>
+                      <th scope="col" className="px-3 py-3 border-b border-slate-200">Credit Cost</th>
+                      <th scope="col" className="px-3 py-3 border-b border-slate-200 text-center">Status</th>
+                      <th scope="col" className="px-4 py-3 border-b border-slate-200 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -918,18 +623,14 @@ export default function CreditControlCenterPage() {
                       const isSavingThisCost = savingCostId === rid;
 
                       return (
-                        <tr key={rid} className="hover:bg-slate-50/70 transition-colors">
-                          <td className="px-4 py-3">
-                            <div className="font-bold text-slate-900">{rule.feature_name}</div>
-                            <div className="text-[10px] font-mono text-slate-400">
-                              {rule.feature_key}
-                              {rule.is_system_feature ? ' · Core' : ''}
-                            </div>
-                          </td>
-                          <td className="px-3 py-3 whitespace-nowrap">
-                            <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200/70">
-                              {rule.credit_unit}
-                            </span>
+                        <tr
+                          key={rid}
+                          className={`transition-colors hover:bg-slate-50/70 ${
+                            isActive ? '' : 'bg-slate-50/40 opacity-75'
+                          }`}
+                        >
+                          <td className="px-4 py-3 font-semibold text-slate-900">
+                            {rule.feature_name}
                           </td>
                           <td className="px-3 py-3 whitespace-nowrap">
                             <div className="inline-flex items-center gap-1">
@@ -942,6 +643,7 @@ export default function CreditControlCenterPage() {
                                     [rid]: Math.max(1, displayCost - 1),
                                   }))
                                 }
+                                aria-label={`Decrease credit cost for ${rule.feature_name}`}
                                 className="w-6 h-6 rounded border border-slate-200 bg-white hover:bg-slate-100 flex items-center justify-center disabled:opacity-40 cursor-pointer"
                               >
                                 <Minus className="w-3 h-3" />
@@ -958,6 +660,7 @@ export default function CreditControlCenterPage() {
                                     [rid]: displayCost + 1,
                                   }))
                                 }
+                                aria-label={`Increase credit cost for ${rule.feature_name}`}
                                 className="w-6 h-6 rounded border border-slate-200 bg-white hover:bg-slate-100 flex items-center justify-center disabled:opacity-40 cursor-pointer"
                               >
                                 <Plus className="w-3 h-3" />
@@ -967,7 +670,7 @@ export default function CreditControlCenterPage() {
                                   type="button"
                                   disabled={isSavingThisCost}
                                   onClick={() => handleQuickSaveCost(rule)}
-                                  className="ml-1 px-2 py-0.5 rounded bg-blue-600 text-white text-[10px] font-bold cursor-pointer"
+                                  className="ml-1 px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold cursor-pointer disabled:opacity-50"
                                 >
                                   {isSavingThisCost ? '...' : 'Save'}
                                 </button>
@@ -979,6 +682,7 @@ export default function CreditControlCenterPage() {
                               type="button"
                               role="switch"
                               aria-checked={isActive}
+                              aria-label={`Toggle ${rule.feature_name}`}
                               disabled={isToggling}
                               onClick={() => handleToggleStatus(rule)}
                               className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 disabled:opacity-50 ${
@@ -997,6 +701,8 @@ export default function CreditControlCenterPage() {
                               <button
                                 type="button"
                                 onClick={() => openEditModal(rule)}
+                                title={`Edit ${rule.feature_name}`}
+                                aria-label={`Edit ${rule.feature_name}`}
                                 className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 cursor-pointer"
                               >
                                 <Pencil className="w-3.5 h-3.5" />
@@ -1007,6 +713,8 @@ export default function CreditControlCenterPage() {
                                   setHistoryFeatureFilter(rule.feature_key);
                                   setShowHistoryModal(true);
                                 }}
+                                title={`View history for ${rule.feature_name}`}
+                                aria-label={`View history for ${rule.feature_name}`}
                                 className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 cursor-pointer"
                               >
                                 <History className="w-3.5 h-3.5" />
@@ -1015,6 +723,8 @@ export default function CreditControlCenterPage() {
                                 <button
                                   type="button"
                                   onClick={() => setDeleteTarget(rule)}
+                                  title={`Delete ${rule.feature_name}`}
+                                  aria-label={`Delete ${rule.feature_name}`}
                                   className="p-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -1030,176 +740,6 @@ export default function CreditControlCenterPage() {
               </div>
             </div>
           )}
-        </div>
-
-        {/* RIGHT STICKY PANEL: Live Credit Simulator + Recent Change Timeline */}
-        <aside className="xl:col-span-4 space-y-4 xl:sticky xl:top-4">
-          {/* 1. Live Credit Economy Simulator */}
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center shrink-0">
-                  <Calculator className="w-4 h-4" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900">Live Credit Simulator</h2>
-                  <p className="text-[11px] text-slate-500">Preview total cost for user actions</p>
-                </div>
-              </div>
-              {simulatorSummary.totalCredits > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSimQuantities({})}
-                  className="text-[11px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer"
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-
-            <div className="rounded-xl bg-gradient-to-br from-blue-600 to-indigo-700 p-3.5 text-white shadow-xs">
-              <div className="flex items-center justify-between text-[11px] font-medium text-blue-100">
-                <span className="inline-flex items-center gap-1">
-                  <Sparkles className="w-3 h-3" />
-                  Estimated Consumption
-                </span>
-                <span>{simulatorSummary.selectedFeatures} active selected</span>
-              </div>
-              <div className="mt-1 flex items-baseline gap-1.5">
-                <span className="text-2xl font-extrabold tabular-nums">
-                  {simulatorSummary.totalCredits.toLocaleString()}
-                </span>
-                <span className="text-xs font-semibold text-blue-100">credits</span>
-              </div>
-            </div>
-
-            <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-              {activeSimRules.length === 0 ? (
-                <p className="text-xs text-slate-400 text-center py-4">
-                  No active rules available to simulate.
-                </p>
-              ) : (
-                activeSimRules.map((rule) => {
-                  const rid = rule.id || rule.feature_key;
-                  const unitCost = draftCosts[rid] ?? rule.credit_cost;
-                  const qty = simQuantities[rid] ?? 0;
-                  return (
-                    <div
-                      key={rid}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-2.5 py-2"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold text-slate-800 truncate">
-                          {rule.feature_name}
-                        </div>
-                        <div className="text-[10px] text-slate-500 tabular-nums">
-                          {unitCost} cr · {rule.credit_unit}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSimQuantities((prev) => ({
-                              ...prev,
-                              [rid]: (prev[rid] ?? 0) + 10,
-                            }))
-                          }
-                          className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
-                        >
-                          +10
-                        </button>
-                        <input
-                          type="number"
-                          min={0}
-                          value={qty}
-                          onChange={(e) => {
-                            const val = parseInt(e.target.value, 10);
-                            setSimQuantities((prev) => ({
-                              ...prev,
-                              [rid]: Number.isNaN(val) ? 0 : Math.max(0, val),
-                            }));
-                          }}
-                          aria-label={`Simulate quantity for ${rule.feature_name}`}
-                          className="w-12 text-center text-xs font-bold text-slate-900 bg-white border border-slate-200 rounded-lg py-1 tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                        />
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-
-          {/* 2. Inline Recent Change Timeline */}
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-xl bg-amber-50 border border-amber-100 text-amber-600 flex items-center justify-center shrink-0">
-                  <History className="w-4 h-4" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900">Recent Changes</h2>
-                  <p className="text-[11px] text-slate-500">Live audit feed</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setHistoryFeatureFilter('');
-                  setShowHistoryModal(true);
-                }}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
-              >
-                <span>View all</span>
-                <ArrowRight className="w-3 h-3" />
-              </button>
-            </div>
-
-            {loadingTimeline ? (
-              <div className="py-6 text-center text-xs text-slate-400">
-                <Loader2 className="w-4 h-4 animate-spin mx-auto mb-1.5 text-blue-600" />
-                Loading timeline...
-              </div>
-            ) : (recentTimelineData?.logs ?? []).length === 0 ? (
-              <p className="text-xs text-slate-400 text-center py-4">
-                No recent configuration changes.
-              </p>
-            ) : (
-              <div className="relative border-l-2 border-slate-100 ml-2.5 pl-4 space-y-3.5">
-                {(recentTimelineData?.logs ?? []).map((log) => (
-                  <div key={log.id} className="relative text-xs">
-                    <span className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-blue-500 ring-4 ring-white" />
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-slate-800 truncate">{log.feature_name}</span>
-                      <span className="text-[10px] font-semibold uppercase px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 shrink-0">
-                        {log.action}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-slate-600 mt-0.5 tabular-nums">
-                      {log.previous_credit_cost !== log.new_credit_cost &&
-                        log.new_credit_cost !== null && (
-                          <span>
-                            Cost: {log.previous_credit_cost ?? '—'} →{' '}
-                            <strong className="text-slate-900">{log.new_credit_cost} cr</strong>
-                          </span>
-                        )}
-                      {log.previous_status !== log.new_status && log.new_status && (
-                        <span className="ml-1.5 capitalize">
-                          ({log.previous_status ?? '—'} → <strong>{log.new_status}</strong>)
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[10px] text-slate-400 mt-0.5 truncate">
-                      {log.admin_email} · {formatDateTime(log.timestamp)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </aside>
       </div>
 
       {/* Add / Edit Credit Rule Modal */}

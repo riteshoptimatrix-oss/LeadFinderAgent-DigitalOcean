@@ -16,6 +16,7 @@ import Leaderboards from '@/src/components/intelligence/Leaderboards';
 import Heatmaps from '@/src/components/intelligence/Heatmaps';
 import ReportExport from '@/src/components/intelligence/ReportExport';
 import { Overview } from '@/src/components/intelligence/Overview';
+import { PageHeader } from '@/src/components/common/PageHeader';
 import { useIntelligenceWS } from '@/src/components/intelligence/useIntelligenceWS';
 
 const TABS = [
@@ -191,26 +192,23 @@ export default function IntelligencePage() {
     <div className="min-h-full bg-white">
       {/* ── Header ─────────────────────────────────────────────────────────── */}
       <header className="border-b border-slate-200 bg-white">
-        <div className="w-full px-4 sm:px-6 py-6">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-11 h-11 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center shrink-0">
-                <Brain className="w-5 h-5 text-blue-600" />
-              </div>
-              <div className="min-w-0">
-                <h1 className="text-3xl lg:text-4xl font-extrabold tracking-tight text-slate-900 leading-none">
-                  AI Analysis
-                </h1>
-                <p className="text-sm text-slate-500 mt-1.5">
-                  Analyze, score and evaluate discovered business leads using AI.
-                  {lastUpdate && (
-                    <span className="ml-2 text-slate-400">· Updated {lastUpdate.toLocaleTimeString()}</span>
-                  )}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+        <div className="w-full px-4 sm:px-6 pt-6">
+          <PageHeader
+            breadcrumbs={[
+              { label: 'Leads Management', href: '#' },
+              { label: 'AI Analysis' },
+            ]}
+            title="AI Analysis"
+            description={
+              <>
+                Analyze, score and evaluate discovered business leads using AI.
+                {lastUpdate && (
+                  <span className="ml-2 text-slate-400">· Updated {lastUpdate.toLocaleTimeString()}</span>
+                )}
+              </>
+            }
+            action={
+              <div className="flex items-center gap-2 shrink-0 flex-wrap">
               <button
                 type="button"
                 onClick={handleRefresh}
@@ -284,8 +282,9 @@ export default function IntelligencePage() {
                   className="w-full h-9 pl-9 pr-3 rounded-lg border border-slate-200 bg-white text-sm text-slate-700 placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
                 />
               </div>
-            </div>
-          </div>
+              </div>
+            }
+          />
 
           {/* Tabs */}
           <div className="flex gap-1 mt-6 overflow-x-auto no-scrollbar">

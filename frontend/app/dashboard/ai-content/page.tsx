@@ -442,6 +442,10 @@ export default function AIContentGeneratorPage() {
   return (
     <div className="w-full space-y-6 pb-12">
       <PageHeader
+        breadcrumbs={[
+          { label: 'AI & Automation', href: '#' },
+          { label: 'AI Content Generator' },
+        ]}
         title="AI Content Generator"
         description="Emails, LinkedIn posts, social captions, blogs & promos powered by Opti Matrix AI."
         action={

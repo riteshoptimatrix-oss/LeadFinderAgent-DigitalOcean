@@ -620,6 +620,10 @@ function SearchPageContent() {
   return (
     <div className="w-full space-y-6 pb-12">
       <PageHeader
+        breadcrumbs={[
+          { label: 'Leads Management', href: '#' },
+          { label: 'Search Leads' },
+        ]}
         title="Search Leads"
         description="Configure your parameters to extract high-quality business leads."
         action={

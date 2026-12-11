@@ -13,6 +13,7 @@ import {
   normalizeWorkspaceTimezone,
 } from '@/src/lib/dateUtils';
 import CreateUserModal from '@/src/components/admin/CreateUserModal';
+import { PageHeader } from '@/src/components/common/PageHeader';
 import EditUserModal from '@/src/components/admin/EditUserModal';
 import UserDetailsModal from '@/src/components/admin/UserDetailsModal';
 import DeleteUserDialog from '@/src/components/admin/DeleteUserDialog';
@@ -708,39 +709,34 @@ export default function AdminUsersPage() {
 
   return (
     <div className="w-full space-y-5 pb-12">
-      {/* TOP HEADER (Exact 1:1 Match with Leads Page & Mail Sender) */}
-      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center shrink-0">
-            <Users className="w-4 h-4" aria-hidden="true" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-lg lg:text-xl font-bold text-slate-900 tracking-tight">
-                User Management
-              </h1>
-              <span className="inline-flex items-center gap-1.5 bg-slate-50/80 border border-slate-200/80 rounded-full px-3 py-1 text-xs font-semibold text-slate-700">
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
-                {(statsData?.total_users ?? totalUsers).toLocaleString()} Users
-              </span>
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
-                  isPlatformScope
-                    ? 'bg-purple-50 text-purple-700 border-purple-200'
-                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                }`}
-              >
-                <ShieldCheck className="w-3 h-3" aria-hidden="true" />
-                {isPlatformScope ? 'Platform Scope · All Tenants' : 'Workspace Scope · Tenant Isolated'}
-              </span>
-            </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Manage workspace users, role assignments, permissions, and account status ({getTimezoneShortCode(workspaceTimezone)}).
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-end">
+      {/* TOP HEADER */}
+      <PageHeader
+        breadcrumbs={[
+          { label: 'Admin', href: '#' },
+          { label: 'User Management' },
+        ]}
+        title={
+          <span className="inline-flex items-center gap-2.5 flex-wrap">
+            <span>User Management</span>
+            <span className="inline-flex items-center gap-1.5 bg-white border border-slate-200/80 rounded-full px-3 py-1 text-xs font-semibold text-slate-700 tracking-normal">
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
+              {(statsData?.total_users ?? totalUsers).toLocaleString()} Users
+            </span>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border tracking-normal ${
+                isPlatformScope
+                  ? 'bg-purple-50 text-purple-700 border-purple-200'
+                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              }`}
+            >
+              <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+              {isPlatformScope ? 'Platform Scope · All Tenants' : 'Workspace Scope · Tenant Isolated'}
+            </span>
+          </span>
+        }
+        description={`Manage workspace users, role assignments, permissions, and account status (${getTimezoneShortCode(workspaceTimezone)}).`}
+        action={
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-end">
           <div className="inline-flex items-center gap-1.5 bg-slate-50/80 border border-slate-200/80 rounded-full px-3 py-1.5 text-xs">
             <Globe className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
             <label htmlFor="users-workspace-timezone" className="sr-only">
@@ -793,7 +789,8 @@ export default function AdminUsersPage() {
             <span>Add User</span>
           </button>
         </div>
-      </div>
+        }
+      />
 
       {/* SUMMARY KPI CARDS (Exact 1:1 Match with Leads Page) */}
       <section aria-label="User summary" className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">

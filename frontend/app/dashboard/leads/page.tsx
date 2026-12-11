@@ -3,6 +3,7 @@
 import { useState, useEffect, Suspense, useCallback, useRef, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
+import { PageHeader } from '@/src/components/common/PageHeader';
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api/v1').replace('localhost', '127.0.0.1');
 import {
@@ -2221,82 +2222,56 @@ function LeadsPageContent() {
       )}
 
       {/* TOP HEADER */}
-      <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-[0_2px_16px_rgba(15,23,42,0.03)] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 border border-blue-100/80 flex items-center justify-center shrink-0">
-            <Users className="w-4 h-4" />
-          </div>
-          <div>
-            <div className="flex items-center gap-3 flex-wrap">
-              <h1 className="text-lg lg:text-xl font-bold text-slate-900 tracking-tight">Leads</h1>
+      <PageHeader
+        breadcrumbs={[
+          { label: 'Leads Management', href: '#' },
+          { label: 'Leads' },
+        ]}
+        title={
+          <span className="inline-flex items-center gap-3 flex-wrap">
+            <span>Leads</span>
 
-              {/* Leads by User Button (Admin Only) */}
-              {isAdmin && (
-                <div className="relative" ref={userDropdownRef}>
-                  <div className="inline-flex items-center">
+            {/* Leads by User Button (Admin Only) */}
+            {isAdmin && (
+              <div className="relative text-xs font-normal tracking-normal" ref={userDropdownRef}>
+                <div className="inline-flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => setIsUserDropdownOpen(!isUserDropdownOpen)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition-all cursor-pointer ${filterAssignedTo
+                      ? 'bg-indigo-50 border-indigo-200 text-indigo-700 ring-2 ring-indigo-500/15'
+                      : 'bg-slate-50/80 hover:bg-slate-100 border-slate-200/80 text-slate-700'
+                      }`}
+                    title="Filter leads by user (Admin only)"
+                  >
+                    <Users className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>
+                      {filterAssignedTo ? `Leads: ${selectedUserDisplayName}` : 'Leads by User'}
+                    </span>
+                    <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isUserDropdownOpen ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {filterAssignedTo && (
                     <button
                       type="button"
-                      onClick={() => setIsUserDropdownOpen(!isUserDropdownOpen)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition-all cursor-pointer ${filterAssignedTo
-                        ? 'bg-indigo-50 border-indigo-200 text-indigo-700 ring-2 ring-indigo-500/15'
-                        : 'bg-slate-50/80 hover:bg-slate-100 border-slate-200/80 text-slate-700'
-                        }`}
-                      title="Filter leads by user (Admin only)"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFilterAssignedTo('');
+                        setPage(0);
+                      }}
+                      className="ml-1 p-1 hover:bg-slate-100 text-slate-400 hover:text-slate-600 rounded-full transition-colors cursor-pointer"
+                      title="Clear user filter"
                     >
-                      <Users className="w-3.5 h-3.5 text-indigo-600" />
-                      <span>
-                        {filterAssignedTo ? `Leads: ${selectedUserDisplayName}` : 'Leads by User'}
-                      </span>
-                      <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isUserDropdownOpen ? 'rotate-180' : ''}`} />
+                      <X className="w-3.5 h-3.5" />
                     </button>
+                  )}
+                </div>
 
-                    {filterAssignedTo && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setFilterAssignedTo('');
-                          setPage(0);
-                        }}
-                        className="ml-1 p-1 hover:bg-slate-100 text-slate-400 hover:text-slate-600 rounded-full transition-colors cursor-pointer"
-                        title="Clear user filter"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-
-                  {isUserDropdownOpen && (
-                    <div className="absolute left-0 top-full mt-1.5 w-72 bg-white border border-slate-200 rounded-2xl shadow-xl z-50 p-2 animate-in fade-in zoom-in-95">
-                      <div className="px-2 py-1.5 border-b border-slate-100 flex items-center justify-between">
-                        <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Filter by User</span>
-                        {filterAssignedTo && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFilterAssignedTo('');
-                              setPage(0);
-                              setIsUserDropdownOpen(false);
-                            }}
-                            className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold cursor-pointer"
-                          >
-                            Show All
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="p-1.5">
-                        <input
-                          type="text"
-                          value={userSearchTerm}
-                          onChange={(e) => setUserSearchTerm(e.target.value)}
-                          placeholder="Search user..."
-                          className="w-full text-xs px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg outline-none focus:bg-white focus:border-indigo-400"
-                          onClick={(e) => e.stopPropagation()}
-                        />
-                      </div>
-
-                      <div className="max-h-60 overflow-y-auto space-y-0.5 mt-1">
+                {isUserDropdownOpen && (
+                  <div className="absolute left-0 top-full mt-1.5 w-72 bg-white border border-slate-200 rounded-2xl shadow-xl z-50 p-2 animate-in fade-in zoom-in-95">
+                    <div className="px-2 py-1.5 border-b border-slate-100 flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Filter by User</span>
+                      {filterAssignedTo && (
                         <button
                           type="button"
                           onClick={() => {
@@ -2304,620 +2279,1112 @@ function LeadsPageContent() {
                             setPage(0);
                             setIsUserDropdownOpen(false);
                           }}
-                          className={`w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between cursor-pointer transition-colors ${!filterAssignedTo ? 'bg-indigo-50 text-indigo-700' : 'hover:bg-slate-50 text-slate-700'
-                            }`}
+                          className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold cursor-pointer"
                         >
-                          <div className="flex items-center gap-2">
-                            <Users className="w-3.5 h-3.5 text-slate-400" />
-                            <span>All Users (All Leads)</span>
-                          </div>
-                          {!filterAssignedTo && <Check className="w-3.5 h-3.5 text-indigo-600" />}
+                          Show All
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="p-1.5">
+                      <input
+                        type="text"
+                        value={userSearchTerm}
+                        onChange={(e) => setUserSearchTerm(e.target.value)}
+                        placeholder="Search user..."
+                        className="w-full text-xs px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg outline-none focus:bg-white focus:border-indigo-400"
+                        onClick={(e) => e.stopPropagation()}
+                      />
+                    </div>
+
+                    <div className="max-h-60 overflow-y-auto space-y-0.5 mt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilterAssignedTo('');
+                          setPage(0);
+                          setIsUserDropdownOpen(false);
+                        }}
+                        className={`w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between cursor-pointer transition-colors ${!filterAssignedTo ? 'bg-indigo-50 text-indigo-700' : 'hover:bg-slate-50 text-slate-700'
+                          }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <Users className="w-3.5 h-3.5 text-slate-400" />
+                          <span>All Users (All Leads)</span>
+                        </div>
+                        {!filterAssignedTo && <Check className="w-3.5 h-3.5 text-indigo-600" />}
+                      </button>
+
+                      {(Array.isArray(filteredUsersList) ? filteredUsersList : []).map((u) => {
+                        const isSelected =
+                          Boolean(filterAssignedTo) &&
+                          (String(filterAssignedTo).toLowerCase() === String(u?.email || '').toLowerCase() ||
+                            filterAssignedTo === u?.id);
+                        return (
+                          <button
+                            key={u?.id || u?.email || Math.random().toString()}
+                            type="button"
+                            onClick={() => {
+                              setFilterAssignedTo(u?.email || u?.id || '');
+                              setPage(0);
+                              setIsUserDropdownOpen(false);
+                            }}
+                            className={`w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between cursor-pointer transition-colors ${isSelected ? 'bg-indigo-50 text-indigo-700' : 'hover:bg-slate-50 text-slate-700'
+                              }`}
+                          >
+                            <div className="truncate pr-2">
+                              <div className="font-bold truncate text-slate-800">{u?.full_name || u?.email}</div>
+                              <div className="text-[10px] text-slate-400 truncate">{u?.email}</div>
+                            </div>
+                            {isSelected && <Check className="w-3.5 h-3.5 text-indigo-600 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </span>
+        }
+        description="Manage and analyze your business leads with AI-powered insights."
+        action={
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+            {/* Send to EasyAdServer Button */}
+            {isEasyAdServerEnabled && (
+              <button
+                type="button"
+                onClick={() => handleSendToEasyAdServer()}
+                className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full text-xs font-semibold transition-all shadow-sm shadow-emerald-600/20 cursor-pointer active:scale-[0.98]"
+                title="Send leads to EasyAdServer"
+              >
+                <Send className="w-3.5 h-3.5 text-white" />
+                <span>Send to EasyAdServer</span>
+                {selectedIds.size > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-white/25 text-white font-bold ml-0.5">
+                    {selectedIds.size}
+                  </span>
+                )}
+              </button>
+            )}
+
+
+
+
+
+            {/* Bulk AI Analysis Button */}
+            {activeBulkQueue ? (
+              <button
+                onClick={() => {
+                  setBulkQueueId(activeBulkQueue.id);
+                  setBulkQueueName(activeBulkQueue.name || 'Bulk AI Website Analysis');
+                  setBulkMinimized(false);
+                }}
+                className="inline-flex items-center gap-2 px-3.5 py-2 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200/80 rounded-full text-xs font-semibold transition-all cursor-pointer"
+                title="Click to view live bulk analysis monitor"
+              >
+                <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin" />
+                <span>
+                  Analyzing Bulk ({activeBulkQueue.completed_jobs || 0}/{activeBulkQueue.total_jobs || 0})
+                </span>
+              </button>
+            ) : (
+              <button
+                onClick={openBulkModal}
+                disabled={permissionsQuota ? !permissionsQuota.can_bulk_analyze : false}
+                title={
+                  permissionsQuota && !permissionsQuota.can_bulk_analyze
+                    ? 'Bulk AI analysis disabled (insufficient role or daily quota exhausted)'
+                    : 'Run Bulk AI Website Analysis'
+                }
+                className={`hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all border ${permissionsQuota && !permissionsQuota.can_bulk_analyze
+                  ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                  : 'bg-blue-50 text-blue-600 hover:bg-blue-100/80 border-blue-100/80 cursor-pointer'
+                  }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Bulk AI Analyze
+              </button>
+            )}
+
+            {/* Search Campaign Button */}
+            <button
+              onClick={() => setSessionsModalOpen(true)}
+              className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition-all flex items-center justify-center gap-2 cursor-pointer ${activeSession
+                ? 'bg-blue-50 text-blue-700 border-blue-200 ring-2 ring-blue-500/15'
+                : 'bg-slate-50/80 text-slate-700 hover:text-slate-900 border-slate-200/80 hover:bg-slate-100'
+                }`}
+              title="Browse search campaigns"
+            >
+              <History className="w-3.5 h-3.5 text-blue-600" />
+              <span>Search Campaign</span>
+              {activeSession && (
+                <span className="w-2 h-2 rounded-full bg-blue-600" />
+              )}
+            </button>
+
+            <div className="relative group">
+              <button
+                className="w-9 h-9 bg-slate-50/80 border border-slate-200/80 hover:bg-slate-100 rounded-full text-slate-600 hover:text-slate-900 transition-all flex items-center justify-center cursor-pointer"
+                title="More Actions"
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </button>
+              <div className="absolute right-0 top-full mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-lg p-1 hidden group-hover:block z-30">
+                <button
+                  onClick={() => detectDuplicatesMutation.mutate()}
+                  disabled={detectDuplicatesMutation.isPending || (permissionsQuota ? !permissionsQuota.can_edit_lifecycle : false)}
+                  className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <Copy className="w-3.5 h-3.5 text-amber-500" /> {detectDuplicatesMutation.isPending ? 'Scanning...' : 'Scan Duplicates'}
+                </button>
+                <button
+                  onClick={() => setExportModalOpen(true)}
+                  disabled={permissionsQuota ? !permissionsQuota.can_bulk_export : false}
+                  className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-blue-500" /> Export Mapping...
+                </button>
+                <button
+                  onClick={() => handleExport('csv')}
+                  disabled={permissionsQuota ? !permissionsQuota.can_bulk_export : false}
+                  className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-400" /> Export CSV
+                </button>
+                <button
+                  onClick={() => handleExport('excel')}
+                  disabled={permissionsQuota ? !permissionsQuota.can_bulk_export : false}
+                  className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-slate-400" /> Export Excel
+              </button>
+            </div>
+          </div>
+        </div>
+        }
+      />
+
+              {/* DASHBOARD SUMMARY CARDS */}
+              <section aria-label="Leads summary" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                {[
+                  {
+                    key: 'total',
+                    label: 'Total Leads',
+                    value: summaryData?.total ?? total,
+                    desc: 'All business records matching current filters',
+                    active: lifecycleStatus === 'all' && duplicateFilter === 'all' && easStatusFilter === 'all',
+                    accent: 'border-slate-200 bg-white text-slate-900',
+                    activeRing: 'ring-2 ring-blue-500/25 border-blue-400 bg-blue-50/30',
+                    dot: 'bg-blue-600',
+                    onClick: () => {
+                      setLifecycleStatus('all');
+                      setDuplicateFilter('all');
+                      setEasStatusFilter('all');
+                      setPage(0);
+                    },
+                  },
+                  {
+                    key: 'discovered',
+                    label: 'Discovered',
+                    value: summaryData?.discovered ?? 0,
+                    desc: 'Newly collected records awaiting review',
+                    active: lifecycleStatus === 'discovered',
+                    accent: 'border-slate-200 bg-white text-slate-800',
+                    activeRing: 'ring-2 ring-slate-500/25 border-slate-400 bg-slate-50',
+                    dot: 'bg-slate-400',
+                    onClick: () => {
+                      setDuplicateFilter('all');
+                      setLifecycleStatus(lifecycleStatus === 'discovered' ? 'all' : 'discovered');
+                      setPage(0);
+                    },
+                  },
+                  {
+                    key: 'excluded',
+                    label: 'Excluded',
+                    value: summaryData?.excluded ?? 0,
+                    desc: 'Marked out of scope or do-not-contact',
+                    active: lifecycleStatus === 'excluded',
+                    accent: 'border-slate-200 bg-white text-rose-800',
+                    activeRing: 'ring-2 ring-rose-500/25 border-rose-400 bg-rose-50/40',
+                    dot: 'bg-rose-500',
+                    onClick: () => {
+                      setDuplicateFilter('all');
+                      setLifecycleStatus(lifecycleStatus === 'excluded' ? 'all' : 'excluded');
+                      setPage(0);
+                    },
+                  },
+                  {
+                    key: 'duplicates',
+                    label: 'Duplicates',
+                    value: summaryData?.duplicates ?? 0,
+                    desc: 'Flagged matching phone, email, or place ID',
+                    active: duplicateFilter === 'duplicates',
+                    accent: 'border-slate-200 bg-white text-amber-800',
+                    activeRing: 'ring-2 ring-amber-500/25 border-amber-400 bg-amber-50/40',
+                    dot: 'bg-amber-500',
+                    onClick: () => {
+                      setLifecycleStatus('all');
+                      setEasStatusFilter('all');
+                      setDuplicateFilter(duplicateFilter === 'duplicates' ? 'all' : 'duplicates');
+                      setPage(0);
+                    },
+                  },
+                  {
+                    key: 'eas_sent',
+                    label: 'Sent to EAS',
+                    value: summaryData?.eas_sent ?? 0,
+                    desc: `Successfully delivered to EasyAdServer (${summaryData?.eas_pending ?? 0} pending, ${summaryData?.eas_failed ?? 0} failed)`,
+                    active: easStatusFilter === 'sent',
+                    accent: 'border-slate-200 bg-white text-teal-800',
+                    activeRing: 'ring-2 ring-teal-500/25 border-teal-400 bg-teal-50/40',
+                    dot: 'bg-teal-500',
+                    onClick: () => {
+                      setLifecycleStatus('all');
+                      setDuplicateFilter('all');
+                      setEasStatusFilter(easStatusFilter === 'sent' ? 'all' : 'sent');
+                      setPage(0);
+                    },
+                  },
+                ].map((card) => (
+                  <button
+                    key={card.key}
+                    type="button"
+                    onClick={card.onClick}
+                    title={card.desc}
+                    className={`text-left rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer shadow-2xs hover:shadow-xs ${card.active ? card.activeRing : `${card.accent} hover:border-slate-300`
+                      }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate-500 truncate">{card.label}</span>
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${card.dot}`} />
+                    </div>
+                    <div className="mt-1 text-lg font-bold tracking-tight tabular-nums">
+                      {isSummaryLoading ? '—' : Number(card.value || 0).toLocaleString()}
+                    </div>
+                  </button>
+                ))}
+              </section>
+
+              {/* REDESIGNED SMART SEARCH & ADVANCED FILTER BAR */}
+              <LeadsFilterBar
+                searchQuery={searchQuery}
+                onSearchChange={(val) => {
+                  setSearchQuery(val);
+                  setPage(0);
+                }}
+                datePreset={datePreset}
+                dateFrom={dateFrom}
+                dateTo={dateTo}
+                onDateChange={(preset, from, to) => {
+                  setDatePreset(preset);
+                  setDateFrom(from);
+                  setDateTo(to);
+                  setPage(0);
+                }}
+                leadSource={filterIsAutoLead}
+                onLeadSourceChange={(src) => {
+                  setFilterIsAutoLead(src);
+                  setPage(0);
+                }}
+                lifecycleStatus={lifecycleStatus}
+                onLifecycleStatusChange={(val) => {
+                  setLifecycleStatus(val);
+                  setPage(0);
+                }}
+                duplicateFilter={duplicateFilter}
+                onDuplicateFilterChange={(val) => {
+                  setDuplicateFilter(val);
+                  setPage(0);
+                }}
+                location={filterLocation}
+                onLocationChange={(val) => {
+                  setFilterLocation(val);
+                  setPage(0);
+                }}
+                category={filterCategory}
+                onCategoryChange={(val) => {
+                  setFilterCategory(val);
+                  setPage(0);
+                }}
+                assignedTo={currentAssignedFilterValue}
+                onAssignedToChange={(val) => {
+                  setFilterAssignedTo(val);
+                  setPage(0);
+                }}
+                isAdmin={isAdmin}
+                usersList={allUsersList}
+                filterOptions={filterOptionsData}
+                sortBy={sortBy}
+                sortOrder={sortOrder}
+                onSortByChange={(val) => {
+                  setSortBy(val);
+                  setPage(0);
+                }}
+                onSortOrderToggle={() => {
+                  setSortOrder((prev) => (prev === -1 ? 1 : -1));
+                  setPage(0);
+                }}
+                viewMode={viewMode}
+                onViewModeChange={setViewMode}
+                totalLeads={total}
+                isLoading={isFiltering}
+                onClearAll={clearAllFilters}
+                activeSessionLabel={
+                  activeSession
+                    ? `${activeSession.keyword || 'Search'} (${activeSession.total_saved ?? activeSession.leads_count ?? 0})`
+                    : undefined
+                }
+                onClearSession={handleClearSession}
+              />
+
+              {/* SELECTED ITEMS BANNER */}
+              {selectedIds.size > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 bg-blue-50 border border-blue-200 rounded-2xl shadow-xs">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-blue-800">
+                    <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse" />
+                    <span>{selectedIds.size} of {total} leads selected</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isAdmin && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setIsAssignModalOpen(true)}
+                          className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <UserPlus className="w-3.5 h-3.5" /> Assign to User
                         </button>
 
-                        {(Array.isArray(filteredUsersList) ? filteredUsersList : []).map((u) => {
-                          const isSelected =
-                            Boolean(filterAssignedTo) &&
-                            (String(filterAssignedTo).toLowerCase() === String(u?.email || '').toLowerCase() ||
-                              filterAssignedTo === u?.id);
-                          return (
-                            <button
-                              key={u?.id || u?.email || Math.random().toString()}
-                              type="button"
-                              onClick={() => {
-                                setFilterAssignedTo(u?.email || u?.id || '');
-                                setPage(0);
-                                setIsUserDropdownOpen(false);
-                              }}
-                              className={`w-full text-left px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between cursor-pointer transition-colors ${isSelected ? 'bg-indigo-50 text-indigo-700' : 'hover:bg-slate-50 text-slate-700'
-                                }`}
-                            >
-                              <div className="truncate pr-2">
-                                <div className="font-bold truncate text-slate-800">{u?.full_name || u?.email}</div>
-                                <div className="text-[10px] text-slate-400 truncate">{u?.email}</div>
-                              </div>
-                              {isSelected && <Check className="w-3.5 h-3.5 text-indigo-600 shrink-0" />}
-                            </button>
-                          );
-                        })}
+                        <button
+                          type="button"
+                          onClick={() => updateVisibilityMutation.mutate('visible')}
+                          disabled={updateVisibilityMutation.isPending}
+                          className="px-3 py-1.5 bg-white border border-emerald-300 hover:bg-emerald-50 text-emerald-700 rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
+                          title="Make selected leads visible to assigned users"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-emerald-600" /> Make Visible
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => updateVisibilityMutation.mutate('hidden')}
+                          disabled={updateVisibilityMutation.isPending}
+                          className="px-3 py-1.5 bg-white border border-amber-300 hover:bg-amber-50 text-amber-700 rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
+                          title="Hide selected leads from assigned users"
+                        >
+                          <EyeOff className="w-3.5 h-3.5 text-amber-600" /> Hide Leads
+                        </button>
+                      </>
+                    )}
+
+                    {(!permissionsQuota || permissionsQuota.can_edit_lifecycle) && (
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          aria-label="Bulk update lifecycle stage"
+                          defaultValue=""
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (!val) return;
+                            setBulkConfirmDialog({
+                              type: 'lifecycle',
+                              lifecycleStatus: val,
+                              verifyNow: val === 'qualified' || val === 'enriched',
+                            });
+                            e.target.value = '';
+                          }}
+                          className="px-2.5 py-1.5 bg-white border border-indigo-200 text-indigo-700 rounded-lg text-xs font-bold cursor-pointer"
+                        >
+                          <option value="" disabled>Set Stage...</option>
+                          <option value="discovered">Discovered</option>
+                          <option value="enriched">Enriched</option>
+                          <option value="qualified">Qualified</option>
+                          <option value="contacted">Contacted</option>
+                          <option value="excluded">Excluded</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => bulkLifecycleMutation.mutate({ lifecycle_status: 'enriched', verify_now: true })}
+                          disabled={bulkLifecycleMutation.isPending}
+                          className="px-2.5 py-1.5 bg-white border border-teal-200 hover:bg-teal-50 text-teal-700 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1"
+                          title="Mark selected leads as verified today"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Verify
+                        </button>
                       </div>
+                    )}
+
+                    <button
+                      onClick={openBulkModal}
+                      disabled={permissionsQuota ? !permissionsQuota.can_bulk_analyze : false}
+                      title={permissionsQuota && !permissionsQuota.can_bulk_analyze ? 'Bulk AI analysis disabled (insufficient role or daily quota exhausted)' : 'Analyze selected leads'}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 ${permissionsQuota && !permissionsQuota.can_bulk_analyze
+                        ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                        : 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
+                        }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" /> Bulk AI Analyze
+                    </button>
+                    {(!permissionsQuota || permissionsQuota.can_bulk_export) && (
+                      <button
+                        type="button"
+                        onClick={() => setExportModalOpen(true)}
+                        className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1"
+                      >
+                        <Download className="w-3.5 h-3.5" /> Export
+                      </button>
+                    )}
+                    <button
+                      disabled={permissionsQuota ? !permissionsQuota.can_bulk_delete : false}
+                      onClick={() => setBulkConfirmDialog({ type: 'delete' })}
+                      className="px-3 py-1.5 bg-white border border-red-200 hover:bg-red-50 text-red-600 rounded-lg text-xs font-bold transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 inline mr-1" /> Delete
+                    </button>
+                    <button
+                      onClick={() => setSelectedIds(new Set())}
+                      className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Minimized Floating EasyAdServer Background Progress Bar */}
+              {isEasyAdServerMinimized && (showEasyAdServerModal || activeEasJobId || easJobProgress) && (
+                <div className="fixed bottom-5 right-5 z-50 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2.5 animate-in slide-in-from-bottom-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
+                        {activeEasJobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 truncate">
+                          {activeEasJobId
+                            ? 'Sending to EasyAdServer...'
+                            : easyAdServerResult
+                              ? 'EasyAdServer Dispatch Done'
+                              : 'Send to EasyAdServer'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {activeEasJobId && easJobProgress
+                            ? `${easJobProgress.processed_count || 0} / ${easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0} processed (${easJobProgress.successful_count || 0} sent)`
+                            : easyAdServerResult
+                              ? `${easyAdServerResult.successful_count || 0} sent, ${easyAdServerResult.failed_count || 0} failed`
+                              : 'Ready to dispatch'}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {activeEasJobId && (
+                        <button
+                          type="button"
+                          onClick={handleCancelEasJob}
+                          disabled={isCancellingEasJob}
+                          title="Cancel background dispatch"
+                          className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {isCancellingEasJob ? 'Stopping...' : 'Cancel'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEasyAdServerMinimized(false);
+                          setShowEasyAdServerModal(true);
+                        }}
+                        title="Maximize"
+                        aria-label="Maximize EasyAdServer modal"
+                        className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
+                      >
+                        <Maximize2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEasyAdServerMinimized(false);
+                          setShowEasyAdServerModal(false);
+                          if (!activeEasJobId) {
+                            setEasyAdServerResult(null);
+                            setEasJobProgress(null);
+                            setSingleLeadTarget(null);
+                          }
+                        }}
+                        title={activeEasJobId ? 'Hide widget (job continues in background)' : 'Close'}
+                        aria-label="Close minimized EasyAdServer widget"
+                        className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {activeEasJobId && easJobProgress && (
+                    <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
+                        style={{
+                          width: `${easJobProgress.total_to_send > 0
+                            ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
+                            : 0}%`,
+                        }}
+                      />
                     </div>
                   )}
                 </div>
               )}
-            </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Manage and analyze your business leads with AI-powered insights.
-            </p>
-          </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
-          {/* Send to EasyAdServer Button */}
-          {isEasyAdServerEnabled && (
-            <button
-              type="button"
-              onClick={() => handleSendToEasyAdServer()}
-              className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full text-xs font-semibold transition-all shadow-sm shadow-emerald-600/20 cursor-pointer active:scale-[0.98]"
-              title="Send leads to EasyAdServer"
-            >
-              <Send className="w-3.5 h-3.5 text-white" />
-              <span>Send to EasyAdServer</span>
-              {selectedIds.size > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-white/25 text-white font-bold ml-0.5">
-                  {selectedIds.size}
-                </span>
-              )}
-            </button>
-          )}
+              {/* MAIN TABLE */}
+              {isLoading ? (
+                <div className="flex flex-col items-center justify-center py-24 bg-white rounded-2xl border border-slate-200 shadow-2xs gap-3">
+                  <div className="w-9 h-9 border-3 border-blue-500 border-t-transparent rounded-full animate-spin" />
+                  <p className="text-sm font-medium text-slate-500">Loading your leads directory...</p>
+                </div>
+              ) : isError ? (
+                <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-rose-200 shadow-2xs text-center px-4">
+                  <AlertCircle className="w-11 h-11 text-rose-400 mb-3" />
+                  <h3 className="text-base font-bold text-slate-800">Unable to load leads</h3>
+                  <p className="text-sm text-slate-500 mt-1 max-w-sm">
+                    Something went wrong while fetching filtered leads. Please try again.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => refetchLeads()}
+                    className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : leads.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-slate-200 shadow-2xs text-center px-4">
+                  <Building2 className="w-12 h-12 text-slate-300 mb-3" />
+                  <h3 className="text-base font-bold text-slate-800">No leads found</h3>
+                  <p className="text-sm text-slate-400 mt-1 max-w-xs">Try adjusting your filters or keyword search, or click &ldquo;+ Add Lead&rdquo; to create one.</p>
+                  {(searchQuery || datePreset !== 'all' || filterIsAutoLead !== 'all' || filterLocation.state || filterLocation.district || filterLocation.city || filterLocation.area || filterCategory || filterAssignedTo || activeSession) && (
+                    <button
+                      type="button"
+                      onClick={clearAllFilters}
+                      className="mt-4 px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Clear All Filters
+                    </button>
+                  )}
+                </div>
+              ) : viewMode === 'list' ? (
+                /* ENTERPRISE 7-COLUMN TABLE (DESKTOP/TABLET) + CARD LIST (MOBILE) */
+                <>
+                  {/* Desktop & Tablet Table (Zero unnecessary horizontal overflow) */}
+                  <div className={`relative hidden md:block bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-visible transition-opacity duration-200 ${isFetching && isPlaceholderData ? 'opacity-60 pointer-events-none' : 'opacity-100'}`}>
+                    {isFetching && isPlaceholderData && (
+                      <div className="absolute top-3 right-3 z-20 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/95 border border-blue-200 shadow-md text-xs font-semibold text-blue-700">
+                        <span className="w-3.5 h-3.5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                        <span>Updating results...</span>
+                      </div>
+                    )}
+                    <div tabIndex={0} role="region" aria-label="Leads directory table" className="w-full focus:outline-none">
+                      <table className="w-full text-left border-separate border-spacing-0">
+                        <thead className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                          <tr>
+                            <th className="px-3 py-3 w-10 text-center border-b border-slate-200 rounded-tl-2xl">
+                              <input
+                                type="checkbox"
+                                checked={leads.length > 0 && selectedIds.size === leads.length}
+                                onChange={toggleSelectAll}
+                                aria-label="Select all leads on this page"
+                                className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                              />
+                            </th>
+                            <th className="px-3 py-3 w-[22%] border-b border-slate-200">Business</th>
+                            <th className="px-3 py-3 w-[21%] border-b border-slate-200">Contact</th>
+                            <th className="px-3 py-3 w-[13%] border-b border-slate-200">Location</th>
+                            <th className="px-3 py-3 w-[10%] border-b border-slate-200">Lead Status</th>
+                            <th className="px-3 py-3 w-[13%] border-b border-slate-200">Data Quality</th>
+                            <th className="px-3 py-3 w-[12%] border-b border-slate-200">AI Analysis</th>
+                            <th className="px-3 py-3 w-[9%] text-right border-b border-slate-200 rounded-tr-2xl">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 bg-white">
+                          {leads.map((lead: any, idx: number) => {
+                            const displayName = lead.name || lead.business_name || 'Unnamed Business';
+                            const initials = displayName
+                              ? displayName
+                                .split(' ')
+                                .filter(Boolean)
+                                .map((n: string) => n[0])
+                                .join('')
+                                .slice(0, 2)
+                                .toUpperCase()
+                              : 'L';
 
+                            const palette = avatarPalettes[idx % avatarPalettes.length];
+                            const analysisState = getLeadAnalysisDisplayState(lead, {
+                              isTracked: analyzingLeadIds.has(lead._id),
+                              isStarting: startingAnalysisId === lead._id,
+                              ignoreTerminalBefore: analysisStartedAt[lead._id],
+                            });
+                            const isActivelyAnalyzing = analysisState.isActive;
+                            const isDetailOpen = detailDrawerLead?._id === lead._id;
+                            const displayCategory = getLeadCategoryDisplay(lead);
 
+                            const hasName = Boolean(lead.name || lead.business_name);
+                            const hasPhone = Boolean(lead.phone || lead.primary_phone);
+                            const hasEmail = Boolean(lead.email || lead.primary_email);
+                            const hasWebsite = Boolean(lead.website && String(lead.website).trim());
+                            const hasLocation = Boolean(lead.address || lead.city || lead.state || lead.area);
+                            const computedScore =
+                              (hasName ? 15 : 0) +
+                              (hasPhone ? 25 : 0) +
+                              (hasEmail ? 25 : 0) +
+                              (hasWebsite ? 20 : 0) +
+                              (hasLocation ? 15 : 0);
+                            const completenessPct =
+                              typeof lead.completeness_score === 'number' ? lead.completeness_score : computedScore;
 
+                            const missingFields: string[] = [];
+                            if (!hasPhone) missingFields.push('Phone');
+                            if (!hasEmail) missingFields.push('Email');
+                            if (!hasWebsite) missingFields.push('Website');
 
+                            const ls = String(lead.lifecycle_status || 'discovered').toLowerCase();
+                            const stageMeta: Record<string, { style: string; desc: string }> = {
+                              discovered: { style: 'bg-slate-100 text-slate-700 border-slate-200', desc: 'Newly collected business record. Not yet enriched or qualified.' },
+                              enriched: { style: 'bg-sky-50 text-sky-700 border-sky-200', desc: 'Contact details or AI website insights have been added.' },
+                              qualified: { style: 'bg-emerald-50 text-emerald-700 border-emerald-200', desc: 'Reviewed and ready for sales outreach.' },
+                              contacted: { style: 'bg-indigo-50 text-indigo-700 border-indigo-200', desc: 'Outreach has been started with this business.' },
+                              excluded: { style: 'bg-rose-50 text-rose-700 border-rose-200', desc: 'Marked out of scope, invalid, or do-not-contact.' },
+                            };
+                            const currentStage = stageMeta[ls] || stageMeta.discovered;
 
-          {/* Bulk AI Analysis Button */}
-          {activeBulkQueue ? (
-            <button
-              onClick={() => {
-                setBulkQueueId(activeBulkQueue.id);
-                setBulkQueueName(activeBulkQueue.name || 'Bulk AI Website Analysis');
-                setBulkMinimized(false);
-              }}
-              className="inline-flex items-center gap-2 px-3.5 py-2 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200/80 rounded-full text-xs font-semibold transition-all cursor-pointer"
-              title="Click to view live bulk analysis monitor"
-            >
-              <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin" />
-              <span>
-                Analyzing Bulk ({activeBulkQueue.completed_jobs || 0}/{activeBulkQueue.total_jobs || 0})
-              </span>
-            </button>
-          ) : (
-            <button
-              onClick={openBulkModal}
-              disabled={permissionsQuota ? !permissionsQuota.can_bulk_analyze : false}
-              title={
-                permissionsQuota && !permissionsQuota.can_bulk_analyze
-                  ? 'Bulk AI analysis disabled (insufficient role or daily quota exhausted)'
-                  : 'Run Bulk AI Website Analysis'
-              }
-              className={`hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all border ${permissionsQuota && !permissionsQuota.can_bulk_analyze
-                ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
-                : 'bg-blue-50 text-blue-600 hover:bg-blue-100/80 border-blue-100/80 cursor-pointer'
-                }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              Bulk AI Analyze
-            </button>
-          )}
+                            return (
+                              <tr
+                                key={lead._id}
+                                onClick={() => setDetailDrawerLead(lead)}
+                                className={`group transition-colors cursor-pointer ${isDetailOpen
+                                  ? 'bg-blue-50/60'
+                                  : selectedIds.has(lead._id)
+                                    ? 'bg-blue-50/30'
+                                    : 'hover:bg-slate-50/80'
+                                  }`}
+                              >
+                                {/* Checkbox */}
+                                <td className="px-3 py-3.5 text-center align-top" onClick={(e) => e.stopPropagation()}>
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedIds.has(lead._id)}
+                                    onChange={() => toggleSelect(lead._id)}
+                                    aria-label={`Select ${displayName}`}
+                                    className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer mt-1"
+                                  />
+                                </td>
 
-          {/* Search Campaign Button */}
-          <button
-            onClick={() => setSessionsModalOpen(true)}
-            className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition-all flex items-center justify-center gap-2 cursor-pointer ${activeSession
-              ? 'bg-blue-50 text-blue-700 border-blue-200 ring-2 ring-blue-500/15'
-              : 'bg-slate-50/80 text-slate-700 hover:text-slate-900 border-slate-200/80 hover:bg-slate-100'
-              }`}
-            title="Browse search campaigns"
-          >
-            <History className="w-3.5 h-3.5 text-blue-600" />
-            <span>Search Campaign</span>
-            {activeSession && (
-              <span className="w-2 h-2 rounded-full bg-blue-600" />
-            )}
-          </button>
+                                {/* 1. Business */}
+                                <td className="px-3 py-3.5 align-top">
+                                  <div className="flex items-start gap-2.5">
+                                    <div className={`w-9 h-9 rounded-lg flex items-center justify-center font-bold text-xs border ${palette.bg} shrink-0 mt-0.5`}>
+                                      {initials}
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="font-semibold text-slate-900 text-sm leading-snug group-hover:text-blue-700 transition-colors break-words">
+                                        {displayName}
+                                      </div>
+                                      <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                                        {displayCategory ? (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setFilterCategory(displayCategory);
+                                              setPage(0);
+                                            }}
+                                            title={`Filter by category: ${displayCategory}`}
+                                            className="text-xs font-medium text-slate-500 hover:text-blue-700 hover:underline cursor-pointer text-left"
+                                          >
+                                            {displayCategory}
+                                          </button>
+                                        ) : (
+                                          <span className="text-xs text-amber-700 font-medium">Uncategorized</span>
+                                        )}
+                                        {lead.is_duplicate && (
+                                          <span
+                                            title={`Possible Duplicate (${lead.duplicate_reason || 'matched'})`}
+                                            className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200"
+                                          >
+                                            Duplicate
+                                          </span>
+                                        )}
+                                        {(() => {
+                                          const easRaw = String(lead.easyadserver_status || '').toUpperCase();
+                                          if (lead.easyadserver_sent && easRaw !== 'FAILED' && easRaw !== 'ERROR') {
+                                            return (
+                                              <span
+                                                title={`Sent to EasyAdServer${lead.easyadserver_contact_id ? ` (Contact #${lead.easyadserver_contact_id})` : ''}`}
+                                                className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                              >
+                                                <Send className="w-2.5 h-2.5" /> EAS Sent
+                                              </span>
+                                            );
+                                          }
+                                          if (easRaw === 'FAILED' || easRaw === 'ERROR') {
+                                            return (
+                                              <span
+                                                title={lead.easyadserver_error || 'EasyAdServer delivery failed'}
+                                                className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200"
+                                              >
+                                                EAS Failed
+                                              </span>
+                                            );
+                                          }
+                                          if (isEasyAdServerEnabled) {
+                                            return (
+                                              <span
+                                                title="Pending EasyAdServer delivery"
+                                                className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200"
+                                              >
+                                                EAS Pending
+                                              </span>
+                                            );
+                                          }
+                                          return null;
+                                        })()}
+                                      </div>
+                                    </div>
+                                  </div>
+                                </td>
 
-          <div className="relative group">
-            <button
-              className="w-9 h-9 bg-slate-50/80 border border-slate-200/80 hover:bg-slate-100 rounded-full text-slate-600 hover:text-slate-900 transition-all flex items-center justify-center cursor-pointer"
-              title="More Actions"
-            >
-              <MoreHorizontal className="w-4 h-4" />
-            </button>
-            <div className="absolute right-0 top-full mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-lg p-1 hidden group-hover:block z-30">
-              <button
-                onClick={() => detectDuplicatesMutation.mutate()}
-                disabled={detectDuplicatesMutation.isPending || (permissionsQuota ? !permissionsQuota.can_edit_lifecycle : false)}
-                className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                <Copy className="w-3.5 h-3.5 text-amber-500" /> {detectDuplicatesMutation.isPending ? 'Scanning...' : 'Scan Duplicates'}
-              </button>
-              <button
-                onClick={() => setExportModalOpen(true)}
-                disabled={permissionsQuota ? !permissionsQuota.can_bulk_export : false}
-                className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5 text-blue-500" /> Export Mapping...
-              </button>
-              <button
-                onClick={() => handleExport('csv')}
-                disabled={permissionsQuota ? !permissionsQuota.can_bulk_export : false}
-                className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                <Download className="w-3.5 h-3.5 text-slate-400" /> Export CSV
-              </button>
-              <button
-                onClick={() => handleExport('excel')}
-                disabled={permissionsQuota ? !permissionsQuota.can_bulk_export : false}
-                className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 rounded-lg flex items-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5 text-slate-400" /> Export Excel
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
+                                {/* 2. Contact */}
+                                <td className="px-3 py-3.5 align-top" onClick={(e) => e.stopPropagation()}>
+                                  <div className="space-y-1 text-xs">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <Phone className={`w-3.5 h-3.5 shrink-0 ${hasPhone ? 'text-emerald-600' : 'text-slate-300'}`} />
+                                      {hasPhone ? (
+                                        <a href={`tel:${lead.phone}`} className="font-mono text-slate-800 hover:text-blue-600 truncate">
+                                          {lead.phone}
+                                        </a>
+                                      ) : (
+                                        <span className="text-slate-400">Phone Missing</span>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <Mail className={`w-3.5 h-3.5 shrink-0 ${hasEmail ? 'text-emerald-600' : 'text-slate-300'}`} />
+                                      {hasEmail ? (
+                                        <a href={`mailto:${lead.email}`} className="text-slate-800 hover:text-blue-600 truncate" title={lead.email}>
+                                          {lead.email}
+                                        </a>
+                                      ) : (
+                                        <span className="text-slate-400">Email Missing</span>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <Globe className={`w-3.5 h-3.5 shrink-0 ${hasWebsite ? 'text-blue-600' : 'text-slate-300'}`} />
+                                      {hasWebsite ? (
+                                        <a
+                                          href={lead.website.startsWith('http') ? lead.website : `https://${lead.website}`}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="text-blue-600 hover:underline font-medium truncate max-w-[200px]"
+                                          title={lead.website}
+                                        >
+                                          {lead.website.replace(/^https?:\/\/(www\.)?/, '').split('?')[0]}
+                                        </a>
+                                      ) : (
+                                        <span className="text-slate-400">Website Missing</span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </td>
 
-      {/* DASHBOARD SUMMARY CARDS */}
-      <section aria-label="Leads summary" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-        {[
-          {
-            key: 'total',
-            label: 'Total Leads',
-            value: summaryData?.total ?? total,
-            desc: 'All business records matching current filters',
-            active: lifecycleStatus === 'all' && duplicateFilter === 'all' && easStatusFilter === 'all',
-            accent: 'border-slate-200 bg-white text-slate-900',
-            activeRing: 'ring-2 ring-blue-500/25 border-blue-400 bg-blue-50/30',
-            dot: 'bg-blue-600',
-            onClick: () => {
-              setLifecycleStatus('all');
-              setDuplicateFilter('all');
-              setEasStatusFilter('all');
-              setPage(0);
-            },
-          },
-          {
-            key: 'discovered',
-            label: 'Discovered',
-            value: summaryData?.discovered ?? 0,
-            desc: 'Newly collected records awaiting review',
-            active: lifecycleStatus === 'discovered',
-            accent: 'border-slate-200 bg-white text-slate-800',
-            activeRing: 'ring-2 ring-slate-500/25 border-slate-400 bg-slate-50',
-            dot: 'bg-slate-400',
-            onClick: () => {
-              setDuplicateFilter('all');
-              setLifecycleStatus(lifecycleStatus === 'discovered' ? 'all' : 'discovered');
-              setPage(0);
-            },
-          },
-          {
-            key: 'excluded',
-            label: 'Excluded',
-            value: summaryData?.excluded ?? 0,
-            desc: 'Marked out of scope or do-not-contact',
-            active: lifecycleStatus === 'excluded',
-            accent: 'border-slate-200 bg-white text-rose-800',
-            activeRing: 'ring-2 ring-rose-500/25 border-rose-400 bg-rose-50/40',
-            dot: 'bg-rose-500',
-            onClick: () => {
-              setDuplicateFilter('all');
-              setLifecycleStatus(lifecycleStatus === 'excluded' ? 'all' : 'excluded');
-              setPage(0);
-            },
-          },
-          {
-            key: 'duplicates',
-            label: 'Duplicates',
-            value: summaryData?.duplicates ?? 0,
-            desc: 'Flagged matching phone, email, or place ID',
-            active: duplicateFilter === 'duplicates',
-            accent: 'border-slate-200 bg-white text-amber-800',
-            activeRing: 'ring-2 ring-amber-500/25 border-amber-400 bg-amber-50/40',
-            dot: 'bg-amber-500',
-            onClick: () => {
-              setLifecycleStatus('all');
-              setEasStatusFilter('all');
-              setDuplicateFilter(duplicateFilter === 'duplicates' ? 'all' : 'duplicates');
-              setPage(0);
-            },
-          },
-          {
-            key: 'eas_sent',
-            label: 'Sent to EAS',
-            value: summaryData?.eas_sent ?? 0,
-            desc: `Successfully delivered to EasyAdServer (${summaryData?.eas_pending ?? 0} pending, ${summaryData?.eas_failed ?? 0} failed)`,
-            active: easStatusFilter === 'sent',
-            accent: 'border-slate-200 bg-white text-teal-800',
-            activeRing: 'ring-2 ring-teal-500/25 border-teal-400 bg-teal-50/40',
-            dot: 'bg-teal-500',
-            onClick: () => {
-              setLifecycleStatus('all');
-              setDuplicateFilter('all');
-              setEasStatusFilter(easStatusFilter === 'sent' ? 'all' : 'sent');
-              setPage(0);
-            },
-          },
-        ].map((card) => (
-          <button
-            key={card.key}
-            type="button"
-            onClick={card.onClick}
-            title={card.desc}
-            className={`text-left rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer shadow-2xs hover:shadow-xs ${card.active ? card.activeRing : `${card.accent} hover:border-slate-300`
-              }`}
-          >
-            <div className="flex items-center justify-between gap-1.5">
-              <span className="text-[11px] font-semibold text-slate-500 truncate">{card.label}</span>
-              <span className={`w-2 h-2 rounded-full shrink-0 ${card.dot}`} />
-            </div>
-            <div className="mt-1 text-lg font-bold tracking-tight tabular-nums">
-              {isSummaryLoading ? '—' : Number(card.value || 0).toLocaleString()}
-            </div>
-          </button>
-        ))}
-      </section>
+                                {/* 3. Location */}
+                                <td className="px-3 py-3.5 align-top">
+                                  <div className="flex items-start gap-1.5 text-xs text-slate-700">
+                                    <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                                    <div className="leading-snug">
+                                      <div className="font-medium text-slate-800">
+                                        {lead.city || lead.state
+                                          ? `${lead.city || ''}${lead.city && lead.state ? ', ' : ''}${lead.state || ''}`
+                                          : 'Not specified'}
+                                      </div>
+                                      {lead.country && <div className="text-[11px] text-slate-500">{lead.country}</div>}
+                                    </div>
+                                  </div>
+                                </td>
 
-      {/* REDESIGNED SMART SEARCH & ADVANCED FILTER BAR */}
-      <LeadsFilterBar
-        searchQuery={searchQuery}
-        onSearchChange={(val) => {
-          setSearchQuery(val);
-          setPage(0);
-        }}
-        datePreset={datePreset}
-        dateFrom={dateFrom}
-        dateTo={dateTo}
-        onDateChange={(preset, from, to) => {
-          setDatePreset(preset);
-          setDateFrom(from);
-          setDateTo(to);
-          setPage(0);
-        }}
-        leadSource={filterIsAutoLead}
-        onLeadSourceChange={(src) => {
-          setFilterIsAutoLead(src);
-          setPage(0);
-        }}
-        lifecycleStatus={lifecycleStatus}
-        onLifecycleStatusChange={(val) => {
-          setLifecycleStatus(val);
-          setPage(0);
-        }}
-        duplicateFilter={duplicateFilter}
-        onDuplicateFilterChange={(val) => {
-          setDuplicateFilter(val);
-          setPage(0);
-        }}
-        location={filterLocation}
-        onLocationChange={(val) => {
-          setFilterLocation(val);
-          setPage(0);
-        }}
-        category={filterCategory}
-        onCategoryChange={(val) => {
-          setFilterCategory(val);
-          setPage(0);
-        }}
-        assignedTo={currentAssignedFilterValue}
-        onAssignedToChange={(val) => {
-          setFilterAssignedTo(val);
-          setPage(0);
-        }}
-        isAdmin={isAdmin}
-        usersList={allUsersList}
-        filterOptions={filterOptionsData}
-        sortBy={sortBy}
-        sortOrder={sortOrder}
-        onSortByChange={(val) => {
-          setSortBy(val);
-          setPage(0);
-        }}
-        onSortOrderToggle={() => {
-          setSortOrder((prev) => (prev === -1 ? 1 : -1));
-          setPage(0);
-        }}
-        viewMode={viewMode}
-        onViewModeChange={setViewMode}
-        totalLeads={total}
-        isLoading={isFiltering}
-        onClearAll={clearAllFilters}
-        activeSessionLabel={
-          activeSession
-            ? `${activeSession.keyword || 'Search'} (${activeSession.total_saved ?? activeSession.leads_count ?? 0})`
-            : undefined
-        }
-        onClearSession={handleClearSession}
-      />
+                                {/* 4. Lead Status */}
+                                <td className="px-3 py-3.5 align-top">
+                                  <span
+                                    title={currentStage.desc}
+                                    className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border capitalize ${currentStage.style}`}
+                                  >
+                                    {ls}
+                                  </span>
+                                </td>
 
-      {/* SELECTED ITEMS BANNER */}
-      {selectedIds.size > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 bg-blue-50 border border-blue-200 rounded-2xl shadow-xs">
-          <div className="flex items-center gap-2 text-sm font-semibold text-blue-800">
-            <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse" />
-            <span>{selectedIds.size} of {total} leads selected</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {isAdmin && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setIsAssignModalOpen(true)}
-                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
-                >
-                  <UserPlus className="w-3.5 h-3.5" /> Assign to User
-                </button>
+                                {/* 5. Data Quality */}
+                                <td
+                                  className="px-3 py-3.5 align-top"
+                                  title="Calculated from available fields: Business Name (15%), Phone (25%), Email (25%), Website (20%), Location (15%). Missing fields are normal and can be enriched."
+                                >
+                                  <div className="space-y-1">
+                                    <div className="flex items-center justify-between text-xs">
+                                      <span className="font-semibold text-slate-800 tabular-nums">{completenessPct}% Complete</span>
+                                    </div>
+                                    <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
+                                      <div
+                                        className={`h-full rounded-full ${completenessPct >= 75 ? 'bg-emerald-500' : completenessPct >= 50 ? 'bg-blue-600' : 'bg-amber-400'}`}
+                                        style={{ width: `${completenessPct}%` }}
+                                      />
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 leading-tight">
+                                      {missingFields.length === 0
+                                        ? 'All contact fields available'
+                                        : `${missingFields.join(', ')} missing`}
+                                    </div>
+                                  </div>
+                                </td>
 
-                <button
-                  type="button"
-                  onClick={() => updateVisibilityMutation.mutate('visible')}
-                  disabled={updateVisibilityMutation.isPending}
-                  className="px-3 py-1.5 bg-white border border-emerald-300 hover:bg-emerald-50 text-emerald-700 rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
-                  title="Make selected leads visible to assigned users"
-                >
-                  <Eye className="w-3.5 h-3.5 text-emerald-600" /> Make Visible
-                </button>
+                                {/* 6. AI Analysis */}
+                                <td className="px-3 py-3.5 align-top" onClick={(e) => e.stopPropagation()}>
+                                  <div className="space-y-1.5">
+                                    {analysisState.status === 'not_eligible' ? (
+                                      <span
+                                        title={analysisState.reason || 'A website URL is required for AI analysis'}
+                                        className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400"
+                                      >
+                                        <span className="w-2 h-2 rounded-full bg-slate-300" />
+                                        Not Available
+                                      </span>
+                                    ) : analysisState.status === 'not_analyzed' ? (
+                                      <div className="space-y-1">
+                                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700">
+                                          <span className="w-2 h-2 rounded-full bg-amber-400" />
+                                          Ready to Analyze
+                                        </span>
+                                        {(!permissionsQuota || permissionsQuota.can_bulk_analyze) && hasWebsite && (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => handleStartAnalysis(lead, e)}
+                                            disabled={isActivelyAnalyzing}
+                                            className="block px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-semibold transition-colors cursor-pointer"
+                                          >
+                                            Analyze
+                                          </button>
+                                        )}
+                                      </div>
+                                    ) : analysisState.status === 'pending' || analysisState.status === 'queued' ? (
+                                      <div className="space-y-1">
+                                        <button
+                                          type="button"
+                                          onClick={(e) => handleOpenAnalysisDrawer(lead, false, e)}
+                                          title="Queued for AI website analysis"
+                                          className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 hover:underline cursor-pointer"
+                                        >
+                                          <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+                                          Queued
+                                        </button>
+                                        <div className="text-[11px] text-slate-500">Waiting in queue</div>
+                                      </div>
+                                    ) : analysisState.isActive ? (
+                                      <div className="space-y-1">
+                                        <button
+                                          type="button"
+                                          onClick={(e) => handleOpenAnalysisDrawer(lead, false, e)}
+                                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+                                        >
+                                          <Loader2 className="w-3 h-3 animate-spin" />
+                                          Analyzing ({analysisState.progress}%)
+                                        </button>
+                                        <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
+                                          <div className="h-full bg-blue-600 rounded-full transition-all" style={{ width: `${analysisState.progress}%` }} />
+                                        </div>
+                                      </div>
+                                    ) : analysisState.status === 'completed' ? (
+                                      <div className="space-y-0.5">
+                                        <button
+                                          type="button"
+                                          onClick={(e) => handleOpenAnalysisDrawer(lead, false, e)}
+                                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
+                                        >
+                                          <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                                          Completed
+                                        </button>
+                                        {lead.next_action && (
+                                          <div className="text-[11px] text-slate-500 truncate max-w-[150px]" title={lead.next_action}>
+                                            {lead.next_action}
+                                          </div>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <div className="space-y-1">
+                                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600">
+                                          <span className="w-2 h-2 rounded-full bg-rose-500" />
+                                          Failed
+                                        </span>
+                                        {hasWebsite && (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => handleStartAnalysis(lead, e)}
+                                            className="block px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-semibold cursor-pointer"
+                                          >
+                                            Retry
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                </td>
 
-                <button
-                  type="button"
-                  onClick={() => updateVisibilityMutation.mutate('hidden')}
-                  disabled={updateVisibilityMutation.isPending}
-                  className="px-3 py-1.5 bg-white border border-amber-300 hover:bg-amber-50 text-amber-700 rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
-                  title="Hide selected leads from assigned users"
-                >
-                  <EyeOff className="w-3.5 h-3.5 text-amber-600" /> Hide Leads
-                </button>
-              </>
-            )}
+                                {/* 7. Actions */}
+                                <td className="px-3 py-3.5 align-top text-right relative" onClick={(e) => e.stopPropagation()}>
+                                  <div className="inline-flex items-center justify-end gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenLeadDetail(lead._id)}
+                                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+                                    >
+                                      View Details
+                                    </button>
+                                    <div className="relative">
+                                      <button
+                                        type="button"
+                                        aria-label="More actions"
+                                        aria-expanded={openRowMenuId === lead._id}
+                                        onClick={() => setOpenRowMenuId(openRowMenuId === lead._id ? null : lead._id)}
+                                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                                      >
+                                        <MoreHorizontal className="w-4 h-4" />
+                                      </button>
+                                      {openRowMenuId === lead._id && (
+                                        <div className="absolute right-0 top-full mt-1 w-44 bg-white border border-slate-200 rounded-xl shadow-lg p-1 z-30 text-left">
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setOpenRowMenuId(null);
+                                              setDetailDrawerLead(lead);
+                                            }}
+                                            className="w-full text-left px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg cursor-pointer"
+                                          >
+                                            Quick Summary Drawer
+                                          </button>
+                                          {hasWebsite && (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setOpenRowMenuId(null);
+                                                handleOpenAnalysisDrawer(lead, false);
+                                              }}
+                                              className="w-full text-left px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg cursor-pointer"
+                                            >
+                                              AI Analysis Report
+                                            </button>
+                                          )}
+                                          {isEasyAdServerEnabled && (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setOpenRowMenuId(null);
+                                                handleSendToEasyAdServer(lead);
+                                              }}
+                                              className="w-full text-left px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 rounded-lg cursor-pointer"
+                                            >
+                                              Send to EasyAdServer
+                                            </button>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
 
-            {(!permissionsQuota || permissionsQuota.can_edit_lifecycle) && (
-              <div className="flex items-center gap-1.5">
-                <select
-                  aria-label="Bulk update lifecycle stage"
-                  defaultValue=""
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (!val) return;
-                    setBulkConfirmDialog({
-                      type: 'lifecycle',
-                      lifecycleStatus: val,
-                      verifyNow: val === 'qualified' || val === 'enriched',
-                    });
-                    e.target.value = '';
-                  }}
-                  className="px-2.5 py-1.5 bg-white border border-indigo-200 text-indigo-700 rounded-lg text-xs font-bold cursor-pointer"
-                >
-                  <option value="" disabled>Set Stage...</option>
-                  <option value="discovered">Discovered</option>
-                  <option value="enriched">Enriched</option>
-                  <option value="qualified">Qualified</option>
-                  <option value="contacted">Contacted</option>
-                  <option value="excluded">Excluded</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={() => bulkLifecycleMutation.mutate({ lifecycle_status: 'enriched', verify_now: true })}
-                  disabled={bulkLifecycleMutation.isPending}
-                  className="px-2.5 py-1.5 bg-white border border-teal-200 hover:bg-teal-50 text-teal-700 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1"
-                  title="Mark selected leads as verified today"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Verify
-                </button>
-              </div>
-            )}
+                  {/* Mobile Business Lead Card Layout */}
+                  <div className="md:hidden space-y-3">
+                    {leads.map((lead: any) => {
+                      const displayName = lead.name || lead.business_name || 'Unnamed Business';
+                      const displayCategory = getLeadCategoryDisplay(lead);
+                      const ls = String(lead.lifecycle_status || 'discovered').toLowerCase();
+                      const hasPhone = Boolean(lead.phone || lead.primary_phone);
+                      const hasEmail = Boolean(lead.email || lead.primary_email);
+                      const hasWebsite = Boolean(lead.website && String(lead.website).trim());
+                      const completenessPct = typeof lead.completeness_score === 'number' ? lead.completeness_score : 0;
+                      const analysisState = getLeadAnalysisDisplayState(lead, {
+                        isTracked: analyzingLeadIds.has(lead._id),
+                        isStarting: startingAnalysisId === lead._id,
+                        ignoreTerminalBefore: analysisStartedAt[lead._id],
+                      });
 
-            <button
-              onClick={openBulkModal}
-              disabled={permissionsQuota ? !permissionsQuota.can_bulk_analyze : false}
-              title={permissionsQuota && !permissionsQuota.can_bulk_analyze ? 'Bulk AI analysis disabled (insufficient role or daily quota exhausted)' : 'Analyze selected leads'}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 ${permissionsQuota && !permissionsQuota.can_bulk_analyze
-                ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
-                : 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'
-                }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" /> Bulk AI Analyze
-            </button>
-            {(!permissionsQuota || permissionsQuota.can_bulk_export) && (
-              <button
-                type="button"
-                onClick={() => setExportModalOpen(true)}
-                className="px-3 py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1"
-              >
-                <Download className="w-3.5 h-3.5" /> Export
-              </button>
-            )}
-            <button
-              disabled={permissionsQuota ? !permissionsQuota.can_bulk_delete : false}
-              onClick={() => setBulkConfirmDialog({ type: 'delete' })}
-              className="px-3 py-1.5 bg-white border border-red-200 hover:bg-red-50 text-red-600 rounded-lg text-xs font-bold transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <Trash2 className="w-3.5 h-3.5 inline mr-1" /> Delete
-            </button>
-            <button
-              onClick={() => setSelectedIds(new Set())}
-              className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
-            >
-              Clear
-            </button>
-          </div>
-        </div>
-      )}
+                      return (
+                        <div
+                          key={lead._id}
+                          onClick={() => setDetailDrawerLead(lead)}
+                          className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 shadow-2xs active:bg-slate-50 cursor-pointer"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={selectedIds.has(lead._id)}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={() => toggleSelect(lead._id)}
+                                aria-label={`Select ${displayName}`}
+                                className="w-4 h-4 rounded border-slate-300 text-blue-600 mt-1 shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="font-semibold text-slate-900 text-sm">{displayName}</div>
+                                <div className="text-xs text-slate-500 mt-0.5">{displayCategory || 'Uncategorized'}</div>
+                              </div>
+                            </div>
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 capitalize shrink-0">
+                              {ls}
+                            </span>
+                          </div>
 
-      {/* Minimized Floating EasyAdServer Background Progress Bar */}
-      {isEasyAdServerMinimized && (showEasyAdServerModal || activeEasJobId || easJobProgress) && (
-        <div className="fixed bottom-5 right-5 z-50 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2.5 animate-in slide-in-from-bottom-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
-                {activeEasJobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-slate-900 truncate">
-                  {activeEasJobId
-                    ? 'Sending to EasyAdServer...'
-                    : easyAdServerResult
-                      ? 'EasyAdServer Dispatch Done'
-                      : 'Send to EasyAdServer'}
-                </p>
-                <p className="text-[11px] text-slate-500 truncate">
-                  {activeEasJobId && easJobProgress
-                    ? `${easJobProgress.processed_count || 0} / ${easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0} processed (${easJobProgress.successful_count || 0} sent)`
-                    : easyAdServerResult
-                      ? `${easyAdServerResult.successful_count || 0} sent, ${easyAdServerResult.failed_count || 0} failed`
-                      : 'Ready to dispatch'}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              {activeEasJobId && (
-                <button
-                  type="button"
-                  onClick={handleCancelEasJob}
-                  disabled={isCancellingEasJob}
-                  title="Cancel background dispatch"
-                  className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {isCancellingEasJob ? 'Stopping...' : 'Cancel'}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEasyAdServerMinimized(false);
-                  setShowEasyAdServerModal(true);
-                }}
-                title="Maximize"
-                aria-label="Maximize EasyAdServer modal"
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEasyAdServerMinimized(false);
-                  setShowEasyAdServerModal(false);
-                  if (!activeEasJobId) {
-                    setEasyAdServerResult(null);
-                    setEasJobProgress(null);
-                    setSingleLeadTarget(null);
-                  }
-                }}
-                title={activeEasJobId ? 'Hide widget (job continues in background)' : 'Close'}
-                aria-label="Close minimized EasyAdServer widget"
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-          {activeEasJobId && easJobProgress && (
-            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
-                style={{
-                  width: `${easJobProgress.total_to_send > 0
-                    ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
-                    : 0}%`,
-                }}
-              />
-            </div>
-          )}
-        </div>
-      )}
+                          <div className="text-xs text-slate-600 space-y-1">
+                            <div className="flex items-center gap-1.5">
+                              <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              <span>{[lead.city, lead.state, lead.country].filter(Boolean).join(', ') || 'Location not specified'}</span>
+                            </div>
+                            <div className="flex items-center gap-3 flex-wrap pt-1">
+                              <span className={hasPhone ? 'text-emerald-700 font-medium' : 'text-slate-400'}>
+                                {hasPhone ? 'Phone Available' : 'Phone Missing'}
+                              </span>
+                              <span className={hasEmail ? 'text-emerald-700 font-medium' : 'text-slate-400'}>
+                                {hasEmail ? 'Email Available' : 'Email Missing'}
+                              </span>
+                              <span className={hasWebsite ? 'text-blue-600 font-medium' : 'text-slate-400'}>
+                                {hasWebsite ? 'Website Available' : 'Website Missing'}
+                              </span>
+                            </div>
+                          </div>
 
-      {/* MAIN TABLE */}
-      {isLoading ? (
-        <div className="flex flex-col items-center justify-center py-24 bg-white rounded-2xl border border-slate-200 shadow-2xs gap-3">
-          <div className="w-9 h-9 border-3 border-blue-500 border-t-transparent rounded-full animate-spin" />
-          <p className="text-sm font-medium text-slate-500">Loading your leads directory...</p>
-        </div>
-      ) : isError ? (
-        <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-rose-200 shadow-2xs text-center px-4">
-          <AlertCircle className="w-11 h-11 text-rose-400 mb-3" />
-          <h3 className="text-base font-bold text-slate-800">Unable to load leads</h3>
-          <p className="text-sm text-slate-500 mt-1 max-w-sm">
-            Something went wrong while fetching filtered leads. Please try again.
-          </p>
-          <button
-            type="button"
-            onClick={() => refetchLeads()}
-            className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
-          >
-            Retry
-          </button>
-        </div>
-      ) : leads.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-20 bg-white rounded-2xl border border-slate-200 shadow-2xs text-center px-4">
-          <Building2 className="w-12 h-12 text-slate-300 mb-3" />
-          <h3 className="text-base font-bold text-slate-800">No leads found</h3>
-          <p className="text-sm text-slate-400 mt-1 max-w-xs">Try adjusting your filters or keyword search, or click &ldquo;+ Add Lead&rdquo; to create one.</p>
-          {(searchQuery || datePreset !== 'all' || filterIsAutoLead !== 'all' || filterLocation.state || filterLocation.district || filterLocation.city || filterLocation.area || filterCategory || filterAssignedTo || activeSession) && (
-            <button
-              type="button"
-              onClick={clearAllFilters}
-              className="mt-4 px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-colors inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Clear All Filters
-            </button>
-          )}
-        </div>
-      ) : viewMode === 'list' ? (
-        /* ENTERPRISE 7-COLUMN TABLE (DESKTOP/TABLET) + CARD LIST (MOBILE) */
-        <>
-          {/* Desktop & Tablet Table (Zero unnecessary horizontal overflow) */}
-          <div className={`relative hidden md:block bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-visible transition-opacity duration-200 ${isFetching && isPlaceholderData ? 'opacity-60 pointer-events-none' : 'opacity-100'}`}>
-            {isFetching && isPlaceholderData && (
-              <div className="absolute top-3 right-3 z-20 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/95 border border-blue-200 shadow-md text-xs font-semibold text-blue-700">
-                <span className="w-3.5 h-3.5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-                <span>Updating results...</span>
-              </div>
-            )}
-            <div tabIndex={0} role="region" aria-label="Leads directory table" className="w-full focus:outline-none">
-              <table className="w-full text-left border-separate border-spacing-0">
-                <thead className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                  <tr>
-                    <th className="px-3 py-3 w-10 text-center border-b border-slate-200 rounded-tl-2xl">
-                      <input
-                        type="checkbox"
-                        checked={leads.length > 0 && selectedIds.size === leads.length}
-                        onChange={toggleSelectAll}
-                        aria-label="Select all leads on this page"
-                        className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                      />
-                    </th>
-                    <th className="px-3 py-3 w-[22%] border-b border-slate-200">Business</th>
-                    <th className="px-3 py-3 w-[21%] border-b border-slate-200">Contact</th>
-                    <th className="px-3 py-3 w-[13%] border-b border-slate-200">Location</th>
-                    <th className="px-3 py-3 w-[10%] border-b border-slate-200">Lead Status</th>
-                    <th className="px-3 py-3 w-[13%] border-b border-slate-200">Data Quality</th>
-                    <th className="px-3 py-3 w-[12%] border-b border-slate-200">AI Analysis</th>
-                    <th className="px-3 py-3 w-[9%] text-right border-b border-slate-200 rounded-tr-2xl">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 bg-white">
+                          <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs" onClick={(e) => e.stopPropagation()}>
+                            <span className="font-semibold text-slate-700">{completenessPct}% Complete · AI: {analysisState.label}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenLeadDetail(lead._id)}
+                              className="px-3 py-1 rounded-lg bg-blue-50 text-blue-700 font-semibold"
+                            >
+                              View Details
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                /* GRID VIEW */
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
                   {leads.map((lead: any, idx: number) => {
                     const displayName = lead.name || lead.business_name || 'Unnamed Business';
                     const initials = displayName
-                      ? displayName
-                        .split(' ')
-                        .filter(Boolean)
-                        .map((n: string) => n[0])
-                        .join('')
-                        .slice(0, 2)
-                        .toUpperCase()
+                      ? displayName.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase()
                       : 'L';
-
                     const palette = avatarPalettes[idx % avatarPalettes.length];
                     const analysisState = getLeadAnalysisDisplayState(lead, {
                       isTracked: analyzingLeadIds.has(lead._id),
@@ -2925,72 +3392,19 @@ function LeadsPageContent() {
                       ignoreTerminalBefore: analysisStartedAt[lead._id],
                     });
                     const isActivelyAnalyzing = analysisState.isActive;
-                    const isDetailOpen = detailDrawerLead?._id === lead._id;
-                    const displayCategory = getLeadCategoryDisplay(lead);
-
-                    const hasName = Boolean(lead.name || lead.business_name);
-                    const hasPhone = Boolean(lead.phone || lead.primary_phone);
-                    const hasEmail = Boolean(lead.email || lead.primary_email);
-                    const hasWebsite = Boolean(lead.website && String(lead.website).trim());
-                    const hasLocation = Boolean(lead.address || lead.city || lead.state || lead.area);
-                    const computedScore =
-                      (hasName ? 15 : 0) +
-                      (hasPhone ? 25 : 0) +
-                      (hasEmail ? 25 : 0) +
-                      (hasWebsite ? 20 : 0) +
-                      (hasLocation ? 15 : 0);
-                    const completenessPct =
-                      typeof lead.completeness_score === 'number' ? lead.completeness_score : computedScore;
-
-                    const missingFields: string[] = [];
-                    if (!hasPhone) missingFields.push('Phone');
-                    if (!hasEmail) missingFields.push('Email');
-                    if (!hasWebsite) missingFields.push('Website');
-
-                    const ls = String(lead.lifecycle_status || 'discovered').toLowerCase();
-                    const stageMeta: Record<string, { style: string; desc: string }> = {
-                      discovered: { style: 'bg-slate-100 text-slate-700 border-slate-200', desc: 'Newly collected business record. Not yet enriched or qualified.' },
-                      enriched: { style: 'bg-sky-50 text-sky-700 border-sky-200', desc: 'Contact details or AI website insights have been added.' },
-                      qualified: { style: 'bg-emerald-50 text-emerald-700 border-emerald-200', desc: 'Reviewed and ready for sales outreach.' },
-                      contacted: { style: 'bg-indigo-50 text-indigo-700 border-indigo-200', desc: 'Outreach has been started with this business.' },
-                      excluded: { style: 'bg-rose-50 text-rose-700 border-rose-200', desc: 'Marked out of scope, invalid, or do-not-contact.' },
-                    };
-                    const currentStage = stageMeta[ls] || stageMeta.discovered;
 
                     return (
-                      <tr
+                      <div
                         key={lead._id}
-                        onClick={() => setDetailDrawerLead(lead)}
-                        className={`group transition-colors cursor-pointer ${isDetailOpen
-                          ? 'bg-blue-50/60'
-                          : selectedIds.has(lead._id)
-                            ? 'bg-blue-50/30'
-                            : 'hover:bg-slate-50/80'
-                          }`}
+                        onClick={() => handleOpenLeadDetail(lead._id)}
+                        className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs hover:shadow-md hover:border-blue-300 transition-all cursor-pointer flex flex-col justify-between"
                       >
-                        {/* Checkbox */}
-                        <td className="px-3 py-3.5 text-center align-top" onClick={(e) => e.stopPropagation()}>
-                          <input
-                            type="checkbox"
-                            checked={selectedIds.has(lead._id)}
-                            onChange={() => toggleSelect(lead._id)}
-                            aria-label={`Select ${displayName}`}
-                            className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer mt-1"
-                          />
-                        </td>
-
-                        {/* 1. Business */}
-                        <td className="px-3 py-3.5 align-top">
-                          <div className="flex items-start gap-2.5">
-                            <div className={`w-9 h-9 rounded-lg flex items-center justify-center font-bold text-xs border ${palette.bg} shrink-0 mt-0.5`}>
-                              {initials}
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="font-semibold text-slate-900 text-sm leading-snug group-hover:text-blue-700 transition-colors break-words">
-                                {displayName}
-                              </div>
-                              <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                                {displayCategory ? (
+                        <div>
+                          <div className="flex justify-between items-start gap-2 mb-3">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {(() => {
+                                const displayCategory = getLeadCategoryDisplay(lead);
+                                return displayCategory ? (
                                   <button
                                     type="button"
                                     onClick={(e) => {
@@ -2999,1304 +3413,889 @@ function LeadsPageContent() {
                                       setPage(0);
                                     }}
                                     title={`Filter by category: ${displayCategory}`}
-                                    className="text-xs font-medium text-slate-500 hover:text-blue-700 hover:underline cursor-pointer text-left"
+                                    className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors cursor-pointer"
                                   >
-                                    {displayCategory}
+                                    <Tag className="w-2.5 h-2.5 shrink-0" />
+                                    <span>{displayCategory}</span>
                                   </button>
                                 ) : (
-                                  <span className="text-xs text-amber-700 font-medium">Uncategorized</span>
-                                )}
-                                {lead.is_duplicate && (
-                                  <span
-                                    title={`Possible Duplicate (${lead.duplicate_reason || 'matched'})`}
-                                    className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200"
-                                  >
-                                    Duplicate
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                                    Uncategorized
                                   </span>
-                                )}
-                                {(() => {
-                                  const easRaw = String(lead.easyadserver_status || '').toUpperCase();
-                                  if (lead.easyadserver_sent && easRaw !== 'FAILED' && easRaw !== 'ERROR') {
-                                    return (
-                                      <span
-                                        title={`Sent to EasyAdServer${lead.easyadserver_contact_id ? ` (Contact #${lead.easyadserver_contact_id})` : ''}`}
-                                        className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                      >
-                                        <Send className="w-2.5 h-2.5" /> EAS Sent
-                                      </span>
-                                    );
-                                  }
-                                  if (easRaw === 'FAILED' || easRaw === 'ERROR') {
-                                    return (
-                                      <span
-                                        title={lead.easyadserver_error || 'EasyAdServer delivery failed'}
-                                        className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-semibold bg-rose-50 text-rose-700 border border-rose-200"
-                                      >
-                                        EAS Failed
-                                      </span>
-                                    );
-                                  }
-                                  if (isEasyAdServerEnabled) {
-                                    return (
-                                      <span
-                                        title="Pending EasyAdServer delivery"
-                                        className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200"
-                                      >
-                                        EAS Pending
-                                      </span>
-                                    );
-                                  }
-                                  return null;
-                                })()}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* 2. Contact */}
-                        <td className="px-3 py-3.5 align-top" onClick={(e) => e.stopPropagation()}>
-                          <div className="space-y-1 text-xs">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <Phone className={`w-3.5 h-3.5 shrink-0 ${hasPhone ? 'text-emerald-600' : 'text-slate-300'}`} />
-                              {hasPhone ? (
-                                <a href={`tel:${lead.phone}`} className="font-mono text-slate-800 hover:text-blue-600 truncate">
-                                  {lead.phone}
-                                </a>
-                              ) : (
-                                <span className="text-slate-400">Phone Missing</span>
+                                );
+                              })()}
+                              {(lead.is_auto_lead || lead.source === 'auto_leadfinder' || lead.requested_provider === 'Auto LeadFinder') && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-50 border border-teal-200 text-teal-700">
+                                  <Sparkles className="w-2.5 h-2.5" /> Auto Lead
+                                </span>
+                              )}
+                              {isAdmin && lead.visibility === 'hidden' && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 border border-amber-200 text-amber-700">
+                                  <EyeOff className="w-2.5 h-2.5" /> Hidden
+                                </span>
+                              )}
+                              {lead.easyadserver_sent && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 border border-emerald-200 text-emerald-700" title={`Sent to EasyAdServer (Contact #${lead.easyadserver_contact_id || ''})`}>
+                                  <Send className="w-2.5 h-2.5" /> EasyAdServer
+                                </span>
                               )}
                             </div>
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <Mail className={`w-3.5 h-3.5 shrink-0 ${hasEmail ? 'text-emerald-600' : 'text-slate-300'}`} />
-                              {hasEmail ? (
-                                <a href={`mailto:${lead.email}`} className="text-slate-800 hover:text-blue-600 truncate" title={lead.email}>
-                                  {lead.email}
-                                </a>
-                              ) : (
-                                <span className="text-slate-400">Email Missing</span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <Globe className={`w-3.5 h-3.5 shrink-0 ${hasWebsite ? 'text-blue-600' : 'text-slate-300'}`} />
-                              {hasWebsite ? (
-                                <a
-                                  href={lead.website.startsWith('http') ? lead.website : `https://${lead.website}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-blue-600 hover:underline font-medium truncate max-w-[200px]"
-                                  title={lead.website}
-                                >
-                                  {lead.website.replace(/^https?:\/\/(www\.)?/, '').split('?')[0]}
-                                </a>
-                              ) : (
-                                <span className="text-slate-400">Website Missing</span>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* 3. Location */}
-                        <td className="px-3 py-3.5 align-top">
-                          <div className="flex items-start gap-1.5 text-xs text-slate-700">
-                            <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                            <div className="leading-snug">
-                              <div className="font-medium text-slate-800">
-                                {lead.city || lead.state
-                                  ? `${lead.city || ''}${lead.city && lead.state ? ', ' : ''}${lead.state || ''}`
-                                  : 'Not specified'}
-                              </div>
-                              {lead.country && <div className="text-[11px] text-slate-500">{lead.country}</div>}
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* 4. Lead Status */}
-                        <td className="px-3 py-3.5 align-top">
-                          <span
-                            title={currentStage.desc}
-                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border capitalize ${currentStage.style}`}
-                          >
-                            {ls}
-                          </span>
-                        </td>
-
-                        {/* 5. Data Quality */}
-                        <td
-                          className="px-3 py-3.5 align-top"
-                          title="Calculated from available fields: Business Name (15%), Phone (25%), Email (25%), Website (20%), Location (15%). Missing fields are normal and can be enriched."
-                        >
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between text-xs">
-                              <span className="font-semibold text-slate-800 tabular-nums">{completenessPct}% Complete</span>
-                            </div>
-                            <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
-                              <div
-                                className={`h-full rounded-full ${completenessPct >= 75 ? 'bg-emerald-500' : completenessPct >= 50 ? 'bg-blue-600' : 'bg-amber-400'}`}
-                                style={{ width: `${completenessPct}%` }}
+                            <div onClick={(e) => e.stopPropagation()}>
+                              <input
+                                type="checkbox"
+                                checked={selectedIds.has(lead._id)}
+                                onChange={() => toggleSelect(lead._id)}
+                                className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
                               />
                             </div>
-                            <div className="text-[11px] text-slate-500 leading-tight">
-                              {missingFields.length === 0
-                                ? 'All contact fields available'
-                                : `${missingFields.join(', ')} missing`}
+                          </div>
+
+                          <div className="flex gap-3">
+                            <div className={`w-11 h-11 rounded-xl flex items-center justify-center font-bold text-sm border ${palette.bg} shrink-0`}>
+                              {initials}
+                            </div>
+                            <div className="min-w-0">
+                              <h4 className="font-bold text-slate-900 truncate text-base hover:text-blue-600 transition-colors">
+                                {displayName}
+                              </h4>
+                              <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1 truncate">
+                                <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                                {lead.city || lead.state || 'Location Available'}
+                              </p>
                             </div>
                           </div>
-                        </td>
 
-                        {/* 6. AI Analysis */}
-                        <td className="px-3 py-3.5 align-top" onClick={(e) => e.stopPropagation()}>
-                          <div className="space-y-1.5">
-                            {analysisState.status === 'not_eligible' ? (
-                              <span
-                                title={analysisState.reason || 'A website URL is required for AI analysis'}
-                                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400"
-                              >
-                                <span className="w-2 h-2 rounded-full bg-slate-300" />
-                                Not Available
-                              </span>
-                            ) : analysisState.status === 'not_analyzed' ? (
-                              <div className="space-y-1">
-                                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700">
-                                  <span className="w-2 h-2 rounded-full bg-amber-400" />
-                                  Ready to Analyze
-                                </span>
-                                {(!permissionsQuota || permissionsQuota.can_bulk_analyze) && hasWebsite && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => handleStartAnalysis(lead, e)}
-                                    disabled={isActivelyAnalyzing}
-                                    className="block px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-semibold transition-colors cursor-pointer"
-                                  >
-                                    Analyze
-                                  </button>
-                                )}
+                          <div className="mt-4 flex flex-col gap-1.5 text-xs text-slate-600" onClick={(e) => e.stopPropagation()}>
+                            {lead.phone && (
+                              <div className="flex items-center gap-2">
+                                <Phone className="w-3.5 h-3.5 text-slate-400" />
+                                <span className="font-mono">{lead.phone}</span>
                               </div>
-                            ) : analysisState.status === 'pending' || analysisState.status === 'queued' ? (
-                              <div className="space-y-1">
-                                <button
-                                  type="button"
-                                  onClick={(e) => handleOpenAnalysisDrawer(lead, false, e)}
-                                  title="Queued for AI website analysis"
-                                  className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 hover:underline cursor-pointer"
-                                >
-                                  <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
-                                  Queued
-                                </button>
-                                <div className="text-[11px] text-slate-500">Waiting in queue</div>
+                            )}
+                            {lead.email && (
+                              <div className="flex items-center gap-2">
+                                <Mail className="w-3.5 h-3.5 text-slate-400" />
+                                <span className="truncate">{lead.email}</span>
                               </div>
-                            ) : analysisState.isActive ? (
-                              <div className="space-y-1">
-                                <button
-                                  type="button"
-                                  onClick={(e) => handleOpenAnalysisDrawer(lead, false, e)}
-                                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
-                                >
-                                  <Loader2 className="w-3 h-3 animate-spin" />
-                                  Analyzing ({analysisState.progress}%)
-                                </button>
-                                <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
-                                  <div className="h-full bg-blue-600 rounded-full transition-all" style={{ width: `${analysisState.progress}%` }} />
-                                </div>
-                              </div>
-                            ) : analysisState.status === 'completed' ? (
-                              <div className="space-y-0.5">
-                                <button
-                                  type="button"
-                                  onClick={(e) => handleOpenAnalysisDrawer(lead, false, e)}
-                                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:underline cursor-pointer"
-                                >
-                                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                                  Completed
-                                </button>
-                                {lead.next_action && (
-                                  <div className="text-[11px] text-slate-500 truncate max-w-[150px]" title={lead.next_action}>
-                                    {lead.next_action}
-                                  </div>
-                                )}
-                              </div>
-                            ) : (
-                              <div className="space-y-1">
-                                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600">
-                                  <span className="w-2 h-2 rounded-full bg-rose-500" />
-                                  Failed
-                                </span>
-                                {hasWebsite && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => handleStartAnalysis(lead, e)}
-                                    className="block px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-semibold cursor-pointer"
-                                  >
-                                    Retry
-                                  </button>
-                                )}
+                            )}
+                            {lead.website && (
+                              <div className="flex items-center gap-2 text-blue-600">
+                                <Globe className="w-3.5 h-3.5" />
+                                <a href={lead.website} target="_blank" rel="noopener noreferrer" className="hover:underline truncate">
+                                  {lead.website.replace(/^https?:\/\/(www\.)?/, '')}
+                                </a>
                               </div>
                             )}
                           </div>
-                        </td>
+                        </div>
 
-                        {/* 7. Actions */}
-                        <td className="px-3 py-3.5 align-top text-right relative" onClick={(e) => e.stopPropagation()}>
-                          <div className="inline-flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenLeadDetail(lead._id)}
-                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
-                            >
-                              View Details
-                            </button>
-                            <div className="relative">
+                        <div className="mt-5 pt-3.5 border-t border-slate-100 space-y-3">
+                          <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                            <span className="text-slate-500 text-[10px] uppercase font-bold">AI Progress</span>
+                            <span className="font-bold">{analysisState.progress}%</span>
+                          </div>
+                          <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${analysisState.status === 'completed' ? 'bg-teal-500' : analysisState.status === 'failed' ? 'bg-rose-500' : 'bg-blue-600'}`}
+                              style={{ width: `${analysisState.progress}%` }}
+                            />
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
+                            {analysisState.status === 'not_analyzed' ? (
+                              <button
+                                onClick={(e) => handleStartAnalysis(lead, e)}
+                                disabled={!lead.website || startingAnalysisId === lead._id || isActivelyAnalyzing}
+                                className="flex-1 px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-blue-50 text-xs font-bold text-blue-600 shadow-2xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                              >
+                                {isActivelyAnalyzing ? (
+                                  <>
+                                    <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin" /> Analyzing...
+                                  </>
+                                ) : (
+                                  <>
+                                    <Sparkles className="w-3.5 h-3.5" /> Analyze
+                                  </>
+                                )}
+                              </button>
+                            ) : analysisState.isActive ? (
+                              <button
+                                onClick={(e) => handleOpenAnalysisDrawer(lead, false, e)}
+                                className="flex-1 px-3 py-2 rounded-xl bg-blue-50 border border-blue-200 text-xs font-semibold text-blue-700 shadow-2xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                              >
+                                <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin" /> Analyzing...
+                              </button>
+                            ) : analysisState.status === 'completed' ? (
+                              <button
+                                onClick={(e) => handleOpenAnalysisDrawer(lead, false, e)}
+                                className="flex-1 px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 shadow-2xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                              >
+                                <Sparkles className="w-3.5 h-3.5 text-blue-500" /> AI Insights
+                              </button>
+                            ) : (
+                              <button
+                                onClick={(e) => handleStartAnalysis(lead, e)}
+                                disabled={!lead.website}
+                                className="flex-1 px-3 py-2 rounded-xl border text-xs font-semibold shadow-2xs flex items-center justify-center gap-1.5 transition-all cursor-pointer bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100"
+                              >
+                                <RefreshCw className="w-3.5 h-3.5 text-rose-600" /> Retry
+                              </button>
+                            )}
+                            {isEasyAdServerEnabled && (
                               <button
                                 type="button"
-                                aria-label="More actions"
-                                aria-expanded={openRowMenuId === lead._id}
-                                onClick={() => setOpenRowMenuId(openRowMenuId === lead._id ? null : lead._id)}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSendToEasyAdServer(lead);
+                                }}
+                                className={`p-2 border rounded-xl transition-all cursor-pointer ${lead.easyadserver_sent
+                                  ? 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100'
+                                  : 'text-slate-500 bg-white border-slate-200 hover:text-emerald-600 hover:border-emerald-200 hover:bg-emerald-50/50'
+                                  }`}
+                                title={lead.easyadserver_sent ? "Sent to EasyAdServer (Click to re-send)" : "Send to EasyAdServer (Option A)"}
                               >
-                                <MoreHorizontal className="w-4 h-4" />
+                                <Send className="w-3.5 h-3.5" />
                               </button>
-                              {openRowMenuId === lead._id && (
-                                <div className="absolute right-0 top-full mt-1 w-44 bg-white border border-slate-200 rounded-xl shadow-lg p-1 z-30 text-left">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenRowMenuId(null);
-                                      setDetailDrawerLead(lead);
-                                    }}
-                                    className="w-full text-left px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg cursor-pointer"
-                                  >
-                                    Quick Summary Drawer
-                                  </button>
-                                  {hasWebsite && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setOpenRowMenuId(null);
-                                        handleOpenAnalysisDrawer(lead, false);
-                                      }}
-                                      className="w-full text-left px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg cursor-pointer"
-                                    >
-                                      AI Analysis Report
-                                    </button>
-                                  )}
-                                  {isEasyAdServerEnabled && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setOpenRowMenuId(null);
-                                        handleSendToEasyAdServer(lead);
-                                      }}
-                                      className="w-full text-left px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 rounded-lg cursor-pointer"
-                                    >
-                                      Send to EasyAdServer
-                                    </button>
-                                  )}
-                                </div>
-                              )}
-                            </div>
+                            )}
+                            <button
+                              onClick={(e) => handleOpenLeadDetail(lead._id, e)}
+                              className="p-2 border border-slate-200 rounded-xl hover:bg-slate-50 text-slate-500 cursor-pointer"
+                              title="Open Lead Details"
+                            >
+                              <ChevronRight className="w-4 h-4" />
+                            </button>
                           </div>
-                        </td>
-                      </tr>
+                        </div>
+                      </div>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+                </div>
+              )}
 
-          {/* Mobile Business Lead Card Layout */}
-          <div className="md:hidden space-y-3">
-            {leads.map((lead: any) => {
-              const displayName = lead.name || lead.business_name || 'Unnamed Business';
-              const displayCategory = getLeadCategoryDisplay(lead);
-              const ls = String(lead.lifecycle_status || 'discovered').toLowerCase();
-              const hasPhone = Boolean(lead.phone || lead.primary_phone);
-              const hasEmail = Boolean(lead.email || lead.primary_email);
-              const hasWebsite = Boolean(lead.website && String(lead.website).trim());
-              const completenessPct = typeof lead.completeness_score === 'number' ? lead.completeness_score : 0;
-              const analysisState = getLeadAnalysisDisplayState(lead, {
-                isTracked: analyzingLeadIds.has(lead._id),
-                isStarting: startingAnalysisId === lead._id,
-                ignoreTerminalBefore: analysisStartedAt[lead._id],
-              });
-
-              return (
-                <div
-                  key={lead._id}
-                  onClick={() => setDetailDrawerLead(lead)}
-                  className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 shadow-2xs active:bg-slate-50 cursor-pointer"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.has(lead._id)}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={() => toggleSelect(lead._id)}
-                        aria-label={`Select ${displayName}`}
-                        className="w-4 h-4 rounded border-slate-300 text-blue-600 mt-1 shrink-0"
-                      />
+              {/* Minimized Floating EasyAdServer Background Progress Bar */}
+              {isEasyAdServerMinimized && (showEasyAdServerModal || activeEasJobId || easJobProgress) && (
+                <div className="fixed bottom-5 right-5 z-50 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2.5 animate-in slide-in-from-bottom-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
+                        {activeEasJobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                      </div>
                       <div className="min-w-0">
-                        <div className="font-semibold text-slate-900 text-sm">{displayName}</div>
-                        <div className="text-xs text-slate-500 mt-0.5">{displayCategory || 'Uncategorized'}</div>
+                        <p className="text-xs font-bold text-slate-900 truncate">
+                          {activeEasJobId
+                            ? 'Sending to EasyAdServer...'
+                            : easyAdServerResult
+                              ? 'EasyAdServer Dispatch Done'
+                              : 'Send to EasyAdServer'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {activeEasJobId && easJobProgress
+                            ? `${easJobProgress.processed_count || 0} / ${easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0} processed (${easJobProgress.successful_count || 0} sent)`
+                            : easyAdServerResult
+                              ? `${easyAdServerResult.successful_count || 0} sent, ${easyAdServerResult.failed_count || 0} failed`
+                              : 'Ready to dispatch'}
+                        </p>
                       </div>
                     </div>
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 capitalize shrink-0">
-                      {ls}
-                    </span>
-                  </div>
-
-                  <div className="text-xs text-slate-600 space-y-1">
-                    <div className="flex items-center gap-1.5">
-                      <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span>{[lead.city, lead.state, lead.country].filter(Boolean).join(', ') || 'Location not specified'}</span>
-                    </div>
-                    <div className="flex items-center gap-3 flex-wrap pt-1">
-                      <span className={hasPhone ? 'text-emerald-700 font-medium' : 'text-slate-400'}>
-                        {hasPhone ? 'Phone Available' : 'Phone Missing'}
-                      </span>
-                      <span className={hasEmail ? 'text-emerald-700 font-medium' : 'text-slate-400'}>
-                        {hasEmail ? 'Email Available' : 'Email Missing'}
-                      </span>
-                      <span className={hasWebsite ? 'text-blue-600 font-medium' : 'text-slate-400'}>
-                        {hasWebsite ? 'Website Available' : 'Website Missing'}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs" onClick={(e) => e.stopPropagation()}>
-                    <span className="font-semibold text-slate-700">{completenessPct}% Complete · AI: {analysisState.label}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenLeadDetail(lead._id)}
-                      className="px-3 py-1 rounded-lg bg-blue-50 text-blue-700 font-semibold"
-                    >
-                      View Details
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </>
-      ) : (
-        /* GRID VIEW */
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {leads.map((lead: any, idx: number) => {
-            const displayName = lead.name || lead.business_name || 'Unnamed Business';
-            const initials = displayName
-              ? displayName.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase()
-              : 'L';
-            const palette = avatarPalettes[idx % avatarPalettes.length];
-            const analysisState = getLeadAnalysisDisplayState(lead, {
-              isTracked: analyzingLeadIds.has(lead._id),
-              isStarting: startingAnalysisId === lead._id,
-              ignoreTerminalBefore: analysisStartedAt[lead._id],
-            });
-            const isActivelyAnalyzing = analysisState.isActive;
-
-            return (
-              <div
-                key={lead._id}
-                onClick={() => handleOpenLeadDetail(lead._id)}
-                className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs hover:shadow-md hover:border-blue-300 transition-all cursor-pointer flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex justify-between items-start gap-2 mb-3">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      {(() => {
-                        const displayCategory = getLeadCategoryDisplay(lead);
-                        return displayCategory ? (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setFilterCategory(displayCategory);
-                              setPage(0);
-                            }}
-                            title={`Filter by category: ${displayCategory}`}
-                            className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors cursor-pointer"
-                          >
-                            <Tag className="w-2.5 h-2.5 shrink-0" />
-                            <span>{displayCategory}</span>
-                          </button>
-                        ) : (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                            Uncategorized
-                          </span>
-                        );
-                      })()}
-                      {(lead.is_auto_lead || lead.source === 'auto_leadfinder' || lead.requested_provider === 'Auto LeadFinder') && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-50 border border-teal-200 text-teal-700">
-                          <Sparkles className="w-2.5 h-2.5" /> Auto Lead
-                        </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {activeEasJobId && (
+                        <button
+                          type="button"
+                          onClick={handleCancelEasJob}
+                          disabled={isCancellingEasJob}
+                          title="Cancel background dispatch"
+                          className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {isCancellingEasJob ? 'Stopping...' : 'Cancel'}
+                        </button>
                       )}
-                      {isAdmin && lead.visibility === 'hidden' && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 border border-amber-200 text-amber-700">
-                          <EyeOff className="w-2.5 h-2.5" /> Hidden
-                        </span>
-                      )}
-                      {lead.easyadserver_sent && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 border border-emerald-200 text-emerald-700" title={`Sent to EasyAdServer (Contact #${lead.easyadserver_contact_id || ''})`}>
-                          <Send className="w-2.5 h-2.5" /> EasyAdServer
-                        </span>
-                      )}
-                    </div>
-                    <div onClick={(e) => e.stopPropagation()}>
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.has(lead._id)}
-                        onChange={() => toggleSelect(lead._id)}
-                        className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex gap-3">
-                    <div className={`w-11 h-11 rounded-xl flex items-center justify-center font-bold text-sm border ${palette.bg} shrink-0`}>
-                      {initials}
-                    </div>
-                    <div className="min-w-0">
-                      <h4 className="font-bold text-slate-900 truncate text-base hover:text-blue-600 transition-colors">
-                        {displayName}
-                      </h4>
-                      <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1 truncate">
-                        <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                        {lead.city || lead.state || 'Location Available'}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="mt-4 flex flex-col gap-1.5 text-xs text-slate-600" onClick={(e) => e.stopPropagation()}>
-                    {lead.phone && (
-                      <div className="flex items-center gap-2">
-                        <Phone className="w-3.5 h-3.5 text-slate-400" />
-                        <span className="font-mono">{lead.phone}</span>
-                      </div>
-                    )}
-                    {lead.email && (
-                      <div className="flex items-center gap-2">
-                        <Mail className="w-3.5 h-3.5 text-slate-400" />
-                        <span className="truncate">{lead.email}</span>
-                      </div>
-                    )}
-                    {lead.website && (
-                      <div className="flex items-center gap-2 text-blue-600">
-                        <Globe className="w-3.5 h-3.5" />
-                        <a href={lead.website} target="_blank" rel="noopener noreferrer" className="hover:underline truncate">
-                          {lead.website.replace(/^https?:\/\/(www\.)?/, '')}
-                        </a>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="mt-5 pt-3.5 border-t border-slate-100 space-y-3">
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
-                    <span className="text-slate-500 text-[10px] uppercase font-bold">AI Progress</span>
-                    <span className="font-bold">{analysisState.progress}%</span>
-                  </div>
-                  <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full rounded-full ${analysisState.status === 'completed' ? 'bg-teal-500' : analysisState.status === 'failed' ? 'bg-rose-500' : 'bg-blue-600'}`}
-                      style={{ width: `${analysisState.progress}%` }}
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
-                    {analysisState.status === 'not_analyzed' ? (
-                      <button
-                        onClick={(e) => handleStartAnalysis(lead, e)}
-                        disabled={!lead.website || startingAnalysisId === lead._id || isActivelyAnalyzing}
-                        className="flex-1 px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-blue-50 text-xs font-bold text-blue-600 shadow-2xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                      >
-                        {isActivelyAnalyzing ? (
-                          <>
-                            <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin" /> Analyzing...
-                          </>
-                        ) : (
-                          <>
-                            <Sparkles className="w-3.5 h-3.5" /> Analyze
-                          </>
-                        )}
-                      </button>
-                    ) : analysisState.isActive ? (
-                      <button
-                        onClick={(e) => handleOpenAnalysisDrawer(lead, false, e)}
-                        className="flex-1 px-3 py-2 rounded-xl bg-blue-50 border border-blue-200 text-xs font-semibold text-blue-700 shadow-2xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                      >
-                        <Loader2 className="w-3.5 h-3.5 text-blue-600 animate-spin" /> Analyzing...
-                      </button>
-                    ) : analysisState.status === 'completed' ? (
-                      <button
-                        onClick={(e) => handleOpenAnalysisDrawer(lead, false, e)}
-                        className="flex-1 px-3 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 shadow-2xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 text-blue-500" /> AI Insights
-                      </button>
-                    ) : (
-                      <button
-                        onClick={(e) => handleStartAnalysis(lead, e)}
-                        disabled={!lead.website}
-                        className="flex-1 px-3 py-2 rounded-xl border text-xs font-semibold shadow-2xs flex items-center justify-center gap-1.5 transition-all cursor-pointer bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5 text-rose-600" /> Retry
-                      </button>
-                    )}
-                    {isEasyAdServerEnabled && (
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleSendToEasyAdServer(lead);
+                        onClick={() => {
+                          setIsEasyAdServerMinimized(false);
+                          setShowEasyAdServerModal(true);
                         }}
-                        className={`p-2 border rounded-xl transition-all cursor-pointer ${lead.easyadserver_sent
-                          ? 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100'
-                          : 'text-slate-500 bg-white border-slate-200 hover:text-emerald-600 hover:border-emerald-200 hover:bg-emerald-50/50'
-                          }`}
-                        title={lead.easyadserver_sent ? "Sent to EasyAdServer (Click to re-send)" : "Send to EasyAdServer (Option A)"}
+                        title="Maximize"
+                        aria-label="Maximize EasyAdServer modal"
+                        className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
                       >
-                        <Send className="w-3.5 h-3.5" />
+                        <Maximize2 className="w-3.5 h-3.5" />
                       </button>
-                    )}
-                    <button
-                      onClick={(e) => handleOpenLeadDetail(lead._id, e)}
-                      className="p-2 border border-slate-200 rounded-xl hover:bg-slate-50 text-slate-500 cursor-pointer"
-                      title="Open Lead Details"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEasyAdServerMinimized(false);
+                          setShowEasyAdServerModal(false);
+                          if (!activeEasJobId) {
+                            setEasyAdServerResult(null);
+                            setEasJobProgress(null);
+                            setSingleLeadTarget(null);
+                          }
+                        }}
+                        title={activeEasJobId ? 'Hide widget (job continues in background)' : 'Close'}
+                        aria-label="Close minimized EasyAdServer widget"
+                        className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {activeEasJobId && easJobProgress && (
+                    <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
+                        style={{
+                          width: `${easJobProgress.total_to_send > 0
+                            ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
+                            : 0}%`,
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* PAGINATION */}
+              <div className="flex flex-col sm:flex-row justify-between items-center px-5 py-3.5 bg-white border border-slate-200/70 rounded-2xl gap-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
+                <span className="text-xs font-medium text-slate-500">
+                  Showing <span className="font-bold text-slate-800">{total === 0 ? 0 : page * limit + 1}</span> to <span className="font-bold text-slate-800">{Math.min((page + 1) * limit, total)}</span> of <span className="font-bold text-slate-800">{total.toLocaleString()}</span> leads
+                </span>
+
+                <div className="flex items-center gap-1.5">
+                  {(() => {
+                    const scrollToTop = () => {
+                      const mainEl = document.querySelector('main');
+                      if (mainEl) {
+                        mainEl.scrollTo({ top: 0, behavior: 'smooth' });
+                      }
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    };
+                    return (
+                      <>
+                        <button
+                          disabled={page === 0}
+                          onClick={() => { setPage(p => Math.max(0, p - 1)); scrollToTop(); }}
+                          aria-label="Previous Page"
+                          className="w-8 h-8 flex items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all text-xs cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+
+                        {getPaginationPages(page, totalPages).map((item, idx) => {
+                          if (typeof item === 'string') {
+                            return (
+                              <span
+                                key={`ellipsis-${idx}`}
+                                className="w-8 h-8 flex items-center justify-center text-xs font-semibold text-slate-400 select-none"
+                              >
+                                ...
+                              </span>
+                            );
+                          }
+
+                          const pageNum = item;
+                          const isActive = pageNum === page;
+                          return (
+                            <button
+                              key={pageNum}
+                              onClick={() => { setPage(pageNum); scrollToTop(); }}
+                              aria-current={isActive ? 'page' : undefined}
+                              className={`w-8 h-8 rounded-full text-xs font-bold transition-all cursor-pointer ${isActive
+                                ? 'bg-blue-600 text-white shadow-xs'
+                                : 'bg-white border border-slate-200/80 text-slate-700 hover:bg-slate-50'
+                                }`}
+                            >
+                              {pageNum + 1}
+                            </button>
+                          );
+                        })}
+
+                        <button
+                          disabled={page >= totalPages - 1}
+                          onClick={() => { setPage(p => Math.min(totalPages - 1, p + 1)); scrollToTop(); }}
+                          aria-label="Next Page"
+                          className="w-8 h-8 flex items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all text-xs cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+                      </>
+                    );
+                  })()}
+                </div>
+
+                <div className="flex items-center gap-2 text-xs text-slate-500">
+                  <span>Show</span>
+                  <select
+                    value={limit}
+                    onChange={(e) => {
+                      setLimit(Number(e.target.value));
+                      setPage(0);
+                      const mainEl = document.querySelector('main');
+                      if (mainEl) mainEl.scrollTo({ top: 0, behavior: 'smooth' });
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 outline-none cursor-pointer"
+                  >
+                    <option value="10">10</option>
+                    <option value="25">25</option>
+                    <option value="50">50</option>
+                    <option value="100">100</option>
+                    <option value="500">500</option>
+                    <option value="1000">1000</option>
+                  </select>
+                  <span>per page</span>
+                </div>
+              </div>
+
+              {/* Admin Assign Leads Modal */}
+              {isAssignModalOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in">
+                  <div className="bg-white rounded-3xl border border-slate-200/80 shadow-2xl max-w-md w-full p-6 space-y-5 animate-in zoom-in-95">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
+                          <UserPlus className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <h3 className="text-base font-bold text-slate-900">Assign Selected Leads</h3>
+                          <p className="text-xs text-slate-500">
+                            Assigning <strong className="text-indigo-600 font-bold">{selectedIds.size}</strong> selected lead{selectedIds.size === 1 ? '' : 's'}.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsAssignModalOpen(false)}
+                        className="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="space-y-4">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-bold text-slate-700 block">
+                          Target User Account:
+                        </label>
+                        <select
+                          value={assignTargetUserId}
+                          onChange={(e) => {
+                            const selId = e.target.value;
+                            setAssignTargetUserId(selId);
+                            const found = (Array.isArray(assignableUsersData) ? assignableUsersData : []).find((u) => u && u.id === selId);
+                            setAssignTargetUserEmail(found ? found.email : '');
+                          }}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-slate-900 text-xs font-medium focus:outline-hidden focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 cursor-pointer"
+                        >
+                          <option value="">Unassign (Clear User Assignment)</option>
+                          {(Array.isArray(assignableUsersData) ? assignableUsersData : []).map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.full_name ? `${u.full_name} (${u.email})` : u.email} [{u.role}]
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-bold text-slate-700 block">
+                          Lead Visibility:
+                        </label>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setAssignTargetVisibility('visible')}
+                            className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${assignTargetVisibility === 'visible'
+                              ? 'bg-emerald-50 border-emerald-300 text-emerald-800 font-bold'
+                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                              }`}
+                          >
+                            <Eye className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Visible to User</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAssignTargetVisibility('hidden')}
+                            className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${assignTargetVisibility === 'hidden'
+                              ? 'bg-amber-50 border-amber-300 text-amber-800 font-bold'
+                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                              }`}
+                          >
+                            <EyeOff className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Hidden (Admin Only)</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => setIsAssignModalOpen(false)}
+                        className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          assignLeadsMutation.mutate({
+                            userId: assignTargetUserId || null,
+                            userEmail: assignTargetUserEmail || null,
+                            visibility: assignTargetVisibility,
+                          });
+                        }}
+                        disabled={assignLeadsMutation.isPending}
+                        className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs cursor-pointer disabled:opacity-50"
+                      >
+                        {assignLeadsMutation.isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        <span>Confirm Assignment</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Minimized Floating EasyAdServer Background Progress Bar */}
-      {isEasyAdServerMinimized && (showEasyAdServerModal || activeEasJobId || easJobProgress) && (
-        <div className="fixed bottom-5 right-5 z-50 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2.5 animate-in slide-in-from-bottom-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
-                {activeEasJobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-slate-900 truncate">
-                  {activeEasJobId
-                    ? 'Sending to EasyAdServer...'
-                    : easyAdServerResult
-                      ? 'EasyAdServer Dispatch Done'
-                      : 'Send to EasyAdServer'}
-                </p>
-                <p className="text-[11px] text-slate-500 truncate">
-                  {activeEasJobId && easJobProgress
-                    ? `${easJobProgress.processed_count || 0} / ${easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0} processed (${easJobProgress.successful_count || 0} sent)`
-                    : easyAdServerResult
-                      ? `${easyAdServerResult.successful_count || 0} sent, ${easyAdServerResult.failed_count || 0} failed`
-                      : 'Ready to dispatch'}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              {activeEasJobId && (
-                <button
-                  type="button"
-                  onClick={handleCancelEasJob}
-                  disabled={isCancellingEasJob}
-                  title="Cancel background dispatch"
-                  className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {isCancellingEasJob ? 'Stopping...' : 'Cancel'}
-                </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEasyAdServerMinimized(false);
-                  setShowEasyAdServerModal(true);
-                }}
-                title="Maximize"
-                aria-label="Maximize EasyAdServer modal"
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEasyAdServerMinimized(false);
-                  setShowEasyAdServerModal(false);
-                  if (!activeEasJobId) {
-                    setEasyAdServerResult(null);
-                    setEasJobProgress(null);
-                    setSingleLeadTarget(null);
-                  }
-                }}
-                title={activeEasJobId ? 'Hide widget (job continues in background)' : 'Close'}
-                aria-label="Close minimized EasyAdServer widget"
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-          {activeEasJobId && easJobProgress && (
-            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
-                style={{
-                  width: `${easJobProgress.total_to_send > 0
-                    ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
-                    : 0}%`,
-                }}
-              />
-            </div>
-          )}
-        </div>
-      )}
 
-      {/* PAGINATION */}
-      <div className="flex flex-col sm:flex-row justify-between items-center px-5 py-3.5 bg-white border border-slate-200/70 rounded-2xl gap-4 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
-        <span className="text-xs font-medium text-slate-500">
-          Showing <span className="font-bold text-slate-800">{total === 0 ? 0 : page * limit + 1}</span> to <span className="font-bold text-slate-800">{Math.min((page + 1) * limit, total)}</span> of <span className="font-bold text-slate-800">{total.toLocaleString()}</span> leads
-        </span>
-
-        <div className="flex items-center gap-1.5">
-          {(() => {
-            const scrollToTop = () => {
-              const mainEl = document.querySelector('main');
-              if (mainEl) {
-                mainEl.scrollTo({ top: 0, behavior: 'smooth' });
-              }
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            };
-            return (
-              <>
-                <button
-                  disabled={page === 0}
-                  onClick={() => { setPage(p => Math.max(0, p - 1)); scrollToTop(); }}
-                  aria-label="Previous Page"
-                  className="w-8 h-8 flex items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all text-xs cursor-pointer disabled:cursor-not-allowed"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-
-                {getPaginationPages(page, totalPages).map((item, idx) => {
-                  if (typeof item === 'string') {
-                    return (
-                      <span
-                        key={`ellipsis-${idx}`}
-                        className="w-8 h-8 flex items-center justify-center text-xs font-semibold text-slate-400 select-none"
+              {/* Minimized Floating EasyAdServer Background Progress Bar */}
+              {isEasyAdServerMinimized && (showEasyAdServerModal || activeEasJobId || easJobProgress) && (
+                <div className="fixed bottom-5 right-5 z-50 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2.5 animate-in slide-in-from-bottom-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
+                        {activeEasJobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 truncate">
+                          {activeEasJobId
+                            ? 'Sending to EasyAdServer...'
+                            : easyAdServerResult
+                              ? 'EasyAdServer Dispatch Done'
+                              : 'Send to EasyAdServer'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {activeEasJobId && easJobProgress
+                            ? `${easJobProgress.processed_count || 0} / ${easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0} processed (${easJobProgress.successful_count || 0} sent)`
+                            : easyAdServerResult
+                              ? `${easyAdServerResult.successful_count || 0} sent, ${easyAdServerResult.failed_count || 0} failed`
+                              : 'Ready to dispatch'}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {activeEasJobId && (
+                        <button
+                          type="button"
+                          onClick={handleCancelEasJob}
+                          disabled={isCancellingEasJob}
+                          title="Cancel background dispatch"
+                          className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {isCancellingEasJob ? 'Stopping...' : 'Cancel'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEasyAdServerMinimized(false);
+                          setShowEasyAdServerModal(true);
+                        }}
+                        title="Maximize"
+                        aria-label="Maximize EasyAdServer modal"
+                        className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
                       >
-                        ...
-                      </span>
-                    );
-                  }
-
-                  const pageNum = item;
-                  const isActive = pageNum === page;
-                  return (
-                    <button
-                      key={pageNum}
-                      onClick={() => { setPage(pageNum); scrollToTop(); }}
-                      aria-current={isActive ? 'page' : undefined}
-                      className={`w-8 h-8 rounded-full text-xs font-bold transition-all cursor-pointer ${isActive
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'bg-white border border-slate-200/80 text-slate-700 hover:bg-slate-50'
-                        }`}
-                    >
-                      {pageNum + 1}
-                    </button>
-                  );
-                })}
-
-                <button
-                  disabled={page >= totalPages - 1}
-                  onClick={() => { setPage(p => Math.min(totalPages - 1, p + 1)); scrollToTop(); }}
-                  aria-label="Next Page"
-                  className="w-8 h-8 flex items-center justify-center rounded-full border border-slate-200/80 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all text-xs cursor-pointer disabled:cursor-not-allowed"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </>
-            );
-          })()}
-        </div>
-
-        <div className="flex items-center gap-2 text-xs text-slate-500">
-          <span>Show</span>
-          <select
-            value={limit}
-            onChange={(e) => {
-              setLimit(Number(e.target.value));
-              setPage(0);
-              const mainEl = document.querySelector('main');
-              if (mainEl) mainEl.scrollTo({ top: 0, behavior: 'smooth' });
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            className="px-2 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 outline-none cursor-pointer"
-          >
-            <option value="10">10</option>
-            <option value="25">25</option>
-            <option value="50">50</option>
-            <option value="100">100</option>
-            <option value="500">500</option>
-            <option value="1000">1000</option>
-          </select>
-          <span>per page</span>
-        </div>
-      </div>
-
-      {/* Admin Assign Leads Modal */}
-      {isAssignModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white rounded-3xl border border-slate-200/80 shadow-2xl max-w-md w-full p-6 space-y-5 animate-in zoom-in-95">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
-                  <UserPlus className="w-5 h-5" />
+                        <Maximize2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEasyAdServerMinimized(false);
+                          setShowEasyAdServerModal(false);
+                          if (!activeEasJobId) {
+                            setEasyAdServerResult(null);
+                            setEasJobProgress(null);
+                            setSingleLeadTarget(null);
+                          }
+                        }}
+                        title={activeEasJobId ? 'Hide widget (job continues in background)' : 'Close'}
+                        aria-label="Close minimized EasyAdServer widget"
+                        className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {activeEasJobId && easJobProgress && (
+                    <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
+                        style={{
+                          width: `${easJobProgress.total_to_send > 0
+                            ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
+                            : 0}%`,
+                        }}
+                      />
+                    </div>
+                  )}
                 </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">Assign Selected Leads</h3>
-                  <p className="text-xs text-slate-500">
-                    Assigning <strong className="text-indigo-600 font-bold">{selectedIds.size}</strong> selected lead{selectedIds.size === 1 ? '' : 's'}.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsAssignModalOpen(false)}
-                className="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 block">
-                  Target User Account:
-                </label>
-                <select
-                  value={assignTargetUserId}
-                  onChange={(e) => {
-                    const selId = e.target.value;
-                    setAssignTargetUserId(selId);
-                    const found = (Array.isArray(assignableUsersData) ? assignableUsersData : []).find((u) => u && u.id === selId);
-                    setAssignTargetUserEmail(found ? found.email : '');
-                  }}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-slate-900 text-xs font-medium focus:outline-hidden focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 cursor-pointer"
-                >
-                  <option value="">Unassign (Clear User Assignment)</option>
-                  {(Array.isArray(assignableUsersData) ? assignableUsersData : []).map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.full_name ? `${u.full_name} (${u.email})` : u.email} [{u.role}]
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 block">
-                  Lead Visibility:
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setAssignTargetVisibility('visible')}
-                    className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${assignTargetVisibility === 'visible'
-                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800 font-bold'
-                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                      }`}
-                  >
-                    <Eye className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>Visible to User</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAssignTargetVisibility('hidden')}
-                    className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${assignTargetVisibility === 'hidden'
-                      ? 'bg-amber-50 border-amber-300 text-amber-800 font-bold'
-                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                      }`}
-                  >
-                    <EyeOff className="w-3.5 h-3.5 text-amber-600" />
-                    <span>Hidden (Admin Only)</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setIsAssignModalOpen(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  assignLeadsMutation.mutate({
-                    userId: assignTargetUserId || null,
-                    userEmail: assignTargetUserEmail || null,
-                    visibility: assignTargetVisibility,
-                  });
-                }}
-                disabled={assignLeadsMutation.isPending}
-                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs cursor-pointer disabled:opacity-50"
-              >
-                {assignLeadsMutation.isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>Confirm Assignment</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Minimized Floating EasyAdServer Background Progress Bar */}
-      {isEasyAdServerMinimized && (showEasyAdServerModal || activeEasJobId || easJobProgress) && (
-        <div className="fixed bottom-5 right-5 z-50 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2.5 animate-in slide-in-from-bottom-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
-                {activeEasJobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-slate-900 truncate">
-                  {activeEasJobId
-                    ? 'Sending to EasyAdServer...'
-                    : easyAdServerResult
-                      ? 'EasyAdServer Dispatch Done'
-                      : 'Send to EasyAdServer'}
-                </p>
-                <p className="text-[11px] text-slate-500 truncate">
-                  {activeEasJobId && easJobProgress
-                    ? `${easJobProgress.processed_count || 0} / ${easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0} processed (${easJobProgress.successful_count || 0} sent)`
-                    : easyAdServerResult
-                      ? `${easyAdServerResult.successful_count || 0} sent, ${easyAdServerResult.failed_count || 0} failed`
-                      : 'Ready to dispatch'}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              {activeEasJobId && (
-                <button
-                  type="button"
-                  onClick={handleCancelEasJob}
-                  disabled={isCancellingEasJob}
-                  title="Cancel background dispatch"
-                  className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {isCancellingEasJob ? 'Stopping...' : 'Cancel'}
-                </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEasyAdServerMinimized(false);
-                  setShowEasyAdServerModal(true);
-                }}
-                title="Maximize"
-                aria-label="Maximize EasyAdServer modal"
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEasyAdServerMinimized(false);
-                  setShowEasyAdServerModal(false);
-                  if (!activeEasJobId) {
-                    setEasyAdServerResult(null);
-                    setEasJobProgress(null);
-                    setSingleLeadTarget(null);
-                  }
-                }}
-                title={activeEasJobId ? 'Hide widget (job continues in background)' : 'Close'}
-                aria-label="Close minimized EasyAdServer widget"
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-          {activeEasJobId && easJobProgress && (
-            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
-                style={{
-                  width: `${easJobProgress.total_to_send > 0
-                    ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
-                    : 0}%`,
-                }}
-              />
-            </div>
-          )}
-        </div>
-      )}
 
-      {/* Export Mapping Modal */}
-      {exportModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-lg w-full p-6 space-y-5">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Export Column Mapping</h3>
-                <p className="text-xs text-slate-500">
-                  {selectedIds.size > 0
-                    ? `Exporting ${selectedIds.size} selected lead(s)`
-                    : 'Exporting all accessible leads (filtered by stage if active)'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setExportModalOpen(false)}
-                className="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+              {/* Export Mapping Modal */}
+              {exportModalOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+                  <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-lg w-full p-6 space-y-5">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                      <div>
+                        <h3 className="text-base font-bold text-slate-900">Export Column Mapping</h3>
+                        <p className="text-xs text-slate-500">
+                          {selectedIds.size > 0
+                            ? `Exporting ${selectedIds.size} selected lead(s)`
+                            : 'Exporting all accessible leads (filtered by stage if active)'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setExportModalOpen(false)}
+                        className="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
 
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-700">Format:</span>
-              <button
-                type="button"
-                onClick={() => setExportFormat('excel')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${exportFormat === 'excel' ? 'bg-blue-50 border-blue-300 text-blue-700' : 'bg-white border-slate-200 text-slate-600'}`}
-              >
-                Excel (.xlsx)
-              </button>
-              <button
-                type="button"
-                onClick={() => setExportFormat('csv')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${exportFormat === 'csv' ? 'bg-blue-50 border-blue-300 text-blue-700' : 'bg-white border-slate-200 text-slate-600'}`}
-              >
-                CSV (.csv)
-              </button>
-            </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-slate-700">Format:</span>
+                      <button
+                        type="button"
+                        onClick={() => setExportFormat('excel')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${exportFormat === 'excel' ? 'bg-blue-50 border-blue-300 text-blue-700' : 'bg-white border-slate-200 text-slate-600'}`}
+                      >
+                        Excel (.xlsx)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setExportFormat('csv')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${exportFormat === 'csv' ? 'bg-blue-50 border-blue-300 text-blue-700' : 'bg-white border-slate-200 text-slate-600'}`}
+                      >
+                        CSV (.csv)
+                      </button>
+                    </div>
 
-            <div className="grid grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
-              {[
-                ['name', 'Lead Name'],
-                ['category', 'Category'],
-                ['search_keyword', 'Search Keyword'],
-                ['lifecycle_status', 'Lifecycle Status'],
-                ['source', 'Source'],
-                ['collected_at', 'Collected Date'],
-                ['last_verified_at', 'Last Verified Date'],
-                ['phone', 'Primary Phone (IN First)'],
-                ['all_phones', 'All Phones'],
-                ['whatsapp_number', 'WhatsApp Number (IN First)'],
-                ['email', 'Primary Email'],
-                ['all_emails', 'All Emails'],
-                ['website', 'Website'],
-                ['social_links', 'Social Links'],
-                ['google_rating', 'Google Rating'],
-                ['review_count', 'Reviews Count'],
-                ['completeness_score', 'Completeness (%)'],
-                ['ai_score', 'AI Score'],
-                ['ai_status', 'AI Analysis Status'],
-                ['ai_summary', 'AI Executive Summary'],
-                ['next_action', 'Next Action'],
-                ['is_duplicate', 'Duplicate Flag'],
-                ['assigned_user_email', 'Assigned Owner'],
-                ['country', 'Country'],
-                ['state', 'State'],
-                ['district', 'District'],
-                ['city', 'City'],
-                ['area', 'Area'],
-                ['address', 'Address'],
-                ['google_maps_url', 'Google Maps URL'],
-              ].map(([key, label]) => {
-                const checked = exportColumns.includes(key);
-                return (
-                  <label key={key} className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-100 hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => {
-                        setExportColumns((prev) =>
-                          prev.includes(key) ? prev.filter((c) => c !== key) : [...prev, key]
+                    <div className="grid grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
+                      {[
+                        ['name', 'Lead Name'],
+                        ['category', 'Category'],
+                        ['search_keyword', 'Search Keyword'],
+                        ['lifecycle_status', 'Lifecycle Status'],
+                        ['source', 'Source'],
+                        ['collected_at', 'Collected Date'],
+                        ['last_verified_at', 'Last Verified Date'],
+                        ['phone', 'Primary Phone (IN First)'],
+                        ['all_phones', 'All Phones'],
+                        ['whatsapp_number', 'WhatsApp Number (IN First)'],
+                        ['email', 'Primary Email'],
+                        ['all_emails', 'All Emails'],
+                        ['website', 'Website'],
+                        ['social_links', 'Social Links'],
+                        ['google_rating', 'Google Rating'],
+                        ['review_count', 'Reviews Count'],
+                        ['completeness_score', 'Completeness (%)'],
+                        ['ai_score', 'AI Score'],
+                        ['ai_status', 'AI Analysis Status'],
+                        ['ai_summary', 'AI Executive Summary'],
+                        ['next_action', 'Next Action'],
+                        ['is_duplicate', 'Duplicate Flag'],
+                        ['assigned_user_email', 'Assigned Owner'],
+                        ['country', 'Country'],
+                        ['state', 'State'],
+                        ['district', 'District'],
+                        ['city', 'City'],
+                        ['area', 'Area'],
+                        ['address', 'Address'],
+                        ['google_maps_url', 'Google Maps URL'],
+                      ].map(([key, label]) => {
+                        const checked = exportColumns.includes(key);
+                        return (
+                          <label key={key} className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-100 hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                setExportColumns((prev) =>
+                                  prev.includes(key) ? prev.filter((c) => c !== key) : [...prev, key]
+                                );
+                              }}
+                              className="rounded border-slate-300 text-blue-600"
+                            />
+                            <span>{label}</span>
+                          </label>
                         );
-                      }}
-                      className="rounded border-slate-300 text-blue-600"
-                    />
-                    <span>{label}</span>
-                  </label>
-                );
-              })}
-            </div>
+                      })}
+                    </div>
 
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setExportModalOpen(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={exportColumns.length === 0}
-                onClick={() => {
-                  handleExport(exportFormat, exportColumns);
-                  setExportModalOpen(false);
-                }}
-                className="px-5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer disabled:opacity-50"
-              >
-                Download {exportFormat.toUpperCase()} ({exportColumns.length} cols)
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Minimized Floating EasyAdServer Background Progress Bar */}
-      {isEasyAdServerMinimized && (showEasyAdServerModal || activeEasJobId || easJobProgress) && (
-        <div className="fixed bottom-5 right-5 z-50 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2.5 animate-in slide-in-from-bottom-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
-                {activeEasJobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-slate-900 truncate">
-                  {activeEasJobId
-                    ? 'Sending to EasyAdServer...'
-                    : easyAdServerResult
-                      ? 'EasyAdServer Dispatch Done'
-                      : 'Send to EasyAdServer'}
-                </p>
-                <p className="text-[11px] text-slate-500 truncate">
-                  {activeEasJobId && easJobProgress
-                    ? `${easJobProgress.processed_count || 0} / ${easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0} processed (${easJobProgress.successful_count || 0} sent)`
-                    : easyAdServerResult
-                      ? `${easyAdServerResult.successful_count || 0} sent, ${easyAdServerResult.failed_count || 0} failed`
-                      : 'Ready to dispatch'}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              {activeEasJobId && (
-                <button
-                  type="button"
-                  onClick={handleCancelEasJob}
-                  disabled={isCancellingEasJob}
-                  title="Cancel background dispatch"
-                  className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {isCancellingEasJob ? 'Stopping...' : 'Cancel'}
-                </button>
+                    <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => setExportModalOpen(false)}
+                        className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={exportColumns.length === 0}
+                        onClick={() => {
+                          handleExport(exportFormat, exportColumns);
+                          setExportModalOpen(false);
+                        }}
+                        className="px-5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer disabled:opacity-50"
+                      >
+                        Download {exportFormat.toUpperCase()} ({exportColumns.length} cols)
+                      </button>
+                    </div>
+                  </div>
+                </div>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEasyAdServerMinimized(false);
-                  setShowEasyAdServerModal(true);
-                }}
-                title="Maximize"
-                aria-label="Maximize EasyAdServer modal"
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEasyAdServerMinimized(false);
-                  setShowEasyAdServerModal(false);
-                  if (!activeEasJobId) {
-                    setEasyAdServerResult(null);
-                    setEasJobProgress(null);
-                    setSingleLeadTarget(null);
-                  }
-                }}
-                title={activeEasJobId ? 'Hide widget (job continues in background)' : 'Close'}
-                aria-label="Close minimized EasyAdServer widget"
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-          {activeEasJobId && easJobProgress && (
-            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
-                style={{
-                  width: `${easJobProgress.total_to_send > 0
-                    ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
-                    : 0}%`,
-                }}
-              />
-            </div>
-          )}
-        </div>
-      )}
 
-      {/* BULK ACTION CONFIRMATION MODAL */}
-      {bulkConfirmDialog && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="bulk-confirm-title"
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 id="bulk-confirm-title" className="text-base font-bold text-slate-900">
-                  {bulkConfirmDialog.type === 'delete'
-                    ? `Delete ${selectedIds.size} Selected Lead${selectedIds.size === 1 ? '' : 's'}?`
-                    : `Update Stage to "${bulkConfirmDialog.lifecycleStatus}"?`}
-                </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  {bulkConfirmDialog.type === 'delete'
-                    ? 'This will permanently remove the selected business records from your workspace. This action cannot be undone.'
-                    : `This will update the lifecycle status of ${selectedIds.size} selected lead${selectedIds.size === 1 ? '' : 's'} to "${bulkConfirmDialog.lifecycleStatus}".`}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setBulkConfirmDialog(null)}
-                aria-label="Close confirmation dialog"
-                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+              {/* Minimized Floating EasyAdServer Background Progress Bar */}
+              {isEasyAdServerMinimized && (showEasyAdServerModal || activeEasJobId || easJobProgress) && (
+                <div className="fixed bottom-5 right-5 z-50 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2.5 animate-in slide-in-from-bottom-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
+                        {activeEasJobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 truncate">
+                          {activeEasJobId
+                            ? 'Sending to EasyAdServer...'
+                            : easyAdServerResult
+                              ? 'EasyAdServer Dispatch Done'
+                              : 'Send to EasyAdServer'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {activeEasJobId && easJobProgress
+                            ? `${easJobProgress.processed_count || 0} / ${easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0} processed (${easJobProgress.successful_count || 0} sent)`
+                            : easyAdServerResult
+                              ? `${easyAdServerResult.successful_count || 0} sent, ${easyAdServerResult.failed_count || 0} failed`
+                              : 'Ready to dispatch'}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {activeEasJobId && (
+                        <button
+                          type="button"
+                          onClick={handleCancelEasJob}
+                          disabled={isCancellingEasJob}
+                          title="Cancel background dispatch"
+                          className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {isCancellingEasJob ? 'Stopping...' : 'Cancel'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEasyAdServerMinimized(false);
+                          setShowEasyAdServerModal(true);
+                        }}
+                        title="Maximize"
+                        aria-label="Maximize EasyAdServer modal"
+                        className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
+                      >
+                        <Maximize2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEasyAdServerMinimized(false);
+                          setShowEasyAdServerModal(false);
+                          if (!activeEasJobId) {
+                            setEasyAdServerResult(null);
+                            setEasJobProgress(null);
+                            setSingleLeadTarget(null);
+                          }
+                        }}
+                        title={activeEasJobId ? 'Hide widget (job continues in background)' : 'Close'}
+                        aria-label="Close minimized EasyAdServer widget"
+                        className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {activeEasJobId && easJobProgress && (
+                    <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
+                        style={{
+                          width: `${easJobProgress.total_to_send > 0
+                            ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
+                            : 0}%`,
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setBulkConfirmDialog(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
-              >
-                Cancel
-              </button>
-              {bulkConfirmDialog.type === 'delete' ? (
-                <button
-                  type="button"
-                  disabled={bulkDeleteMutation.isPending}
-                  onClick={() => bulkDeleteMutation.mutate()}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer disabled:opacity-50"
+              {/* BULK ACTION CONFIRMATION MODAL */}
+              {bulkConfirmDialog && (
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="bulk-confirm-title"
+                  className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4"
                 >
-                  {bulkDeleteMutation.isPending ? 'Deleting...' : `Delete ${selectedIds.size} Lead${selectedIds.size === 1 ? '' : 's'}`}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={bulkLifecycleMutation.isPending}
-                  onClick={() =>
-                    bulkLifecycleMutation.mutate({
-                      lifecycle_status: bulkConfirmDialog.lifecycleStatus || 'discovered',
-                      verify_now: bulkConfirmDialog.verifyNow,
-                    })
-                  }
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer disabled:opacity-50 capitalize"
-                >
-                  {bulkLifecycleMutation.isPending ? 'Updating...' : `Confirm ${bulkConfirmDialog.lifecycleStatus}`}
-                </button>
+                  <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h3 id="bulk-confirm-title" className="text-base font-bold text-slate-900">
+                          {bulkConfirmDialog.type === 'delete'
+                            ? `Delete ${selectedIds.size} Selected Lead${selectedIds.size === 1 ? '' : 's'}?`
+                            : `Update Stage to "${bulkConfirmDialog.lifecycleStatus}"?`}
+                        </h3>
+                        <p className="text-xs text-slate-500 mt-1">
+                          {bulkConfirmDialog.type === 'delete'
+                            ? 'This will permanently remove the selected business records from your workspace. This action cannot be undone.'
+                            : `This will update the lifecycle status of ${selectedIds.size} selected lead${selectedIds.size === 1 ? '' : 's'} to "${bulkConfirmDialog.lifecycleStatus}".`}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setBulkConfirmDialog(null)}
+                        aria-label="Close confirmation dialog"
+                        className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => setBulkConfirmDialog(null)}
+                        className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      {bulkConfirmDialog.type === 'delete' ? (
+                        <button
+                          type="button"
+                          disabled={bulkDeleteMutation.isPending}
+                          onClick={() => bulkDeleteMutation.mutate()}
+                          className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer disabled:opacity-50"
+                        >
+                          {bulkDeleteMutation.isPending ? 'Deleting...' : `Delete ${selectedIds.size} Lead${selectedIds.size === 1 ? '' : 's'}`}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={bulkLifecycleMutation.isPending}
+                          onClick={() =>
+                            bulkLifecycleMutation.mutate({
+                              lifecycle_status: bulkConfirmDialog.lifecycleStatus || 'discovered',
+                              verify_now: bulkConfirmDialog.verifyNow,
+                            })
+                          }
+                          className="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer disabled:opacity-50 capitalize"
+                        >
+                          {bulkLifecycleMutation.isPending ? 'Updating...' : `Confirm ${bulkConfirmDialog.lifecycleStatus}`}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Minimized Floating EasyAdServer Background Progress Bar */}
+              {isEasyAdServerMinimized && (showEasyAdServerModal || activeEasJobId || easJobProgress) && (
+                <div className="fixed bottom-5 right-5 z-50 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2.5 animate-in slide-in-from-bottom-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
+                        {activeEasJobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 truncate">
+                          {activeEasJobId
+                            ? 'Sending to EasyAdServer...'
+                            : easyAdServerResult
+                              ? 'EasyAdServer Dispatch Done'
+                              : 'Send to EasyAdServer'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {activeEasJobId && easJobProgress
+                            ? `${easJobProgress.processed_count || 0} / ${easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0} processed (${easJobProgress.successful_count || 0} sent)`
+                            : easyAdServerResult
+                              ? `${easyAdServerResult.successful_count || 0} sent, ${easyAdServerResult.failed_count || 0} failed`
+                              : 'Ready to dispatch'}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {activeEasJobId && (
+                        <button
+                          type="button"
+                          onClick={handleCancelEasJob}
+                          disabled={isCancellingEasJob}
+                          title="Cancel background dispatch"
+                          className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {isCancellingEasJob ? 'Stopping...' : 'Cancel'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEasyAdServerMinimized(false);
+                          setShowEasyAdServerModal(true);
+                        }}
+                        title="Maximize"
+                        aria-label="Maximize EasyAdServer modal"
+                        className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
+                      >
+                        <Maximize2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEasyAdServerMinimized(false);
+                          setShowEasyAdServerModal(false);
+                          if (!activeEasJobId) {
+                            setEasyAdServerResult(null);
+                            setEasJobProgress(null);
+                            setSingleLeadTarget(null);
+                          }
+                        }}
+                        title={activeEasJobId ? 'Hide widget (job continues in background)' : 'Close'}
+                        aria-label="Close minimized EasyAdServer widget"
+                        className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {activeEasJobId && easJobProgress && (
+                    <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
+                        style={{
+                          width: `${easJobProgress.total_to_send > 0
+                            ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
+                            : 0}%`,
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
               )}
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Minimized Floating EasyAdServer Background Progress Bar */}
-      {isEasyAdServerMinimized && (showEasyAdServerModal || activeEasJobId || easJobProgress) && (
-        <div className="fixed bottom-5 right-5 z-50 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl p-3.5 space-y-2.5 animate-in slide-in-from-bottom-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
-                {activeEasJobId ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-slate-900 truncate">
-                  {activeEasJobId
-                    ? 'Sending to EasyAdServer...'
-                    : easyAdServerResult
-                      ? 'EasyAdServer Dispatch Done'
-                      : 'Send to EasyAdServer'}
-                </p>
-                <p className="text-[11px] text-slate-500 truncate">
-                  {activeEasJobId && easJobProgress
-                    ? `${easJobProgress.processed_count || 0} / ${easJobProgress.total_to_send ?? easJobProgress.total_requested ?? 0} processed (${easJobProgress.successful_count || 0} sent)`
-                    : easyAdServerResult
-                      ? `${easyAdServerResult.successful_count || 0} sent, ${easyAdServerResult.failed_count || 0} failed`
-                      : 'Ready to dispatch'}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              {activeEasJobId && (
-                <button
-                  type="button"
-                  onClick={handleCancelEasJob}
-                  disabled={isCancellingEasJob}
-                  title="Cancel background dispatch"
-                  className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {isCancellingEasJob ? 'Stopping...' : 'Cancel'}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEasyAdServerMinimized(false);
-                  setShowEasyAdServerModal(true);
-                }}
-                title="Maximize"
-                aria-label="Maximize EasyAdServer modal"
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-700 transition-colors cursor-pointer"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsEasyAdServerMinimized(false);
-                  setShowEasyAdServerModal(false);
-                  if (!activeEasJobId) {
-                    setEasyAdServerResult(null);
-                    setEasJobProgress(null);
-                    setSingleLeadTarget(null);
-                  }
-                }}
-                title={activeEasJobId ? 'Hide widget (job continues in background)' : 'Close'}
-                aria-label="Close minimized EasyAdServer widget"
-                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-          {activeEasJobId && easJobProgress && (
-            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-300"
-                style={{
-                  width: `${easJobProgress.total_to_send > 0
-                    ? Math.min(100, Math.round(((easJobProgress.processed_count || 0) / easJobProgress.total_to_send) * 100))
-                    : 0}%`,
-                }}
-              />
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
+            );
 }
 
-export default function LeadsPage() {
+            export default function LeadsPage() {
   return (
-    <Suspense fallback={<div className="w-full py-12 flex items-center justify-center text-sm text-slate-400">Loading leads...</div>}>
-      <LeadsPageContent />
-    </Suspense>
-  );
+            <Suspense fallback={<div className="w-full py-12 flex items-center justify-center text-sm text-slate-400">Loading leads...</div>}>
+              <LeadsPageContent />
+            </Suspense>
+            );
 }

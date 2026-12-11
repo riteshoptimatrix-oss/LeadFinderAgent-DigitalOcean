@@ -8,6 +8,7 @@ import { useAuthStore } from '@/src/features/auth/store';
 import { isWorkspaceAdminRole } from '@/src/components/admin/userMeta';
 import { Loader2, Activity, Database, Server, AlertCircle, CheckCircle2, Clock, RotateCcw } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
+import { PageHeader } from '@/src/components/common/PageHeader';
 
 export default function SystemHealthPage() {
   const router = useRouter();
@@ -61,13 +62,14 @@ export default function SystemHealthPage() {
 
   return (
     <div className="space-y-6 pb-12">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight text-[#111827] flex items-center gap-3">
-          <Activity className="w-8 h-8 text-blue-500" />
-          System Health
-        </h1>
-        <p className="text-[#6B7280] mt-1">Monitor background workers, database connectivity, and job queues.</p>
-      </div>
+      <PageHeader
+        breadcrumbs={[
+          { label: 'Admin', href: '#' },
+          { label: 'System Health' },
+        ]}
+        title="System Health"
+        description="Monitor background workers, database connectivity, and job queues."
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Database Status */}

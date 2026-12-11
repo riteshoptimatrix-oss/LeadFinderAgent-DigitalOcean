@@ -120,11 +120,7 @@ export default function CronOverview({
                 style={{ width: `${totalProgressPercent}%` }}
               />
             </div>
-            <p className="text-[11px] text-slate-500">
-              Auto: <strong className="text-slate-700">{todayCollected}</strong>
-              {' · '}
-              Manual: <strong className="text-slate-700">{todayManualLeads ?? 0}</strong>
-            </p>
+
           </div>
         </div>
 

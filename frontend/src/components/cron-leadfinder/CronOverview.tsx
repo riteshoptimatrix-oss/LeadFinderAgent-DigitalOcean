@@ -208,48 +208,6 @@ export default function CronOverview({
         </div>
       </div>
 
-      {/* Row 2: Daily Lead Target Progress */}
-      <div className="bg-white border border-slate-200/80 rounded-xl p-4 shadow-[0_2px_12px_rgba(15,23,42,0.02)] space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-xs font-bold text-slate-900">
-              Daily Lead Target Progress
-            </h3>
-            <p className="text-[11.5px] text-slate-500 mt-0.5">
-              <span className="font-semibold text-slate-800">
-                {clampedCollected} / {dailyLimit}
-              </span>{' '}
-              Leads Generated ·{' '}
-              <span className="font-semibold text-blue-600">{progressPercent}%</span>{' '}
-              Target Completed ·{' '}
-              <span className="font-semibold text-slate-700">{remaining}</span> remaining
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Link
-              href="/dashboard/search"
-              className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 transition-colors"
-            >
-              Search Campaigns
-            </Link>
-            <Link
-              href="/dashboard/search/history"
-              className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 transition-colors"
-            >
-              Search History
-            </Link>
-          </div>
-        </div>
-
-        <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-          <div
-            className="h-full rounded-full bg-blue-600 transition-all duration-300"
-            style={{ width: `${progressPercent}%` }}
-          />
-        </div>
-      </div>
-
       {/* Row 3: How Auto LeadFinder Works */}
       <div className="bg-white border border-slate-200/80 rounded-xl p-4 shadow-[0_2px_12px_rgba(15,23,42,0.02)] space-y-3">
         <div className="flex items-center justify-between">

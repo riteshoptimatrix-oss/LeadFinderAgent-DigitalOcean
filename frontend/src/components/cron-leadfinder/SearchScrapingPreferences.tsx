@@ -13,10 +13,14 @@ import {
   TrendingUp,
   Building2,
   RotateCcw,
+  Send,
+  Sparkles,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/src/lib/utils';
 import SearchableSelect from './SearchableSelect';
+
+export type EasyAdServerSendMode = 'after_scrape_and_ai' | 'custom_time';
 
 export interface CronScrapingConfig {
   countryCode: string;
@@ -30,6 +34,10 @@ export interface CronScrapingConfig {
   period: 'AM' | 'PM';
   timezone: string;
   selectedAreas?: string[] | null;
+  easyAdServerSendMode?: EasyAdServerSendMode;
+  easyAdServerHour?: string;
+  easyAdServerMinute?: string;
+  easyAdServerPeriod?: 'AM' | 'PM';
 }
 
 export const DEFAULT_CRON_CONFIG: CronScrapingConfig = {
@@ -44,6 +52,10 @@ export const DEFAULT_CRON_CONFIG: CronScrapingConfig = {
   period: 'AM',
   timezone: 'Asia/Kolkata (IST)',
   selectedAreas: null,
+  easyAdServerSendMode: 'after_scrape_and_ai',
+  easyAdServerHour: '09',
+  easyAdServerMinute: '00',
+  easyAdServerPeriod: 'AM',
 };
 
 export const EMPTY_CRON_CONFIG: CronScrapingConfig = {
@@ -58,6 +70,10 @@ export const EMPTY_CRON_CONFIG: CronScrapingConfig = {
   period: 'AM',
   timezone: 'Asia/Kolkata (IST)',
   selectedAreas: null,
+  easyAdServerSendMode: 'after_scrape_and_ai',
+  easyAdServerHour: '09',
+  easyAdServerMinute: '00',
+  easyAdServerPeriod: 'AM',
 };
 
 const TARGET_CAP_OPTIONS = [
@@ -349,7 +365,7 @@ export default function SearchScrapingPreferences({
 
       {/* Saved Summary View vs Edit Form */}
       {!isEditing ? (
-        <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
           {/* Card 1: Target Location */}
           <div className="border border-slate-200/80 rounded-xl p-3.5 bg-slate-50/30 space-y-1.5">
             <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-slate-400 tracking-wider uppercase">
@@ -399,11 +415,29 @@ export default function SearchScrapingPreferences({
             </p>
             <p className="text-[11px] text-slate-500">Runs daily in background</p>
           </div>
+
+          {/* Card 5: EasyAdServer Sync */}
+          <div className="border border-slate-200/80 rounded-xl p-3.5 bg-slate-50/30 space-y-1.5">
+            <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-slate-400 tracking-wider uppercase">
+              <Send className="w-3.5 h-3.5 text-blue-500" />
+              <span>EasyAdServer Sync</span>
+            </div>
+            <p className="text-sm font-bold text-slate-900 truncate">
+              {(config.easyAdServerSendMode ?? 'after_scrape_and_ai') === 'custom_time'
+                ? `${config.easyAdServerHour || '09'}:${config.easyAdServerMinute || '00'} ${config.easyAdServerPeriod || 'AM'} ${savedTzAbbr}`
+                : 'Auto (Scrape + AI)'}
+            </p>
+            <p className="text-[11px] text-slate-500 truncate">
+              {(config.easyAdServerSendMode ?? 'after_scrape_and_ai') === 'custom_time'
+                ? 'Daily custom send time'
+                : 'After scraping & Bulk AI finish'}
+            </p>
+          </div>
         </div>
       ) : (
         <>
-          {/* 3-Column Minimal Grid */}
-          <div className="p-4 grid grid-cols-1 lg:grid-cols-3 gap-3.5">
+          {/* 4-Column Responsive Grid */}
+          <div className="p-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
         {/* 1. Location */}
         <div className="border border-slate-200/70 rounded-xl p-4 flex flex-col justify-between gap-3 bg-slate-50/30">
           <div className="space-y-2.5">
@@ -735,6 +769,215 @@ export default function SearchScrapingPreferences({
             </span>
           </div>
         </div>
+
+        {/* 4. EasyAdServer Sync */}
+        {(() => {
+          const sendMode: EasyAdServerSendMode =
+            draft.easyAdServerSendMode ?? 'after_scrape_and_ai';
+          const easHour = draft.easyAdServerHour || '09';
+          const easMinute = draft.easyAdServerMinute || '00';
+          const easPeriod = draft.easyAdServerPeriod || 'AM';
+
+          return (
+            <div className="border border-slate-200/70 rounded-xl p-4 flex flex-col justify-between gap-3 bg-slate-50/30">
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2 pb-1">
+                  <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+                    4
+                  </span>
+                  <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
+                    EasyAdServer Sync
+                  </h4>
+                </div>
+
+                <div className="space-y-2">
+                  {/* Option 1: Automatic Send after scraping + Bulk AI */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        easyAdServerSendMode: 'after_scrape_and_ai',
+                      }))
+                    }
+                    className={cn(
+                      'w-full text-left p-2.5 rounded-xl border transition-all cursor-pointer flex items-start gap-2.5',
+                      sendMode === 'after_scrape_and_ai'
+                        ? 'bg-blue-50/80 border-blue-300 ring-1 ring-blue-500/20'
+                        : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/60'
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0',
+                        sendMode === 'after_scrape_and_ai'
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-300 bg-white'
+                      )}
+                    >
+                      {sendMode === 'after_scrape_and_ai' && (
+                        <Check className="w-2.5 h-2.5 stroke-[3]" />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+                        <Sparkles className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                        <span>Automatic Send</span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                        Send automatically after all leads are scraped + Bulk AI analysis
+                      </p>
+                    </div>
+                  </button>
+
+                  {/* Option 2: Custom Time */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        easyAdServerSendMode: 'custom_time',
+                        easyAdServerHour: prev.easyAdServerHour || '09',
+                        easyAdServerMinute: prev.easyAdServerMinute || '00',
+                        easyAdServerPeriod: prev.easyAdServerPeriod || 'AM',
+                      }))
+                    }
+                    className={cn(
+                      'w-full text-left p-2.5 rounded-xl border transition-all cursor-pointer flex items-start gap-2.5',
+                      sendMode === 'custom_time'
+                        ? 'bg-blue-50/80 border-blue-300 ring-1 ring-blue-500/20'
+                        : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/60'
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0',
+                        sendMode === 'custom_time'
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-300 bg-white'
+                      )}
+                    >
+                      {sendMode === 'custom_time' && (
+                        <Check className="w-2.5 h-2.5 stroke-[3]" />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+                        <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                        <span>Custom Time</span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                        Choose a daily time to send leads to EasyAdServer
+                      </p>
+                    </div>
+                  </button>
+                </div>
+
+                {/* Custom Time Picker */}
+                {sendMode === 'custom_time' && (
+                  <div className="pt-1 space-y-1.5">
+                    <label className="text-[11px] font-semibold text-slate-600">
+                      Daily EasyAdServer Send Time
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <div className="flex-1 min-w-0">
+                        <SearchableSelect
+                          searchable={false}
+                          options={hourOptions}
+                          value={easHour}
+                          onChange={(val) =>
+                            setDraft((prev) => ({ ...prev, easyAdServerHour: val }))
+                          }
+                        />
+                      </div>
+                      <span className="text-xs font-bold text-slate-400">:</span>
+                      <div className="flex-1 min-w-0">
+                        <SearchableSelect
+                          searchable={false}
+                          options={minuteOptions}
+                          value={easMinute}
+                          onChange={(val) =>
+                            setDraft((prev) => ({ ...prev, easyAdServerMinute: val }))
+                          }
+                        />
+                      </div>
+
+                      <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shrink-0">
+                        {(['AM', 'PM'] as const).map((p) => {
+                          const active = easPeriod === p;
+                          return (
+                            <button
+                              key={p}
+                              type="button"
+                              onClick={() =>
+                                setDraft((prev) => ({ ...prev, easyAdServerPeriod: p }))
+                              }
+                              className={cn(
+                                'px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer',
+                                active
+                                  ? 'bg-blue-600 text-white'
+                                  : 'text-slate-500 hover:text-slate-800'
+                              )}
+                            >
+                              {p}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {TIME_PRESETS.map((preset) => {
+                        const isActive =
+                          easHour === preset.hour &&
+                          easMinute === preset.minute &&
+                          easPeriod === preset.period;
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() =>
+                              setDraft((prev) => ({
+                                ...prev,
+                                easyAdServerHour: preset.hour,
+                                easyAdServerMinute: preset.minute,
+                                easyAdServerPeriod: preset.period,
+                              }))
+                            }
+                            className={cn(
+                              'px-2 py-0.5 rounded-md border text-[10.5px] font-medium transition-colors cursor-pointer',
+                              isActive
+                                ? 'bg-blue-50 border-blue-300 text-blue-700 font-semibold'
+                                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                            )}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="px-3 py-2 rounded-lg bg-slate-100/80 border border-slate-200/70 flex items-center gap-1.5 text-[11.5px] font-medium text-slate-600">
+                <Send className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                <span className="truncate">
+                  {sendMode === 'custom_time' ? (
+                    <>
+                      Sends daily at{' '}
+                      <strong className="text-slate-800">
+                        {easHour}:{easMinute} {easPeriod}
+                      </strong>
+                    </>
+                  ) : (
+                    'Sends after scraping + Bulk AI'
+                  )}
+                </span>
+              </div>
+            </div>
+          );
+        })()}
           </div>
 
           {/* Compact Footer */}

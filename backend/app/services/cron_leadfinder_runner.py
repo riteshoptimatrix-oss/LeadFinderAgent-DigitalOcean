@@ -275,12 +275,36 @@ async def sync_cron_leadfinder_schedules(scheduler: Any) -> int:
     return count
 
 
+def _finalize_running_area_results(
+    area_results: List[Dict[str, Any]],
+    terminal_status: str,
+    ended_at: datetime,
+) -> List[Dict[str, Any]]:
+    """Ensure no area_results entry remains in RUNNING state once a run ends."""
+    ended_iso = ended_at.isoformat()
+    for item in area_results:
+        if item.get("status") == "RUNNING":
+            item["status"] = terminal_status
+            if not item.get("completed_at"):
+                item["completed_at"] = ended_iso
+            if item.get("started_at") and not item.get("duration_seconds"):
+                try:
+                    st_dt = datetime.fromisoformat(str(item["started_at"]))
+                    if st_dt.tzinfo is None:
+                        st_dt = st_dt.replace(tzinfo=timezone.utc)
+                    item["duration_seconds"] = max(0, int((ended_at - st_dt).total_seconds()))
+                except Exception:
+                    pass
+    return area_results
+
+
 async def recover_stale_cron_runs() -> None:
-    """Mark any leftover RUNNING runs as STOPPED after an unexpected server restart."""
+    """Mark any leftover RUNNING runs and their RUNNING areas as STOPPED after a server restart."""
     db = _raw_db()
     if db is None:
         return
     now_utc = datetime.now(timezone.utc)
+    now_iso = now_utc.isoformat()
     await db["cron_leadfinder_runs"].update_many(
         {"status": "RUNNING"},
         {"$set": {
@@ -288,7 +312,19 @@ async def recover_stale_cron_runs() -> None:
             "error": "Interrupted by server restart",
             "completed_at": now_utc,
             "updated_at": now_utc,
+            "area_results.$[runningArea].status": "STOPPED",
+            "area_results.$[runningArea].completed_at": now_iso,
         }},
+        array_filters=[{"runningArea.status": "RUNNING"}],
+    )
+    await db["cron_leadfinder_runs"].update_many(
+        {"status": {"$ne": "RUNNING"}, "area_results.status": "RUNNING"},
+        {"$set": {
+            "updated_at": now_utc,
+            "area_results.$[runningArea].status": "STOPPED",
+            "area_results.$[runningArea].completed_at": now_iso,
+        }},
+        array_filters=[{"runningArea.status": "RUNNING"}],
     )
 
 
@@ -352,7 +388,14 @@ async def stop_user_auto_leadfinder(user_id: str) -> Dict[str, Any]:
         now_utc = datetime.now(timezone.utc)
         await db["cron_leadfinder_runs"].update_many(
             {"user_id": uid, "status": "RUNNING"},
-            {"$set": {"status": "STOPPED", "completed_at": now_utc, "updated_at": now_utc}},
+            {"$set": {
+                "status": "STOPPED",
+                "completed_at": now_utc,
+                "updated_at": now_utc,
+                "area_results.$[runningArea].status": "STOPPED",
+                "area_results.$[runningArea].completed_at": now_utc.isoformat(),
+            }},
+            array_filters=[{"runningArea.status": "RUNNING"}],
         )
 
     return {"status": "stopped", "message": "Auto LeadFinder stop requested."}
@@ -583,7 +626,10 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
             area_results[idx]["duration_seconds"] = int((area_ended_at - area_started_at).total_seconds())
 
             if area_results[idx]["status"] == "RUNNING":
-                if area_timed_out:
+                if stop_event.is_set():
+                    area_results[idx]["status"] = "STOPPED"
+                    final_status = "STOPPED"
+                elif area_timed_out:
                     area_results[idx]["status"] = "COMPLETED"
                 elif area_saved_total == 0:
                     area_results[idx]["status"] = "EXHAUSTED"
@@ -639,6 +685,11 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
         _active_run_tasks.pop(uid, None)
 
         end_utc = datetime.now(timezone.utc)
+        _finalize_running_area_results(
+            area_results,
+            "FAILED" if final_status == "FAILED" else "STOPPED",
+            end_utc,
+        )
         await db["cron_leadfinder_runs"].update_one(
             {"run_id": run_id},
             {"$set": {

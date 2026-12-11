@@ -1,8 +1,11 @@
 import asyncio
 
+from datetime import datetime, timezone
+
 from app.services.cron_leadfinder_runner import (
     AREA_MAX_DURATION_SECONDS,
     _build_ordered_areas,
+    _finalize_running_area_results,
     compute_area_quota,
     normalize_keywords,
     parse_iana_timezone,
@@ -42,3 +45,18 @@ def test_build_ordered_areas_selection_and_rotation():
     cfg = {"selected_areas": ["Area B", "Area C", "Area D"], "area_cursor_index": 1, "exhausted_areas": ["Area C"]}
     ordered = asyncio.run(_build_ordered_areas(cfg, stored))
     assert ordered == ["Area D", "Area B", "Area C"]
+
+
+def test_finalize_running_area_results_marks_running_as_terminal():
+    ended = datetime(2026, 12, 10, 13, 30, 0, tzinfo=timezone.utc)
+    areas = [
+        {"area": "Pankore Naka", "status": "COMPLETED", "completed_at": "2026-12-10T13:10:00+00:00"},
+        {"area": "Teen Darwaja", "status": "RUNNING", "started_at": "2026-12-10T13:20:00+00:00", "completed_at": None, "duration_seconds": 0},
+        {"area": "Manek Chowk", "status": "PENDING", "completed_at": None},
+    ]
+    result = _finalize_running_area_results(areas, "STOPPED", ended)
+    assert result[0]["status"] == "COMPLETED"
+    assert result[1]["status"] == "STOPPED"
+    assert result[1]["completed_at"] == ended.isoformat()
+    assert result[1]["duration_seconds"] == 600
+    assert result[2]["status"] == "PENDING"

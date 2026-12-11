@@ -292,7 +292,7 @@ export default function ScheduledTaskMonitor({
                           <AlertCircle className="w-2.5 h-2.5" />
                         )}
                         {item.status === 'PENDING' && <Clock className="w-2.5 h-2.5" />}
-                        {item.status}
+                        {item.status === 'EXHAUSTED' ? 'Leads Are Not Available' : item.status}
                       </span>
                       <span className="text-[11px] font-medium text-slate-600">
                         {item.leads_saved} leads

@@ -786,7 +786,7 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
                         elif area_timed_out:
                             area_results[idx]["status"] = "COMPLETED"
                         elif area_saved_total == 0:
-                            area_results[idx]["status"] = "EXHAUSTED"
+                            area_results[idx]["status"] = "Leads Are Not Available"
                             exhausted_set.add(area_name.strip().casefold())
                         else:
                             area_results[idx]["status"] = "COMPLETED"

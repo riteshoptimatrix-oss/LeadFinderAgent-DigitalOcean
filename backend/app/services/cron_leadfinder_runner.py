@@ -890,21 +890,27 @@ async def get_user_cron_monitor(user_id: str) -> Dict[str, Any]:
     recent_runs: List[Dict[str, Any]] = []
     known_job_ids = set()
     if db is not None:
+        from app.services.search_engine.stop import TERMINAL_STATES as _JOB_TERMINAL_STATES
+
         cursor = db["cron_leadfinder_runs"].find({"user_id": uid}, {"_id": 0}).sort("started_at", -1).limit(15)
+        run_idx = 0
         async for doc in cursor:
-            if doc.get("status") == "RUNNING":
-                # Enrich live leads_saved & elapsed duration for the currently running area
+            is_latest_run = run_idx == 0
+            run_idx += 1
+            if doc.get("status") == "RUNNING" or (is_latest_run and doc.get("status") in ("STOPPED", "FAILED")):
+                # Enrich live leads_saved, current_step & retried Search History job status
                 total_live = 0
                 now_utc = datetime.now(timezone.utc)
+                any_child_active = False
                 for item in doc.get("area_results") or []:
-                    if item.get("status") == "RUNNING" and item.get("job_id"):
+                    if item.get("job_id") and item.get("status") in ("RUNNING", "STOPPED"):
                         live_cnt = await db["leads"].count_documents({"source_job_id": item["job_id"]})
                         job_doc = None
                         try:
                             j_oid = ObjectId(item["job_id"]) if ObjectId.is_valid(str(item["job_id"])) else item["job_id"]
                             job_doc = await db["search_jobs"].find_one(
                                 {"_id": j_oid},
-                                {"current_step": 1, "current_stage": 1, "total_found": 1, "completed_leads": 1},
+                                {"status": 1, "current_step": 1, "current_stage": 1, "total_found": 1, "completed_leads": 1},
                             )
                         except Exception:
                             job_doc = None
@@ -914,11 +920,19 @@ async def get_user_cron_monitor(user_id: str) -> Dict[str, Any]:
                             int((job_doc or {}).get("completed_leads") or 0),
                         )
                         if job_doc:
-                            item["current_step"] = job_doc.get("current_step")
-                            item["discovered"] = int(job_doc.get("total_found") or 0)
-                            doc["current_step"] = job_doc.get("current_step")
-                            doc["current_stage"] = job_doc.get("current_stage")
-                        if item.get("started_at"):
+                            j_status = str(job_doc.get("status") or "").upper()
+                            if j_status and j_status not in _JOB_TERMINAL_STATES:
+                                any_child_active = True
+                                item["status"] = "RUNNING"
+                                item["current_step"] = job_doc.get("current_step")
+                                item["discovered"] = int(job_doc.get("total_found") or 0)
+                                doc["status"] = "RUNNING"
+                                doc["current_area"] = item.get("area")
+                                doc["current_step"] = job_doc.get("current_step")
+                                doc["current_stage"] = job_doc.get("current_stage")
+                            elif item.get("status") == "STOPPED" and j_status in ("COMPLETED", "PARTIALLY_COMPLETED"):
+                                item["status"] = "COMPLETED"
+                        if item.get("status") == "RUNNING" and item.get("started_at"):
                             try:
                                 st_dt = datetime.fromisoformat(str(item["started_at"]))
                                 if st_dt.tzinfo is None:
@@ -928,6 +942,8 @@ async def get_user_cron_monitor(user_id: str) -> Dict[str, Any]:
                                 pass
                     total_live += int(item.get("leads_saved") or 0)
                 doc["leads_collected"] = max(int(doc.get("leads_collected") or 0), total_live)
+                if any_child_active:
+                    doc["error"] = None
 
             for item in doc.get("area_results") or []:
                 if item.get("job_id"):

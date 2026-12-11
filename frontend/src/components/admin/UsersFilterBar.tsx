@@ -21,6 +21,14 @@ export interface UsersFilterBarProps {
   onStatusFilterChange: (value: string) => void;
   presenceFilter?: string;
   onPresenceFilterChange?: (value: string) => void;
+  trialFilter?: string;
+  onTrialFilterChange?: (value: string) => void;
+  trialCounts?: {
+    trial_active?: number;
+    trial_expired?: number;
+    active?: number;
+    locked?: number;
+  };
   showPlatformRoles?: boolean;
   viewMode: 'list' | 'grid';
   onViewModeChange: (mode: 'list' | 'grid') => void;
@@ -39,6 +47,9 @@ export default function UsersFilterBar({
   onStatusFilterChange,
   presenceFilter = 'ALL',
   onPresenceFilterChange,
+  trialFilter = 'ALL',
+  onTrialFilterChange,
+  trialCounts,
   showPlatformRoles = false,
   viewMode,
   onViewModeChange,
@@ -53,13 +64,20 @@ export default function UsersFilterBar({
     Boolean(searchTerm.trim()) ||
     roleFilter !== 'ALL' ||
     statusFilter !== 'ALL' ||
-    presenceFilter !== 'ALL';
+    presenceFilter !== 'ALL' ||
+    trialFilter !== 'ALL';
 
   const roleChipLabel = ROLE_META[roleFilter]?.label || roleFilter;
   const statusChipLabel =
     STATUS_META[statusFilter.toLowerCase()]?.label || statusFilter;
   const presenceChipLabel =
     PRESENCE_META[presenceFilter.toLowerCase()]?.label || presenceFilter;
+  const trialChipLabels: Record<string, string> = {
+    trial_active: 'Trial Active',
+    trial_expired: 'Trial Expired',
+    active: 'Active (Unlocked)',
+    locked: 'Locked',
+  };
 
   return (
     <search aria-label="Filter and search users" className="space-y-3">
@@ -182,8 +200,8 @@ export default function UsersFilterBar({
         </div>
       </div>
 
-      {/* ROW 2: Role, Account Status, Live Activity Dropdowns + Live Count */}
-      <div className="bg-white/95 border border-slate-200 rounded-2xl px-3.5 py-2.5 shadow-2xs space-y-2.5">
+      {/* ROW 2: Unified Filter Card (Role, Presence, Trial/Access Pills + Live Count) */}
+      <div className="bg-white/95 border border-slate-200 rounded-2xl px-4 py-3 shadow-2xs space-y-3">
         <div className="flex flex-wrap items-center gap-2.5">
           {/* Role Filter Dropdown */}
           <div className="flex items-center gap-1.5">
@@ -194,10 +212,10 @@ export default function UsersFilterBar({
               id={`${baseId}-role`}
               value={roleFilter}
               onChange={(e) => onRoleFilterChange(e.target.value)}
-              className={`h-10 px-3 rounded-xl border text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer transition-colors ${
+              className={`h-9 px-3 rounded-xl border text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer transition-colors ${
                 roleFilter !== 'ALL'
                   ? 'bg-blue-50/80 border-blue-200 text-blue-700'
-                  : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                  : 'bg-slate-50/70 border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-white'
               }`}
             >
               <option value="ALL">Role: All Roles</option>
@@ -207,28 +225,6 @@ export default function UsersFilterBar({
               <option value="MANAGER">Manager</option>
               <option value="MEMBER">Member</option>
               <option value="VIEWER">Viewer</option>
-            </select>
-          </div>
-
-          {/* Account Status Dropdown */}
-          <div className="flex items-center gap-1.5">
-            <label htmlFor={`${baseId}-status`} className="sr-only">
-              Filter by account status
-            </label>
-            <select
-              id={`${baseId}-status`}
-              value={statusFilter}
-              onChange={(e) => onStatusFilterChange(e.target.value)}
-              className={`h-10 px-3 rounded-xl border text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer transition-colors ${
-                statusFilter !== 'ALL'
-                  ? 'bg-blue-50/80 border-blue-200 text-blue-700'
-                  : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
-              }`}
-            >
-              <option value="ALL">Account: All</option>
-              <option value="Enabled">Enabled</option>
-              <option value="Invited">Invited / Pending</option>
-              <option value="Suspended">Suspended</option>
             </select>
           </div>
 
@@ -242,10 +238,10 @@ export default function UsersFilterBar({
                 id={`${baseId}-presence`}
                 value={presenceFilter}
                 onChange={(e) => onPresenceFilterChange(e.target.value)}
-                className={`h-10 px-3 rounded-xl border text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer transition-colors ${
+                className={`h-9 px-3 rounded-xl border text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer transition-colors ${
                   presenceFilter !== 'ALL'
                     ? 'bg-blue-50/80 border-blue-200 text-blue-700'
-                    : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                    : 'bg-slate-50/70 border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-white'
                 }`}
               >
                 <option value="ALL">Activity: All Presence</option>
@@ -258,15 +254,15 @@ export default function UsersFilterBar({
 
           {/* Right Side: Total Count + Clear All Filters */}
           <div className="flex items-center gap-2.5 ml-auto">
-            <div className="text-xs font-medium text-slate-500 px-2" aria-live="polite">
+            <div className="text-xs font-medium text-slate-500 px-1" aria-live="polite">
               {isLoading ? (
                 <span>Loading users...</span>
               ) : (
                 <span className="inline-flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-slate-400 hidden sm:inline" aria-hidden="true" />
                   <span>
-                    Showing <strong className="font-bold text-slate-900">{visibleCount}</strong> of{' '}
-                    <strong className="font-bold text-slate-900">{totalUsers.toLocaleString()}</strong>{' '}
+                    Showing <strong className="font-bold text-slate-900 tabular-nums">{visibleCount}</strong> of{' '}
+                    <strong className="font-bold text-slate-900 tabular-nums">{totalUsers.toLocaleString()}</strong>{' '}
                     {totalUsers === 1 ? 'user' : 'users'}
                   </span>
                 </span>
@@ -277,14 +273,55 @@ export default function UsersFilterBar({
               <button
                 type="button"
                 onClick={onClearAll}
-                className="h-9 px-3 rounded-xl border border-rose-200 bg-rose-50/80 hover:bg-rose-100 text-rose-700 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                className="h-8 px-2.5 rounded-lg border border-rose-200 bg-rose-50/80 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer"
               >
-                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Clear All Filters</span>
+                <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                <span>Clear All</span>
               </button>
             )}
           </div>
         </div>
+
+        {/* Trial & Access Status Pills */}
+        {onTrialFilterChange && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-100">
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mr-1.5">
+              Trial / Access
+            </span>
+            {[
+              { key: 'ALL', label: 'All' },
+              { key: 'trial_active', label: 'Trial Active', count: trialCounts?.trial_active },
+              { key: 'trial_expired', label: 'Trial Expired', count: trialCounts?.trial_expired },
+              { key: 'active', label: 'Active (Unlocked)', count: trialCounts?.active },
+              { key: 'locked', label: 'Locked', count: trialCounts?.locked },
+            ].map((tab) => {
+              const isSelected = trialFilter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => onTrialFilterChange(tab.key)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
+                      : 'bg-slate-50/80 text-slate-600 border-slate-200/80 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {typeof tab.count === 'number' && (
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
+                        isSelected ? 'bg-white/20 text-white' : 'bg-white text-slate-600 border border-slate-200/60'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* ROW 3: Active Filter Chips */}
@@ -343,6 +380,20 @@ export default function UsersFilterBar({
                 onClick={() => onPresenceFilterChange('ALL')}
                 aria-label="Remove activity filter"
                 className="hover:text-sky-900 p-0.5 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
+
+          {trialFilter !== 'ALL' && onTrialFilterChange && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 text-slate-800 border border-slate-200 rounded-lg text-xs font-semibold">
+              Access: {trialChipLabels[trialFilter] || trialFilter}
+              <button
+                type="button"
+                onClick={() => onTrialFilterChange('ALL')}
+                aria-label="Remove trial/access filter"
+                className="hover:text-slate-950 p-0.5 cursor-pointer"
               >
                 <X className="w-3 h-3" />
               </button>

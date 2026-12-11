@@ -867,7 +867,7 @@ export default function AdminUsersPage() {
         </div>
       </section>
 
-      {/* SEARCH & FILTER BAR (Exact 1:1 Match with LeadsFilterBar) */}
+      {/* SEARCH & FILTER BAR */}
       <UsersFilterBar
         searchTerm={searchTerm}
         onSearchChange={(val) => {
@@ -889,6 +889,12 @@ export default function AdminUsersPage() {
           setPresenceFilter(val);
           setPage(1);
         }}
+        trialFilter={trialFilter}
+        onTrialFilterChange={(val) => {
+          setTrialFilter(val);
+          setPage(1);
+        }}
+        trialCounts={usersData?.trial_counts}
         showPlatformRoles={isPlatformScope}
         viewMode={viewMode}
         onViewModeChange={setViewMode}
@@ -897,48 +903,6 @@ export default function AdminUsersPage() {
         isLoading={loadingUsers}
         onClearAll={handleClearAllFilters}
       />
-
-      {/* TRIAL & ACCESS STATUS FILTER PILLS */}
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mr-1">
-          Trial / Access:
-        </span>
-        {[
-          { key: 'ALL', label: 'All' },
-          { key: 'trial_active', label: 'Trial Active', count: usersData?.trial_counts?.trial_active },
-          { key: 'trial_expired', label: 'Trial Expired', count: usersData?.trial_counts?.trial_expired },
-          { key: 'active', label: 'Active (Unlocked)', count: usersData?.trial_counts?.active },
-          { key: 'locked', label: 'Locked', count: usersData?.trial_counts?.locked },
-        ].map((tab) => {
-          const isSelected = trialFilter === tab.key;
-          return (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => {
-                setTrialFilter(tab.key);
-                setPage(1);
-              }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
-                isSelected
-                  ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-900'
-              }`}
-            >
-              <span>{tab.label}</span>
-              {typeof tab.count === 'number' && (
-                <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums ${
-                    isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
-                  }`}
-                >
-                  {tab.count}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
 
       {/* MAIN CONTENT: LOADING SKELETON / ERROR / EMPTY / TABLE / GRID / MOBILE CARDS */}
       {loadingUsers ? (
@@ -1003,16 +967,6 @@ export default function AdminUsersPage() {
           </p>
           <button
             type="button"
-            onClick={() => setIsTrialSettingsOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-slate-50/80 text-slate-700 hover:text-slate-900 border border-slate-200/80 hover:bg-slate-100 transition-all cursor-pointer"
-            title="Configure 7-day free trial and company WhatsApp number"
-          >
-            <Sliders className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
-            <span>Trial &amp; WhatsApp</span>
-          </button>
-
-          <button
-            type="button"
             onClick={handleRefresh}
             className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs font-semibold transition-colors cursor-pointer"
           >
@@ -1057,33 +1011,36 @@ export default function AdminUsersPage() {
                 tabIndex={0}
                 role="region"
                 aria-label="User management table"
-                className="w-full focus:outline-none"
+                className="w-full overflow-x-auto rounded-2xl focus:outline-none"
               >
-                <table className="w-full text-left border-separate border-spacing-0">
+                <table className="w-full min-w-[1060px] text-left border-separate border-spacing-0">
                   <caption className="sr-only">
-                    Registered platform users, roles, status, module permissions, and actions
+                    Registered platform users, roles, status, credits, module permissions, and actions
                   </caption>
                   <thead className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                     <tr>
-                      <th scope="col" className="px-4 py-3 w-[24%] border-b border-slate-200 rounded-tl-2xl">
+                      <th scope="col" className="px-4 py-3 border-b border-slate-200 rounded-tl-2xl">
                         User
                       </th>
-                      <th scope="col" className="px-3 py-3 w-[10%] border-b border-slate-200">
+                      <th scope="col" className="px-3 py-3 border-b border-slate-200">
                         Role
                       </th>
-                      <th scope="col" className="px-3 py-3 w-[11%] border-b border-slate-200">
-                        Status
+                      <th scope="col" className="px-3 py-3 border-b border-slate-200">
+                        Status &amp; Access
                       </th>
-                      <th scope="col" className="px-3 py-3 w-[16%] border-b border-slate-200">
+                      <th scope="col" className="px-3 py-3 border-b border-slate-200">
+                        Credits
+                      </th>
+                      <th scope="col" className="px-3 py-3 border-b border-slate-200">
                         Company &amp; Location
                       </th>
-                      <th scope="col" className="px-3 py-3 w-[18%] border-b border-slate-200">
+                      <th scope="col" className="px-3 py-3 border-b border-slate-200">
                         Module Access
                       </th>
-                      <th scope="col" className="px-3 py-3 w-[11%] border-b border-slate-200">
+                      <th scope="col" className="px-3 py-3 border-b border-slate-200">
                         Activity
                       </th>
-                      <th scope="col" className="px-4 py-3 w-[10%] text-right border-b border-slate-200 rounded-tr-2xl">
+                      <th scope="col" className="px-4 py-3 text-right border-b border-slate-200 rounded-tr-2xl">
                         Actions
                       </th>
                     </tr>
@@ -1102,8 +1059,26 @@ export default function AdminUsersPage() {
                       const statusVal = getUserStatusValue(u);
                       const statusMeta = getUserStatusMeta(statusVal);
                       const presenceMeta = getUserPresenceMeta(u);
+                      const tMeta = getTrialStatusMeta(u.trial_status);
                       const isUserActive = statusVal === 'Enabled';
                       const isDetailOpen = selectedUserIdForView === userId;
+
+                      const availCredits = u.available_credits ?? 500;
+                      const totalCredits = Math.max(1, u.total_allocated_credits ?? 500);
+                      const creditPct = Math.min(100, Math.max(0, Math.round((availCredits / totalCredits) * 100)));
+                      const isUnlimited = Boolean(u.is_unlimited_credits || u.access_mode === 'full_access');
+                      const creditBarClass =
+                        availCredits <= 0
+                          ? 'bg-rose-500'
+                          : availCredits <= 50
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500';
+                      const creditTextClass =
+                        availCredits <= 0
+                          ? 'text-rose-700'
+                          : availCredits <= 50
+                            ? 'text-amber-700'
+                            : 'text-slate-700';
 
                       return (
                         <tr
@@ -1113,26 +1088,32 @@ export default function AdminUsersPage() {
                             isDetailOpen ? 'bg-blue-50/60' : 'hover:bg-slate-50/80'
                           }`}
                         >
-                          {/* 1. User */}
-                          <td className="px-4 py-3.5 align-top">
-                            <div className="flex items-start gap-2.5">
-                              <div
-                                className={`w-9 h-9 rounded-lg flex items-center justify-center font-bold text-xs border ${palette} shrink-0 mt-0.5`}
-                              >
-                                {initial}
+                          {/* 1. User + Live Presence Dot */}
+                          <td className="px-4 py-3 align-middle">
+                            <div className="flex items-center gap-3">
+                              <div className="relative shrink-0">
+                                <div
+                                  className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs border ${palette}`}
+                                >
+                                  {initial}
+                                </div>
+                                <span
+                                  title={`${presenceMeta.label} · Last active: ${presenceMeta.relativeLabel}`}
+                                  className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white ${presenceMeta.dotClass}`}
+                                />
                               </div>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5 flex-wrap">
+                              <div className="min-w-0 flex-1 max-w-[200px]">
+                                <div className="flex items-center gap-1.5">
                                   <span className="font-semibold text-slate-900 text-sm leading-snug group-hover:text-blue-700 transition-colors truncate">
                                     {u.full_name || 'Unnamed User'}
                                   </span>
                                   {isCurrentAdmin && (
-                                    <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                    <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
                                       You
                                     </span>
                                   )}
                                 </div>
-                                <span className="text-xs text-slate-500 block truncate mt-0.5">
+                                <span className="text-xs text-slate-500 block truncate">
                                   {u.email}
                                 </span>
                               </div>
@@ -1140,7 +1121,7 @@ export default function AdminUsersPage() {
                           </td>
 
                           {/* 2. Role */}
-                          <td className="px-3 py-3.5 align-top">
+                          <td className="px-3 py-3 align-middle whitespace-nowrap">
                             <span
                               className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${roleMeta.badgeClass}`}
                             >
@@ -1148,94 +1129,96 @@ export default function AdminUsersPage() {
                             </span>
                           </td>
 
-                          {/* 3. Account & Live Presence Status */}
-                          <td className="px-3 py-3.5 align-top space-y-1">
-                            <span
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${statusMeta.badgeClass}`}
-                            >
+                          {/* 3. Status & Access (Clean 2-line hierarchy) */}
+                          <td className="px-3 py-3 align-middle whitespace-nowrap">
+                            <div className="flex flex-col items-start gap-1">
                               <span
-                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusMeta.dotClass}`}
-                              />
-                              <span>{statusMeta.label}</span>
-                            </span>
-                            <div>
-                              <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.2 rounded-full text-[10px] font-semibold border ${presenceMeta.badgeClass}`}
-                                title={`Last active: ${presenceMeta.relativeLabel}`}
+                                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${statusMeta.badgeClass}`}
                               >
-                                <span
-                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${presenceMeta.dotClass}`}
-                                />
-                                <span>{presenceMeta.label}</span>
+                                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusMeta.dotClass}`} />
+                                <span>{statusMeta.label}</span>
                               </span>
-                              {(() => {
-                                const tMeta = getTrialStatusMeta(u.trial_status);
-                                return (
-                                  <>
-                                    <span
-                                      className={`inline-flex items-center gap-1 px-2 py-0.2 rounded-full text-[10px] font-semibold border ${tMeta.badgeClass}`}
-                                      title={
-                                        u.trial_end_at
-                                          ? `Trial ends: ${formatUserDateTime(u.trial_end_at, '—', workspaceTimezone)}`
-                                          : undefined
-                                      }
-                                    >
-                                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${tMeta.dotClass}`} />
-                                      <span>{tMeta.label}</span>
-                                    </span>
-                                    {u.trial_status === 'trial_active' && (
-                                      <span className="inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 tabular-nums">
-                                        <Clock className="w-2.5 h-2.5" />
-                                        {formatTrialRemaining(u.trial_remaining_seconds)}
-                                      </span>
-                                    )}
-                                    {u.is_unlimited_credits || u.access_mode === 'full_access' ? (
-                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 w-fit">
-                                        <InfinityIcon className="w-2.5 h-2.5" />
-                                        Unlimited Credits
-                                      </span>
-                                    ) : (
-                                      <span
-                                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border w-fit tabular-nums ${
-                                          (u.available_credits ?? 0) <= 0
-                                            ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                            : (u.available_credits ?? 0) <= 50
-                                              ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                              : 'bg-slate-50 text-slate-700 border-slate-200'
-                                        }`}
-                                      >
-                                        <Coins className="w-2.5 h-2.5" />
-                                        {u.available_credits ?? 500} / {u.total_allocated_credits ?? 500} cr
-                                      </span>
-                                    )}
-                                  </>
-                                );
-                              })()}
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${tMeta.badgeClass}`}
+                                title={
+                                  u.trial_end_at
+                                    ? `Trial ends: ${formatUserDateTime(u.trial_end_at, '—', workspaceTimezone)}`
+                                    : undefined
+                                }
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${tMeta.dotClass}`} />
+                                <span>{tMeta.label}</span>
+                                {u.trial_status === 'trial_active' && (
+                                  <span className="opacity-80 tabular-nums">
+                                    · {formatTrialRemaining(u.trial_remaining_seconds)}
+                                  </span>
+                                )}
+                              </span>
                             </div>
                           </td>
 
-                          {/* 4. Company & Location */}
-                          <td className="px-3 py-3.5 align-top">
-                            <div className="text-xs font-medium text-slate-800 truncate max-w-[170px]">
-                              {u.company_name || '—'}
+                          {/* 4. Credits (Dedicated scannable column) */}
+                          <td
+                            className="px-3 py-3 align-middle whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {isUnlimited ? (
+                              <button
+                                type="button"
+                                onClick={() => setCreditTargetUser(u)}
+                                title="Manage user credits and Full Access"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-colors cursor-pointer"
+                              >
+                                <InfinityIcon className="w-3 h-3" />
+                                <span>Unlimited</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setCreditTargetUser(u)}
+                                title="Click to manage credits"
+                                className="group/cr flex flex-col items-start gap-1 text-left cursor-pointer rounded-lg px-1.5 py-1 -mx-1.5 hover:bg-slate-100/80 transition-colors"
+                              >
+                                <div className={`inline-flex items-center gap-1 text-xs font-semibold tabular-nums ${creditTextClass}`}>
+                                  <Coins className="w-3 h-3 text-slate-400 group-hover/cr:text-blue-600 transition-colors" />
+                                  <span>
+                                    {availCredits.toLocaleString()}{' '}
+                                    <span className="text-slate-400 font-normal">/ {totalCredits.toLocaleString()}</span>
+                                  </span>
+                                </div>
+                                <div className="w-24 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full transition-all ${creditBarClass}`}
+                                    style={{ width: `${creditPct}%` }}
+                                  />
+                                </div>
+                              </button>
+                            )}
+                          </td>
+
+                          {/* 5. Company & Location */}
+                          <td className="px-3 py-3 align-middle">
+                            <div className="text-xs font-medium text-slate-800 truncate max-w-[160px]">
+                              {u.company_name || <span className="text-slate-400">—</span>}
                             </div>
-                            <div className="flex items-center gap-1 text-[11px] text-slate-500 mt-0.5 truncate max-w-[170px]">
+                            <div className="flex items-center gap-1 text-[11px] text-slate-500 mt-0.5 truncate max-w-[160px]">
                               <MapPin className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
                               <span className="truncate">
-                                {[u.state, u.country].filter(Boolean).join(', ') || 'Not specified'}
+                                {[u.state, u.country].filter(Boolean).join(', ') || (
+                                  <span className="text-slate-400">Not specified</span>
+                                )}
                               </span>
                             </div>
                           </td>
 
-                          {/* 5. Module Access (Preserves 1-click toggles cleanly) */}
+                          {/* 6. Module Access (Compact inline grouping, no awkward wide gap) */}
                           <td
-                            className="px-3 py-3.5 align-top"
+                            className="px-3 py-3 align-middle"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <div className="space-y-1.5 text-xs">
-                              {/* EasyAdServer Toggle + Key */}
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 truncate">
+                              <div className="inline-flex items-center gap-2.5 bg-slate-50/80 border border-slate-200/70 rounded-lg px-2 py-1">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-700">
                                   <Send
                                     className={`w-3 h-3 shrink-0 ${
                                       u.easyadserver_access ? 'text-emerald-600' : 'text-slate-400'
@@ -1257,7 +1240,7 @@ export default function AdminUsersPage() {
                                     className={`p-0.5 rounded transition-colors cursor-pointer ${
                                       u.easyadserver_token
                                         ? 'text-emerald-600 hover:bg-emerald-50'
-                                        : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+                                        : 'text-slate-400 hover:text-slate-700 hover:bg-slate-200/60'
                                     }`}
                                   >
                                     <Key className="w-3 h-3" />
@@ -1270,7 +1253,7 @@ export default function AdminUsersPage() {
                                     disabled={togglingUserId === userId}
                                     onClick={() => handleToggleEasyAdServer(userId, u)}
                                     className={`relative inline-flex h-4 w-7 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30 disabled:opacity-50 ${
-                                      u.easyadserver_access ? 'bg-emerald-600' : 'bg-slate-200'
+                                      u.easyadserver_access ? 'bg-emerald-600' : 'bg-slate-300'
                                     }`}
                                   >
                                     <span
@@ -1282,9 +1265,8 @@ export default function AdminUsersPage() {
                                 </div>
                               </div>
 
-                              {/* Optional subtle Email/WhatsApp/Cron LeadFinder badges */}
                               {(u.email_automation_access || u.whatsapp_automation_access || u.cron_leadfinder_access) && (
-                                <div className="flex items-center gap-1 pt-0.5 flex-wrap">
+                                <div className="flex items-center gap-1 flex-wrap">
                                   {u.email_automation_access && (
                                     <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10px] font-medium bg-orange-50 text-orange-700 border border-orange-200/80">
                                       <Mail className="w-2.5 h-2.5" aria-hidden="true" />
@@ -1308,8 +1290,8 @@ export default function AdminUsersPage() {
                             </div>
                           </td>
 
-                          {/* 6. Activity (Last Login & Registered) */}
-                          <td className="px-3 py-3.5 align-top text-xs whitespace-nowrap">
+                          {/* 7. Activity (Last Login & Joined) */}
+                          <td className="px-3 py-3 align-middle text-xs whitespace-nowrap">
                             <div
                               className="font-medium text-slate-800"
                               title={formatUserDateTooltip(u.last_login, workspaceTimezone)}
@@ -1324,9 +1306,9 @@ export default function AdminUsersPage() {
                             </div>
                           </td>
 
-                          {/* 7. Actions (Matches Leads Page) */}
+                          {/* 8. Actions */}
                           <td
-                            className="px-4 py-3.5 align-top text-right relative"
+                            className="px-4 py-3 align-middle text-right relative whitespace-nowrap"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <div className="inline-flex items-center justify-end gap-1">
@@ -1334,7 +1316,7 @@ export default function AdminUsersPage() {
                                 <button
                                   type="button"
                                   onClick={() => setTrialActionTarget({ user: u, mode: 'unlock' })}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-semibold text-emerald-700 transition-colors cursor-pointer whitespace-nowrap"
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[11px] font-semibold text-emerald-700 transition-colors cursor-pointer"
                                   title="Unlock user account"
                                 >
                                   <Unlock className="w-3 h-3" aria-hidden="true" />
@@ -1348,7 +1330,7 @@ export default function AdminUsersPage() {
                                   <button
                                     type="button"
                                     onClick={() => setTrialActionTarget({ user: u, mode: 'lock' })}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-xs font-semibold text-rose-700 transition-colors cursor-pointer whitespace-nowrap"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-[11px] font-semibold text-rose-700 transition-colors cursor-pointer"
                                     title="Lock user account"
                                   >
                                     <Lock className="w-3 h-3" aria-hidden="true" />
@@ -1359,7 +1341,7 @@ export default function AdminUsersPage() {
                               <button
                                 type="button"
                                 onClick={() => setCreditTargetUser(u)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-xs font-semibold text-blue-700 transition-colors cursor-pointer whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-[11px] font-semibold text-blue-700 transition-colors cursor-pointer"
                                 title="Manage user credits and Full Access"
                               >
                                 <Coins className="w-3 h-3" aria-hidden="true" />
@@ -1368,7 +1350,7 @@ export default function AdminUsersPage() {
                               <button
                                 type="button"
                                 onClick={() => setSelectedUserIdForView(userId)}
-                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+                                className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 transition-colors cursor-pointer"
                               >
                                 View
                               </button>
@@ -1404,7 +1386,11 @@ export default function AdminUsersPage() {
                 const roleMeta = getUserRoleMeta(u.role);
                 const statusVal = getUserStatusValue(u);
                 const statusMeta = getUserStatusMeta(statusVal);
+                const presenceMeta = getUserPresenceMeta(u);
                 const isUserActive = statusVal === 'Enabled';
+                const availCredits = u.available_credits ?? 500;
+                const totalCredits = Math.max(1, u.total_allocated_credits ?? 500);
+                const isUnlimited = Boolean(u.is_unlimited_credits || u.access_mode === 'full_access');
 
                 return (
                   <div
@@ -1450,10 +1436,16 @@ export default function AdminUsersPage() {
                       </div>
 
                       <div className="flex items-center gap-3">
-                        <div
-                          className={`w-11 h-11 rounded-xl flex items-center justify-center font-bold text-sm border ${palette} shrink-0`}
-                        >
-                          {initial}
+                        <div className="relative shrink-0">
+                          <div
+                            className={`w-11 h-11 rounded-xl flex items-center justify-center font-bold text-sm border ${palette}`}
+                          >
+                            {initial}
+                          </div>
+                          <span
+                            title={`${presenceMeta.label} · Last active: ${presenceMeta.relativeLabel}`}
+                            className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-white ${presenceMeta.dotClass}`}
+                          />
                         </div>
                         <div className="min-w-0">
                           <h3 className="font-bold text-slate-900 truncate text-base">
@@ -1463,14 +1455,44 @@ export default function AdminUsersPage() {
                         </div>
                       </div>
 
-                      <div className="text-xs text-slate-600 space-y-1">
-                        <div className="flex items-center gap-1.5 truncate">
+                      <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
+                        <div className="flex items-center gap-1.5 truncate min-w-0">
                           <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
                           <span className="truncate">
                             {[u.company_name, u.state, u.country].filter(Boolean).join(' · ') ||
                               'No company or location'}
                           </span>
                         </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCreditTargetUser(u);
+                          }}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border shrink-0 cursor-pointer transition-colors ${
+                            isUnlimited
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                              : availCredits <= 0
+                                ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                                : availCredits <= 50
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {isUnlimited ? (
+                            <>
+                              <InfinityIcon className="w-3 h-3" />
+                              <span>Unlimited</span>
+                            </>
+                          ) : (
+                            <>
+                              <Coins className="w-3 h-3" />
+                              <span className="tabular-nums">
+                                {availCredits.toLocaleString()} / {totalCredits.toLocaleString()} cr
+                              </span>
+                            </>
+                          )}
+                        </button>
                       </div>
                     </div>
 

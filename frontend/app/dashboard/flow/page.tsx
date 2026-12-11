@@ -356,14 +356,14 @@ const FLOWS: FlowDefinition[] = [
 
 // 3 independent horizontal workflow swimlanes (no connections between the 3 flows)
 const CANVAS_WIDTH = 1380;
-const CANVAS_HEIGHT = 630;
+const CANVAS_HEIGHT = 670;
 const LANE_WIDTH = 1320;
-const LANE_HEIGHT = 175;
+const LANE_HEIGHT = 196;
 const LANE_X = 30;
 const LANE_Y: Record<string, number> = {
-  'search-leads': 28,
-  'ai-analysis': 226,
-  'ai-content': 424,
+  'search-leads': 24,
+  'ai-analysis': 238,
+  'ai-content': 452,
 };
 
 export default function FlowOfLeadFinderPage() {
@@ -676,11 +676,49 @@ export default function FlowOfLeadFinderPage() {
           </span>
         </div>
 
-        {/* Bottom-Right Floating n8n-style Zoom Controls */}
+        {/* Bottom-Right Floating Mini-Map + n8n-style Zoom Controls */}
         <div
           data-canvas-interactive="true"
-          className="absolute bottom-3 right-3 z-20 inline-flex items-center gap-1 bg-white/95 backdrop-blur-xs border border-slate-200/90 rounded-xl p-1 shadow-sm"
+          className="absolute bottom-3 right-3 z-20 flex flex-col items-end gap-2"
         >
+          {/* Mini-Map Overview */}
+          <div className="hidden md:block w-40 rounded-xl bg-white/95 backdrop-blur-xs border border-slate-200/90 p-2 shadow-sm">
+            <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 flex items-center justify-between">
+              <span>Workflow Map</span>
+              <span className="text-blue-600">{FLOWS.findIndex((f) => f.id === activeFlowId) + 1}/3</span>
+            </div>
+            <div className="space-y-1">
+              {FLOWS.map((f) => {
+                const active = f.id === activeFlowId;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => focusStage(f.id)}
+                    className={cn(
+                      'w-full h-3.5 rounded-md border flex items-center gap-1 px-1.5 transition-all cursor-pointer',
+                      active
+                        ? 'bg-blue-50 border-blue-400'
+                        : 'bg-slate-50 border-slate-200/80 hover:border-slate-300'
+                    )}
+                    title={`Focus ${f.tabLabel}`}
+                  >
+                    {f.steps.map((s) => (
+                      <span
+                        key={s.id}
+                        className={cn(
+                          'flex-1 h-1 rounded-full',
+                          active ? 'bg-blue-500' : 'bg-slate-300'
+                        )}
+                      />
+                    ))}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="inline-flex items-center gap-1 bg-white/95 backdrop-blur-xs border border-slate-200/90 rounded-xl p-1 shadow-sm">
           <button
             type="button"
             onClick={() => handleStepZoom(-0.12)}
@@ -724,6 +762,7 @@ export default function FlowOfLeadFinderPage() {
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
+          </div>
         </div>
 
         {/* Transformed Infinite Canvas Layer */}
@@ -809,21 +848,29 @@ export default function FlowOfLeadFinderPage() {
                   </div>
                 </div>
 
-                {/* 6 Linearly Connected Nodes (#1 -> #2 -> #3 -> #4 -> #5 -> #6) with Animated Connectors */}
-                <div className="flex items-center justify-between pt-2">
+                {/* 6 Staggered S-Curve Connected Nodes (#1 -> #2 -> #3 -> #4 -> #5 -> #6) */}
+                <div className="flex items-center justify-between pt-3 pb-1">
                   {flow.steps.map((step, idx) => {
                     const StepIcon = step.icon;
                     const isNodeSelected =
                       selectedStep?.flowId === flow.id && selectedStep?.stepId === step.id;
+                    const isUpstreamHighlighted =
+                      selectedStep?.flowId === flow.id && step.id <= selectedStep.stepId;
                     const isPulseActive = isAnimating && activePulseStep === step.id;
                     const isLast = idx === flow.steps.length - 1;
+                    const yOffset = idx % 2 === 0 ? -10 : 10;
+                    const nextYOffset = (idx + 1) % 2 === 0 ? -10 : 10;
+                    const y1 = 22 + yOffset;
+                    const y2 = 22 + nextYOffset;
+                    const bezierPath = `M 0 ${y1} C 16 ${y1}, 16 ${y2}, 30 ${y2}`;
 
                     return (
                       <React.Fragment key={step.id}>
                         <motion.button
                           type="button"
-                          whileHover={{ y: -2 }}
+                          whileHover={{ y: yOffset - 3 }}
                           whileTap={{ scale: 0.98 }}
+                          style={{ y: yOffset }}
                           onClick={(e) => {
                             e.stopPropagation();
                             setActiveFlowId(flow.id);
@@ -831,12 +878,14 @@ export default function FlowOfLeadFinderPage() {
                             setInspectorOpen(true);
                           }}
                           className={cn(
-                            'w-[186px] shrink-0 text-left rounded-xl bg-white border p-3 transition-all cursor-pointer relative group',
+                            'w-[186px] shrink-0 text-left rounded-xl bg-white border p-3 transition-all cursor-pointer relative group overflow-visible',
                             isNodeSelected
-                              ? 'border-blue-500 ring-2 ring-blue-500/20 shadow-sm'
-                              : isPulseActive
-                                ? 'border-blue-400 shadow-sm ring-2 ring-blue-400/15'
-                                : cn(step.nodeBorder, 'hover:border-blue-300 hover:shadow-xs')
+                              ? 'border-blue-500 ring-2 ring-blue-500/25 shadow-md'
+                              : isUpstreamHighlighted
+                                ? 'border-blue-400 bg-blue-50/20 shadow-sm'
+                                : isPulseActive
+                                  ? 'border-blue-400 shadow-sm ring-2 ring-blue-400/15'
+                                  : cn(step.nodeBorder, 'hover:border-blue-300 hover:shadow-xs')
                           )}
                         >
                           {/* Input/Output Port Dots */}
@@ -844,7 +893,9 @@ export default function FlowOfLeadFinderPage() {
                             <span
                               className={cn(
                                 'absolute -left-1.5 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-white border-2 transition-colors',
-                                isPulseActive ? 'border-blue-500' : 'border-slate-300 group-hover:border-blue-400'
+                                isPulseActive || isUpstreamHighlighted
+                                  ? 'border-blue-500'
+                                  : 'border-slate-300 group-hover:border-blue-400'
                               )}
                             />
                           )}
@@ -852,7 +903,9 @@ export default function FlowOfLeadFinderPage() {
                             <span
                               className={cn(
                                 'absolute -right-1.5 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-white border-2 transition-colors',
-                                isPulseActive ? 'border-blue-500' : 'border-slate-300 group-hover:border-blue-400'
+                                isPulseActive || isUpstreamHighlighted
+                                  ? 'border-blue-500'
+                                  : 'border-slate-300 group-hover:border-blue-400'
                               )}
                             />
                           )}
@@ -868,12 +921,24 @@ export default function FlowOfLeadFinderPage() {
                             </div>
                             <span
                               className={cn(
-                                'w-2 h-2 rounded-full shrink-0',
-                                EXECUTION_DOT_STYLES[step.executionType],
-                                isPulseActive && 'animate-ping'
+                                'px-1.5 py-0.5 rounded text-[9px] font-semibold border',
+                                idx === 0
+                                  ? 'bg-blue-50 text-blue-600 border-blue-200/80'
+                                  : isLast
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80'
+                                    : EXECUTION_BADGE_STYLES[step.executionType]
                               )}
-                              title={step.executionType}
-                            />
+                            >
+                              {idx === 0
+                                ? 'Trigger'
+                                : isLast
+                                  ? 'Output'
+                                  : step.executionType === 'External Provider'
+                                    ? 'External'
+                                    : step.executionType === 'Human Review'
+                                      ? 'Review'
+                                      : 'Auto'}
+                            </span>
                           </div>
 
                           <div className="text-xs font-bold text-slate-800 truncate">
@@ -881,30 +946,30 @@ export default function FlowOfLeadFinderPage() {
                           </div>
                         </motion.button>
 
-                        {/* Animated SVG Connector between consecutive nodes */}
+                        {/* Animated S-Curve SVG Connector between consecutive nodes */}
                         {!isLast && (
                           <svg
                             width="32"
-                            height="20"
-                            viewBox="0 0 32 20"
+                            height="44"
+                            viewBox="0 0 32 44"
                             className="shrink-0 overflow-visible"
                             aria-hidden="true"
                           >
                             <path
-                              d="M 0 10 L 26 10"
+                              d={bezierPath}
                               fill="none"
-                              stroke={flow.strokeColor}
-                              strokeWidth="2"
+                              stroke={isUpstreamHighlighted ? flow.pulseColor : flow.strokeColor}
+                              strokeWidth={isUpstreamHighlighted ? '2.5' : '2'}
                               strokeDasharray="5 4"
                               className={cn(isAnimating && 'animate-flow-dash')}
                             />
-                            <polygon points="24,6 32,10 24,14" fill={flow.pulseColor} />
+                            <circle cx="30" cy={y2} r="2.5" fill={flow.pulseColor} />
                             {isAnimating && (
                               <circle r="2.5" fill={flow.pulseColor}>
                                 <animateMotion
                                   dur="1.4s"
                                   repeatCount="indefinite"
-                                  path="M 0 10 L 28 10"
+                                  path={bezierPath}
                                 />
                               </circle>
                             )}

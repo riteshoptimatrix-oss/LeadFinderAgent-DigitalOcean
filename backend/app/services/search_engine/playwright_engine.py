@@ -767,6 +767,7 @@ class PlaywrightEngine:
         async def _scroller_loop():
             consecutive_empty_cycles = 0
             consecutive_unmoved_cycles = 0
+            prev_dom_card_count = 0
             try:
                 while not stop_event.is_set():
                     try:
@@ -851,10 +852,12 @@ class PlaywrightEngine:
                     except (PlaywrightError, asyncio.TimeoutError):
                         pass
 
-                    if new_count > 0:
+                    dom_card_count = len(feed_cards)
+                    if new_count > 0 or dom_card_count > prev_dom_card_count:
                         consecutive_empty_cycles = 0
                     else:
                         consecutive_empty_cycles += 1
+                    prev_dom_card_count = max(prev_dom_card_count, dom_card_count)
 
                     if stop_event.is_set():
                         break
@@ -866,14 +869,19 @@ class PlaywrightEngine:
                         scroll_moved = await asyncio.wait_for(self._scroll_feed(feed_locator), timeout=10.0)
                     except asyncio.TimeoutError:
                         scroll_moved = False
-                    await asyncio.sleep(scroll_sleep if new_count > 0 else scroll_idle_wait)
+                    await asyncio.sleep(scroll_sleep if (new_count > 0 or scroll_moved) else scroll_idle_wait)
 
                     if not scroll_moved:
                         consecutive_unmoved_cycles += 1
                     else:
                         consecutive_unmoved_cycles = 0
 
-                    if consecutive_empty_cycles >= max_empty_cycles or (
+                    # Only declare feed exhausted when DOM stops growing AND either
+                    # consecutive empty cycles exceed limit without scroll movement,
+                    # or we've had sustained empty+unmoved cycles.
+                    if (consecutive_empty_cycles >= max_empty_cycles and not scroll_moved) or (
+                        consecutive_empty_cycles >= max_empty_cycles + 2
+                    ) or (
                         consecutive_empty_cycles >= 3 and consecutive_unmoved_cycles >= max_unmoved_cycles
                     ):
                         logger.info(

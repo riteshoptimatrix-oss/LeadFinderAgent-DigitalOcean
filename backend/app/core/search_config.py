@@ -17,11 +17,11 @@ class SearchSettings(BaseSettings):
     # Scroll Configuration
     # 180ms gives Google Maps XHR enough time to hydrate new cards without false exhaustion
     SCROLL_SPEED_MS: int = 180
-    SCROLL_IDLE_WAIT_MS: int = 350
-    MAX_NO_NEW_CARDS: int = 3
+    SCROLL_IDLE_WAIT_MS: int = 600
+    MAX_NO_NEW_CARDS: int = 4
     # Number of consecutive discovery cycles that return no new unique businesses
     # before the feed is declared genuinely exhausted.
-    MAX_CONSECUTIVE_EMPTY_CYCLES: int = 3
+    MAX_CONSECUTIVE_EMPTY_CYCLES: int = 5
     # Number of consecutive cycles during which the feed scroll position does not
     # move (used as a secondary exhaustion signal).
     MIN_UNMOVED_CYCLES: int = 2

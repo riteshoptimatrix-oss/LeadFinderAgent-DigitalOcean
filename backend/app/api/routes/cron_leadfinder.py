@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -84,16 +85,17 @@ async def _run_area_discovery_job(
         _area_jobs[job_id].update(
             {
                 "status": "failed",
-                "error": "Area discovery timed out while waiting for Gemini response. Please try again.",
+                "error": "Area discovery timed out while waiting for Opti Scrapper response. Please try again.",
                 "updated_at": time.monotonic(),
             }
         )
     except Exception as exc:
         logger.error(f"Area discovery job {job_id} failed: {exc}", exc_info=True)
+        safe_error = re.sub(r"\bgemini\b", "Opti Scrapper", str(exc) or "", flags=re.IGNORECASE).strip()
         _area_jobs[job_id].update(
             {
                 "status": "failed",
-                "error": str(exc) or "Failed to discover city areas.",
+                "error": safe_error or "Failed to discover city areas.",
                 "updated_at": time.monotonic(),
             }
         )

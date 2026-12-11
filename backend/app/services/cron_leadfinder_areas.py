@@ -85,30 +85,68 @@ REMOVE all of the following:
 ]"""
 
 
+def _try_extract_json_value(text: str) -> Optional[Any]:
+    """Attempt to parse a JSON array or object from raw text, tolerating surrounding prose."""
+    cleaned = re.sub(r",\s*([}\]])", r"\1", text.strip())
+    if not cleaned:
+        return None
+
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, (list, dict)):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+
+    decoder = json.JSONDecoder()
+    for idx, ch in enumerate(cleaned):
+        if ch not in "[{":
+            continue
+        try:
+            parsed, _ = decoder.raw_decode(cleaned, idx)
+            if isinstance(parsed, (list, dict)):
+                return parsed
+        except json.JSONDecodeError:
+            continue
+    return None
+
+
 def parse_areas_from_gemini_output(raw_text: str, fallback_city: str) -> Dict[str, Any]:
-    """Extract and deduplicate city & areas list from Gemini's raw response."""
+    """Extract and deduplicate city & areas list from Opti Scrapper's raw response."""
     if not raw_text or not raw_text.strip():
-        raise ValueError("Gemini returned an empty response.")
+        raise ValueError("Opti Scrapper returned an empty response.")
 
     cleaned = raw_text.strip()
-    # Strip markdown code fences if Gemini included them despite instructions
-    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\s*```$", "", cleaned)
+    candidates: List[str] = []
 
-    # Locate the JSON object boundaries
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start == -1 or end == -1 or end <= start:
-        raise ValueError("Could not find a valid JSON object in Gemini response.")
+    # Prefer fenced code blocks if present, even when wrapped in intro/outro prose
+    fenced_blocks = re.findall(r"```(?:json)?\s*([\s\S]*?)```", cleaned, flags=re.IGNORECASE)
+    candidates.extend(fenced_blocks)
 
-    json_slice = cleaned[start : end + 1]
-    # Remove trailing commas before ] or } if any
-    json_slice = re.sub(r",\s*([}\]])", r"\1", json_slice)
+    # Fallback: strip outer fences if any and inspect the full text
+    stripped = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+    stripped = re.sub(r"\s*```$", "", stripped)
+    candidates.append(stripped)
 
-    data = json.loads(json_slice)
-    raw_areas = data.get("areas")
-    if not isinstance(raw_areas, list):
-        raise ValueError("JSON response does not contain an 'areas' array.")
+    data: Optional[Any] = None
+    for candidate in candidates:
+        data = _try_extract_json_value(candidate)
+        if data is not None:
+            break
+
+    if data is None:
+        raise ValueError("Could not find a valid JSON array or object in Opti Scrapper response.")
+
+    if isinstance(data, list):
+        raw_areas = data
+        city_name = fallback_city.strip() or fallback_city
+    elif isinstance(data, dict):
+        raw_areas = data.get("areas")
+        if not isinstance(raw_areas, list):
+            raise ValueError("JSON response does not contain an 'areas' array.")
+        city_name = str(data.get("city") or fallback_city).strip() or fallback_city
+    else:
+        raise ValueError("Could not find a valid JSON array or object in Opti Scrapper response.")
 
     seen = set()
     deduped_areas: List[str] = []
@@ -124,9 +162,8 @@ def parse_areas_from_gemini_output(raw_text: str, fallback_city: str) -> Dict[st
             deduped_areas.append(name)
 
     if not deduped_areas:
-        raise ValueError("No valid area names were returned by Gemini.")
+        raise ValueError("No valid area names were returned by Opti Scrapper.")
 
-    city_name = str(data.get("city") or fallback_city).strip() or fallback_city
     return {"city": city_name, "areas": deduped_areas}
 
 

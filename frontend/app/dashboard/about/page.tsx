@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import { PageHeader } from '@/src/components/common/PageHeader';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search,
@@ -182,22 +183,15 @@ export default function AboutLeadFinderPage() {
 
   return (
     <div className="w-full space-y-6 pb-14">
-      {/* 1. CLEAN MINIMAL HERO */}
-      <section className="bg-white border border-slate-200/70 rounded-2xl p-6 sm:p-8 shadow-[0_2px_16px_rgba(15,23,42,0.03)]">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="space-y-3 max-w-2xl">
-            <span className="inline-flex items-center px-3 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-100/80 text-[11px] font-semibold">
-              About LeadFinder · Built by Team Opti Matrix
-            </span>
-            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight leading-snug">
-              Find businesses, verify contacts, and reach out — all in one place.
-            </h1>
-            <p className="text-sm text-slate-500 leading-relaxed">
-              LeadFinder replaces manual Google Maps copying and messy spreadsheets. Discover local businesses,
-              check their websites with AI, organize your pipeline, and send Email or WhatsApp campaigns from a single dashboard.
-            </p>
-          </div>
-
+      {/* 1. CLEAN MINIMAL HEADER */}
+      <PageHeader
+        breadcrumbs={[
+          { label: 'About & Flow', href: '#' },
+          { label: 'About LeadFinder Platform' },
+        ]}
+        title="About LeadFinder Platform"
+        description="Find businesses, verify contacts, and reach out — all in one place. Discover local businesses, check their websites with AI, organize your pipeline, and send Email or WhatsApp campaigns from a single dashboard."
+        action={
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <Link
               href="/dashboard/search"
@@ -214,8 +208,8 @@ export default function AboutLeadFinderPage() {
               <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
             </Link>
           </div>
-        </div>
-      </section>
+        }
+      />
 
       {/* 2. HOW IT WORKS IN 4 SIMPLE STEPS */}
       <section className="bg-white border border-slate-200/70 rounded-2xl p-6 shadow-[0_2px_16px_rgba(15,23,42,0.03)] space-y-5">

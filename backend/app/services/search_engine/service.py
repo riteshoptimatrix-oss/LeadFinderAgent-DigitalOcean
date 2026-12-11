@@ -504,6 +504,19 @@ class SearchService:
                     await engine.navigate_to_maps(search_query)
                 except Exception as e:
                     err_str = str(e)
+                    if "NO_RESULTS_FOUND" in err_str:
+                        logger.info(f"[SERVICE] No results on Google Maps for '{search_query}'; advancing.")
+                        await self._set_target_state(job_id, search_query, "COMPLETED")
+                        await self._mark_query_completed(job_id, search_query)
+                        consecutive_zero_queries += 1
+                        if max_consecutive_zero_queries and consecutive_zero_queries >= max_consecutive_zero_queries:
+                            saturated_early = True
+                            logger.info(
+                                f"[SATURATED] {consecutive_zero_queries} consecutive queries yielded 0 new leads. "
+                                "Ending area search early so next area can run."
+                            )
+                            break
+                        continue
                     logger.warning(f"Failed to navigate to Google Maps and load the results feed for '{search_query}': {err_str}")
                     if "RATE_LIMIT_DETECTED" in err_str:
                         await self.progress.log(job_id, stage="RATE_LIMIT", message=f"Google rate limit/CAPTCHA detected: {err_str}")

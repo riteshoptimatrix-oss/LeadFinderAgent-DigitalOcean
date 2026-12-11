@@ -47,6 +47,9 @@ def async_retry(retries=3, base_delay=2.0, max_delay=15.0):
                     return await func(*args, **kwargs)
                 except Exception as e:
                     last_exception = e
+                    err_msg = str(e)
+                    if "NO_RESULTS_FOUND" in err_msg or "RATE_LIMIT_DETECTED" in err_msg:
+                        raise
                     if attempt < retries - 1:
                         logger.warning(f"[RETRY] Attempt {attempt + 1}/{retries} failed for {func.__name__}: {str(e)}. Retrying in {delay}s...")
                         await asyncio.sleep(delay)
@@ -290,6 +293,21 @@ class PlaywrightEngine:
         except PlaywrightError as e:
             last_error = e
 
+        # Fast-exit if Google Maps explicitly rendered a "No results" state (avoid 15s+ reload/retry)
+        try:
+            body_text = await asyncio.wait_for(
+                self.page.evaluate(
+                    "() => (document.body && document.body.innerText) ? document.body.innerText.slice(0, 1500).toLowerCase() : ''"
+                ),
+                timeout=3.0,
+            )
+            if "no results found" in body_text or "google maps can't find" in body_text:
+                logger.info("[ENGINE] Google Maps returned explicit 'No results' state; skipping reload.")
+                raise Exception("NO_RESULTS_FOUND: Google Maps returned no results for this query.")
+        except Exception as no_res_exc:
+            if "NO_RESULTS_FOUND" in str(no_res_exc):
+                raise
+
         # Last resort: reload once and wait again for the feed
         logger.warning("[ENGINE] Feed not found on first load, reloading page and retrying...")
         try:
@@ -420,11 +438,17 @@ class PlaywrightEngine:
         except PlaywrightError:
             pass
 
+        try:
+            if await feed_locator.count() == 0:
+                return False
+        except PlaywrightError:
+            return False
+
         before = await self._snapshot_scroll_state()
 
         # Fallback: hover + mouse wheel + keyboard End/PageDown
         try:
-            await feed_locator.hover(timeout=800)
+            await feed_locator.hover(timeout=400)
             await self.page.mouse.wheel(0, 5000)
         except PlaywrightError:
             pass
@@ -432,7 +456,7 @@ class PlaywrightEngine:
         try:
             last_card = self.page.locator('div[role="feed"] > div:has(a[href*="/maps/place"])').last
             if await last_card.count() > 0:
-                await last_card.focus(timeout=800)
+                await last_card.focus(timeout=400)
                 await self.page.keyboard.press("End")
                 await self.page.keyboard.press("PageDown")
         except PlaywrightError:

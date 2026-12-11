@@ -805,10 +805,18 @@ def _map_legacy_auto_run_to_cron_record(
 
     kw = legacy_doc.get("current_keyword")
     keywords = [kw] if kw else list(default_keywords or [])
+
+    def _safe_len(val: Any) -> int:
+        if isinstance(val, int) and not isinstance(val, bool):
+            return max(0, val)
+        if isinstance(val, (list, tuple, set, dict)):
+            return len(val)
+        return 0
+
     total_areas = max(
         len(area_results),
-        len(legacy_doc.get("areas_scheduled") or []),
-        len(legacy_doc.get("area_queue_items") or []),
+        _safe_len(legacy_doc.get("areas_scheduled")),
+        _safe_len(legacy_doc.get("area_queue_items")),
     )
     return {
         "run_id": str(legacy_doc.get("_id") or uuid.uuid4()),

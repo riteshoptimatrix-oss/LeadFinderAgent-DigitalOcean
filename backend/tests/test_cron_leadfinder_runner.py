@@ -81,6 +81,7 @@ def test_legacy_auto_run_and_job_mapping():
         "trigger_type": "MANUAL",
         "status": "CANCELLED",
         "target_city": "Mahesana",
+        "areas_scheduled": 400,
         "daily_limit_target": 500,
         "total_collected": 2,
         "started_at": datetime(2026, 12, 9, 6, 33, 21, tzinfo=timezone.utc),
@@ -106,6 +107,7 @@ def test_legacy_auto_run_and_job_mapping():
     assert mapped_run["is_legacy"] is True
     assert mapped_run["city"] == "Mahesana"
     assert mapped_run["leads_collected"] == 2
+    assert mapped_run["total_areas"] == 400
     assert mapped_run["completed_areas"] == 2
     assert mapped_run["area_results"][0]["status"] == "EXHAUSTED"
     assert mapped_run["area_results"][1]["status"] == "COMPLETED"

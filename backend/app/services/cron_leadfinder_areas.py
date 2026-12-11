@@ -27,7 +27,7 @@ def build_area_discovery_prompt(country: str, state: str, city: str) -> str:
     clean_city = city.strip()
 
     return f"""# ROLE & OBJECTIVE
-Act as an expert Urban Geographer, GIS Data Analyst, and Postal Directory Specialist. Generate an exhaustive, deduplicated master list of all residential localities, commercial hubs, sub-localities, neighborhoods, villages absorbed into the city, industrial estates (GIDC/MIDC/SEZ/Industrial Parks), and suburbs for the target city.
+Act as an expert Urban Geographer, GIS Data Analyst, and Postal Directory Specialist. Generate an exhaustive, deduplicated master list of residential localities, commercial hubs, sub-localities, neighborhoods, villages absorbed into the city, industrial estates (GIDC/MIDC/SEZ/Industrial Parks), and suburbs for the target city.
 
 # TARGET LOCATION
 - Country: {clean_country}
@@ -45,37 +45,44 @@ Scan the metropolitan area zone by zone, using {clean_city}'s administrative zon
 6. North-West Zone
 7. South Zone & Southern Suburbs
 8. South-West Zone
-9. Outskirts, Suburbs & Industrial Corridors (Ring Roads, Highways, Industrial Estates, Logistics & Tech Parks)
-10. Key Arterial Corridors, Major Crossroads, Transit Hubs & Riverfront/Waterfront belts to cross-check.
+9. Outskirts, Suburbs & Industrial Estates (Ring Roads, Highways, Industrial Estates, Logistics & Tech Parks)
 
 # MULTI-PASS PROCESS (INTERNAL, DO NOT PRINT)
-- Pass 1: List all areas per zone.
-- Pass 2: Cross-check against municipal wards, major bus stops, metro/transit stations, railway stations, and local postal pincodes/ZIP codes.
-- Pass 3: Add missing micro-localities, absorbed villages, major crossroads, and new township pockets.
-- Pass 4: Deduplicate and normalize spelling.
+- Pass 1: List candidate areas per zone.
+- Pass 2: Cross-check candidates against municipal wards and postal pincodes to confirm they are real localities.
+- Pass 3: Add missing micro-localities, absorbed villages, and new township pockets.
+- Pass 4: Apply the Filter Rules below, deduplicate, normalize spelling, and remove anything outside the coverage boundary.
+
+# FILTER RULES (CRITICAL)
+A name is a LOCALITY only if it is a residential colony, neighborhood, pol/society-level cluster, village, market or business-area name, industrial estate, or township. Before including any item, check it against the rules below.
+
+REMOVE all of the following:
+- Roads, highways, lanes, ring roads, corridors, avenues, and any name ending in or containing "Road", "Marg", "Path", "Highway", "Cross Road", "Crossroad", "Corridor", "Avenue", "Lane", or "Bridge".
+- Circles, chowks, naka, and crossroads named only after a junction (e.g. "Airport Circle", "Pankore Naka", "Vaishnodevi Circle", "Khokhra Circle", "Bhadaj Circle", "Subhash Chowk", "L G Corner", "Income Tax").
+- Landmarks and single buildings: cinemas, malls, stadiums, hospitals, colleges, universities, schools, temples, bus/railway stations, bus stands (e.g. "S T Stand"), offices, bungalows, hotels, parks, and clubs.
+- Institutions and government offices (e.g. "Income Tax", "Civil Hospital", "Judges Bungalow", "Gujarat University").
+- Individual society, apartment, building, factory, or shop names.
+- Any area outside the {clean_city} metropolitan region.
 
 # DATA RULES
-1. Zero duplicates: each area appears exactly once. Assign it to its primary zone only.
-2. Standardized naming: use the most widely recognized English spelling. Merge spelling variants.
-3. Granularity: include both macro-areas and micro-localities/pockets.
-4. Include: residential colonies, commercial hubs, industrial estates, villages absorbed into the city, major crossroads, and new township areas.
-5. Exclude: individual society/apartment/building names, shops, schools, hospitals, and areas outside the {clean_city} metropolitan region.
-6. Completeness over brevity: never summarize, never use "etc." or "and more".
+1. Zero duplicates: each locality appears exactly once, under its primary zone.
+2. Merge variants into ONE entry: spelling variants (e.g. "Lapakaman" and "Lapkaman"), and an area with its GIDC, Gam, or Cross Road variant (e.g. "Vatva" and "Vatva GIDC" become "Vatva"; "Naroda" and "Naroda GIDC" become "Naroda"). Use the most widely recognized English spelling.
+3. Granularity: include both macro-areas and micro-localities/pockets, but only if they pass the Filter Rules.
+4. Include: residential colonies, named localities, sub-localities, neighborhoods, pol and society-level named clusters, commercial market or business-area names, industrial estates (GIDC/MIDC/SEZ/Industrial Parks), villages absorbed into the city, and new township areas.
+5. Completeness over brevity: never summarize, never use "etc." or "and more". Do not skip valid localities just to shorten the list.
+6. Self-check before output: scan the final list and remove any item that is a road, landmark, building, institution, or duplicate. Then output the final list.
 
 # OUTPUT FORMAT (STRICT)
-- Output ONLY one raw, valid JSON object. No markdown code fences, no intro, no explanation, no closing text.
+- Output ONLY one raw, valid JSON array of strings. No markdown code fences, no intro, no explanation, no closing text.
 - Use double quotes only. No trailing commas.
-- Every area name is a plain string in Title Case, with no zone labels, pincodes, or notes.
+- Every item is a plain string in Title Case, with no zone labels, pincodes, notes, or city name.
 - Exact structure:
 
-{{
-  "city": "{clean_city}",
-  "areas": [
-    "Area Name 1",
-    "Area Name 2",
-    "Area Name 3"
-  ]
-}}"""
+[
+  "Area Name 1",
+  "Area Name 2",
+  "Area Name 3"
+]"""
 
 
 def parse_areas_from_gemini_output(raw_text: str, fallback_city: str) -> Dict[str, Any]:

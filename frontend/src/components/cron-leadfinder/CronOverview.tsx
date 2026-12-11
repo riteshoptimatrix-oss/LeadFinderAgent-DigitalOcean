@@ -32,6 +32,9 @@ export default function CronOverview({
   const [showGuide, setShowGuide] = useState(true);
 
   const dailyLimit = config.dailyLimit || 500;
+  const totalToday = todayTotalLeads ?? todayCollected + (todayManualLeads ?? 0);
+  const clampedTotalToday = Math.min(totalToday, dailyLimit);
+  const totalProgressPercent = dailyLimit > 0 ? Math.round((clampedTotalToday / dailyLimit) * 100) : 0;
   const clampedCollected = Math.min(todayCollected, dailyLimit);
   const remaining = Math.max(0, dailyLimit - clampedCollected);
   const progressPercent = dailyLimit > 0 ? Math.round((clampedCollected / dailyLimit) * 100) : 0;
@@ -103,18 +106,18 @@ export default function CronOverview({
           </div>
           <div className="flex items-baseline justify-between gap-2">
             <div className="flex items-baseline gap-1">
-              <span className="text-xl font-bold text-slate-900">{clampedCollected}</span>
+              <span className="text-xl font-bold text-slate-900">{totalToday}</span>
               <span className="text-xs font-medium text-slate-400">/ {dailyLimit}</span>
             </div>
             <span className="text-[11px] font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full">
-              Total Today: {todayTotalLeads ?? todayCollected + (todayManualLeads ?? 0)}
+              {totalProgressPercent}%
             </span>
           </div>
           <div className="space-y-1.5">
             <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
               <div
                 className="h-full rounded-full bg-blue-600 transition-all duration-300"
-                style={{ width: `${progressPercent}%` }}
+                style={{ width: `${totalProgressPercent}%` }}
               />
             </div>
             <p className="text-[11px] text-slate-500">

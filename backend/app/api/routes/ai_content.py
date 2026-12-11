@@ -57,7 +57,7 @@ async def _execute_content_job(
     action_label: str = "generate_async",
     query_preview: str = "",
 ) -> None:
-    """Runs a Gemini content generation/modification task in the background and deducts credits only after response arrives."""
+    """Runs a Opti AI content generation/modification task in the background and deducts credits only after response arrives."""
     job = _content_jobs.get(job_id)
     if not job:
         return

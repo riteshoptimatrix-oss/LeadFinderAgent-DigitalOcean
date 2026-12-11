@@ -414,7 +414,7 @@ export default function CronLeadFinderPage() {
         </div>
         <h2 className="text-lg font-bold text-slate-900 mb-1.5">Access Restricted</h2>
         <p className="text-xs text-slate-500 max-w-md mb-6 leading-relaxed">
-          Cron LeadFinder has been disabled for your account by your administrator. Please contact your system administrator to enable access.
+          Auto LeadFinder has been disabled for your account by your administrator. Please contact your system administrator to enable access.
         </p>
         <button
           onClick={() => router.push('/dashboard')}
@@ -431,9 +431,9 @@ export default function CronLeadFinderPage() {
       <PageHeader
         breadcrumbs={[
           { label: 'AI & Automation', href: '#' },
-          { label: 'Cron LeadFinder' },
+          { label: 'Auto LeadFinder' },
         ]}
-        title="Cron LeadFinder"
+        title="Auto LeadFinder"
         description="Automated area-wise lead discovery on a recurring schedule."
       />
 

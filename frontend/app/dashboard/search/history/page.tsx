@@ -461,7 +461,7 @@ export default function SearchHistoryPage() {
       if (sortedGroupJobs.length > 1) {
         if (statusMetas.some((m) => m.key === 'PROCESSING' || m.key === 'PENDING')) {
           combinedStatusMeta = statusMetas.find((m) => m.key === 'PROCESSING' || m.key === 'PENDING')!;
-        } else if (hasAuto && !hasManual && totalCollected >= DAILY_LEAD_TARGET) {
+        } else if (totalCollected >= DAILY_LEAD_TARGET) {
           combinedStatusMeta = STATUS_META_MAP.COMPLETED;
         } else if (statusMetas.every((m) => m.key === 'COMPLETED')) {
           combinedStatusMeta = statusMetas[0];

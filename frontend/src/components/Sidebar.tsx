@@ -165,7 +165,7 @@ export default function Sidebar() {
       title: 'AI & Automation',
       items: [
         ...(hasCronLeadFinderAccess ? [{
-          name: 'Cron LeadFinder',
+          name: 'LeadFinder Scheduler',
           href: '/dashboard/cron-leadfinder',
           icon: CalendarClock,
           badgeBox: {

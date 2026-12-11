@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   Play,
@@ -24,6 +25,8 @@ export interface AreaRunItem {
   started_at?: string | null;
   completed_at?: string | null;
   duration_seconds?: number;
+  current_step?: string | null;
+  discovered?: number;
 }
 
 export interface CronRunRecord {
@@ -36,6 +39,8 @@ export interface CronRunRecord {
   leads_collected: number;
   current_area?: string;
   current_keyword?: string;
+  current_step?: string | null;
+  current_stage?: string | null;
   total_areas: number;
   completed_areas: number;
   area_results: AreaRunItem[];
@@ -116,6 +121,14 @@ export default function ScheduledTaskMonitor({
     ? new Date(monitor.next_run_at).toLocaleString()
     : null;
 
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (!isRunning) return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [isRunning]);
+
   return (
     <div className="space-y-5">
       {/* Control Bar */}
@@ -156,6 +169,12 @@ export default function ScheduledTaskMonitor({
                 <> · Starting Area: <strong className="text-blue-600">{monitor.starting_area}</strong></>
               ) : null}
             </p>
+            {isRunning && latestRun?.current_step && (
+              <p className="text-[11px] text-blue-700 mt-1 flex items-center gap-1.5 truncate max-w-2xl" title={latestRun.current_step}>
+                <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse shrink-0" />
+                <span className="truncate">{latestRun.current_step}</span>
+              </p>
+            )}
           </div>
         </div>
 
@@ -231,10 +250,24 @@ export default function ScheduledTaskMonitor({
         <div className="p-5">
           {areaItems.length > 0 ? (
             <div className="max-h-80 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pr-1">
-              {areaItems.map((item, idx) => (
+              {areaItems.map((item, idx) => {
+                const liveDuration =
+                  item.status === 'RUNNING' && item.started_at
+                    ? Math.max(
+                        item.duration_seconds ?? 0,
+                        Math.floor((nowMs - new Date(item.started_at).getTime()) / 1000)
+                      )
+                    : item.duration_seconds ?? 0;
+
+                return (
                 <div
                   key={`${item.area}-${idx}`}
-                  className="p-3 rounded-xl border border-slate-200/70 bg-slate-50/50 flex items-center justify-between gap-2"
+                  className={cn(
+                    'p-3 rounded-xl border flex items-center justify-between gap-2',
+                    item.status === 'RUNNING'
+                      ? 'border-blue-300 bg-blue-50/40'
+                      : 'border-slate-200/70 bg-slate-50/50'
+                  )}
                 >
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-slate-800 truncate" title={item.area}>
@@ -256,14 +289,19 @@ export default function ScheduledTaskMonitor({
                       <span className="text-[11px] font-medium text-slate-600">
                         {item.leads_saved} leads
                       </span>
-                      {typeof item.duration_seconds === 'number' && item.duration_seconds > 0 && (
+                      {liveDuration > 0 && (
                         <span className="text-[10.5px] text-slate-400">
-                          · {item.duration_seconds >= 60
-                            ? `${Math.floor(item.duration_seconds / 60)}m ${item.duration_seconds % 60}s`
-                            : `${item.duration_seconds}s`}
+                          · {liveDuration >= 60
+                            ? `${Math.floor(liveDuration / 60)}m ${liveDuration % 60}s`
+                            : `${liveDuration}s`}
                         </span>
                       )}
                     </div>
+                    {item.status === 'RUNNING' && item.current_step && (
+                      <p className="text-[10.5px] text-blue-600 truncate mt-1" title={item.current_step}>
+                        {item.current_step}
+                      </p>
+                    )}
                   </div>
 
                   {item.job_id && (
@@ -276,7 +314,8 @@ export default function ScheduledTaskMonitor({
                     </Link>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           ) : queuedAreas.length > 0 ? (
             <div className="max-h-80 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pr-1">

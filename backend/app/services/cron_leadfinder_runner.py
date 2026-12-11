@@ -785,7 +785,25 @@ async def get_user_cron_monitor(user_id: str) -> Dict[str, Any]:
                 for item in doc.get("area_results") or []:
                     if item.get("status") == "RUNNING" and item.get("job_id"):
                         live_cnt = await db["leads"].count_documents({"source_job_id": item["job_id"]})
-                        item["leads_saved"] = max(int(item.get("leads_saved") or 0), int(live_cnt))
+                        job_doc = None
+                        try:
+                            j_oid = ObjectId(item["job_id"]) if ObjectId.is_valid(str(item["job_id"])) else item["job_id"]
+                            job_doc = await db["search_jobs"].find_one(
+                                {"_id": j_oid},
+                                {"current_step": 1, "current_stage": 1, "total_found": 1, "completed_leads": 1},
+                            )
+                        except Exception:
+                            job_doc = None
+                        item["leads_saved"] = max(
+                            int(item.get("leads_saved") or 0),
+                            int(live_cnt),
+                            int((job_doc or {}).get("completed_leads") or 0),
+                        )
+                        if job_doc:
+                            item["current_step"] = job_doc.get("current_step")
+                            item["discovered"] = int(job_doc.get("total_found") or 0)
+                            doc["current_step"] = job_doc.get("current_step")
+                            doc["current_stage"] = job_doc.get("current_stage")
                         if item.get("started_at"):
                             try:
                                 st_dt = datetime.fromisoformat(str(item["started_at"]))

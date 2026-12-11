@@ -154,7 +154,8 @@ export default function CronLeadFinderPage() {
     },
     enabled: Boolean(userProfile && hasAccess),
     retry: false,
-    refetchInterval: (query) => (query.state.data?.is_running ? 2000 : 15000),
+    refetchOnWindowFocus: true,
+    refetchInterval: (query) => (query.state.data?.is_running ? 1500 : 5000),
   });
 
   const config: CronScrapingConfig = useMemo(() => {

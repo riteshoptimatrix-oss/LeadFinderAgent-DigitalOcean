@@ -126,6 +126,18 @@ async def get_user_daily_auto_leads_count(db: Any, user_id: str, tz_label: Optio
     return int(await db["leads"].count_documents(query))
 
 
+async def get_user_daily_total_leads_count(db: Any, user_id: str, tz_label: Optional[str] = None) -> int:
+    """Count all leads (Auto + Manual) saved for user_id since midnight in their configured timezone."""
+    if db is None:
+        return 0
+    start_utc = _start_of_today_utc(tz_label)
+    query = {
+        "user_id": str(user_id),
+        "created_at": {"$gte": start_utc},
+    }
+    return int(await db["leads"].count_documents(query))
+
+
 async def get_user_lifetime_auto_leads_count(db: Any, user_id: str) -> int:
     """Count total auto_leadfinder leads saved for user_id."""
     if db is None:
@@ -985,6 +997,8 @@ async def get_user_cron_monitor(user_id: str) -> Dict[str, Any]:
     daily_limit = int((config or {}).get("daily_limit", 500) or 500)
 
     today_collected = await get_user_daily_auto_leads_count(db, uid, tz_label) if db is not None else 0
+    today_total_leads = await get_user_daily_total_leads_count(db, uid, tz_label) if db is not None else 0
+    today_manual_leads = max(0, today_total_leads - today_collected)
     lifetime_leads = await get_user_lifetime_auto_leads_count(db, uid) if db is not None else 0
 
     active_run = None
@@ -1099,6 +1113,7 @@ async def get_user_cron_monitor(user_id: str) -> Dict[str, Any]:
 
     if active_run is not None:
         today_collected = max(today_collected, int(active_run.get("leads_collected") or 0))
+        today_total_leads = max(today_total_leads, today_collected + today_manual_leads)
 
     # Build upcoming area queue & schedule timing preview
     stored_areas = await get_user_stored_areas(uid)
@@ -1151,6 +1166,8 @@ async def get_user_cron_monitor(user_id: str) -> Dict[str, Any]:
         "is_active": is_active,
         "is_running": is_running,
         "today_collected": today_collected,
+        "today_total_leads": today_total_leads,
+        "today_manual_leads": today_manual_leads,
         "daily_limit": daily_limit,
         "lifetime_leads": lifetime_leads,
         "schedule_label": schedule_label,

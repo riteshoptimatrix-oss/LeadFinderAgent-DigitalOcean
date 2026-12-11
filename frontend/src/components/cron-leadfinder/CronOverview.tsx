@@ -9,6 +9,8 @@ import { cn } from '@/src/lib/utils';
 interface CronOverviewProps {
   config: CronScrapingConfig;
   todayCollected: number;
+  todayTotalLeads?: number;
+  todayManualLeads?: number;
   lifetimeLeads: number;
   areasDiscovered: number;
   isActive: boolean;
@@ -19,6 +21,8 @@ interface CronOverviewProps {
 export default function CronOverview({
   config,
   todayCollected,
+  todayTotalLeads,
+  todayManualLeads,
   lifetimeLeads,
   areasDiscovered,
   isActive,
@@ -97,15 +101,27 @@ export default function CronOverview({
             </span>
             <span className="w-2 h-2 rounded-full bg-blue-600" />
           </div>
-          <div className="flex items-baseline gap-1">
-            <span className="text-xl font-bold text-slate-900">{clampedCollected}</span>
-            <span className="text-xs font-medium text-slate-400">/ {dailyLimit}</span>
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="flex items-baseline gap-1">
+              <span className="text-xl font-bold text-slate-900">{clampedCollected}</span>
+              <span className="text-xs font-medium text-slate-400">/ {dailyLimit}</span>
+            </div>
+            <span className="text-[11px] font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full">
+              Total Today: {todayTotalLeads ?? todayCollected + (todayManualLeads ?? 0)}
+            </span>
           </div>
-          <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
-            <div
-              className="h-full rounded-full bg-blue-600 transition-all duration-300"
-              style={{ width: `${progressPercent}%` }}
-            />
+          <div className="space-y-1.5">
+            <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-blue-600 transition-all duration-300"
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Auto: <strong className="text-slate-700">{todayCollected}</strong>
+              {' · '}
+              Manual: <strong className="text-slate-700">{todayManualLeads ?? 0}</strong>
+            </p>
           </div>
         </div>
 

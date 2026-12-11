@@ -62,6 +62,8 @@ export interface CronMonitorData {
   is_active: boolean;
   is_running: boolean;
   today_collected: number;
+  today_total_leads?: number;
+  today_manual_leads?: number;
   daily_limit: number;
   lifetime_leads: number;
   schedule_label?: string | null;

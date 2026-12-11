@@ -472,6 +472,8 @@ export default function CronLeadFinderPage() {
         <CronOverview
           config={config}
           todayCollected={monitorData?.today_collected ?? 0}
+          todayTotalLeads={monitorData?.today_total_leads}
+          todayManualLeads={monitorData?.today_manual_leads}
           lifetimeLeads={monitorData?.lifetime_leads ?? 0}
           areasDiscovered={areasDiscovered}
           isActive={isRunning || isActive}

@@ -92,6 +92,7 @@ function statusBadgeClass(status: string) {
     case 'COMPLETED':
       return 'bg-emerald-50 text-emerald-700 border-emerald-200';
     case 'EXHAUSTED':
+    case 'LEADS ARE NOT AVAILABLE':
       return 'bg-amber-50 text-amber-700 border-amber-200';
     case 'STOPPED':
       return 'bg-slate-100 text-slate-600 border-slate-200';

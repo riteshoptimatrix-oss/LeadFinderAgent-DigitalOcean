@@ -119,7 +119,9 @@ function getNormalizedStatus(job: any): StatusMeta {
       return STATUS_META_MAP.LEADS_NOT_AVAILABLE;
     }
     if (rawStatus === 'FAILED') return STATUS_META_MAP.FAILED;
-    if (rawStatus === 'CANCELLED' || rawStatus === 'STOPPED') return STATUS_META_MAP.CANCELLED;
+    if (rawStatus === 'CANCELLED' || rawStatus === 'STOPPED') {
+      return collected < 10 ? STATUS_META_MAP.LEADS_NOT_AVAILABLE : STATUS_META_MAP.CANCELLED;
+    }
     if (rawStatus === 'PENDING' || rawStatus === 'QUEUED') return STATUS_META_MAP.PENDING;
     if (rawStatus === 'RUNNING' || rawStatus === 'PROCESSING') return STATUS_META_MAP.PROCESSING;
     if (rawStatus === 'PARTIALLY_COMPLETED') return STATUS_META_MAP.PARTIAL;

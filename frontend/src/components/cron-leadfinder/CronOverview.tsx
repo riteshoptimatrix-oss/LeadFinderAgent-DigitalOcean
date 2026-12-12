@@ -25,6 +25,7 @@ interface CronOverviewProps {
   lifetimeLeads: number;
   areasDiscovered: number;
   isActive: boolean;
+  isRunning?: boolean;
   cityProgression?: CityProgressionSummary | null;
   onToggleActive: () => void;
   onGoToConfig: () => void;
@@ -52,6 +53,7 @@ export default function CronOverview({
   lifetimeLeads,
   areasDiscovered,
   isActive,
+  isRunning = false,
   cityProgression,
   onToggleActive,
   onGoToConfig,
@@ -215,7 +217,11 @@ export default function CronOverview({
             <span
               className={cn(
                 'w-2 h-2 rounded-full',
-                isActive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'
+                isRunning
+                  ? 'bg-blue-500 animate-pulse'
+                  : isActive
+                    ? 'bg-emerald-500'
+                    : 'bg-slate-300'
               )}
             />
           </div>
@@ -223,22 +229,26 @@ export default function CronOverview({
             <p
               className={cn(
                 'text-base font-bold',
-                isActive ? 'text-emerald-600' : 'text-slate-900'
+                isRunning
+                  ? 'text-blue-600'
+                  : isActive
+                    ? 'text-emerald-600'
+                    : 'text-slate-900'
               )}
             >
-              {isActive ? 'Active' : 'Paused'}
+              {isRunning ? 'Running' : isActive ? 'Active' : 'Paused'}
             </p>
             <button
               type="button"
               onClick={onToggleActive}
               className={cn(
                 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer',
-                isActive
+                isRunning
                   ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
                   : 'bg-blue-600 hover:bg-blue-700 text-white shadow-2xs'
               )}
             >
-              {isActive ? (
+              {isRunning ? (
                 <>
                   <Square className="w-3 h-3 fill-current" />
                   <span>Stop Scraping</span>

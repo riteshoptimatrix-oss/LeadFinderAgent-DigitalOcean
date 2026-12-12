@@ -345,6 +345,8 @@ export default function CronLeadFinderPage() {
           : 'All running processes stopped.'
       );
       await refetchMonitor();
+      queryClient.invalidateQueries({ queryKey: ['cron-leadfinder-monitor'] });
+      queryClient.invalidateQueries({ queryKey: ['cron-leadfinder-config'] });
       queryClient.invalidateQueries({ queryKey: ['searchHistory'] });
       queryClient.invalidateQueries({ queryKey: ['searchJob'] });
     } catch {
@@ -604,7 +606,8 @@ export default function CronLeadFinderPage() {
           todayManualLeads={monitorData?.today_manual_leads}
           lifetimeLeads={monitorData?.lifetime_leads ?? 0}
           areasDiscovered={areasDiscovered}
-          isActive={isRunning || isActive}
+          isActive={isActive}
+          isRunning={isRunning}
           cityProgression={monitorData?.city_progression ?? null}
           onToggleActive={isRunning ? handleStopNow : handleRunNow}
           onGoToConfig={() => setActiveTab('configuration')}

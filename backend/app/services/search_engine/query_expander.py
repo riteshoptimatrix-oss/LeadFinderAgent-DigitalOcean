@@ -416,16 +416,18 @@ class QueryExpander:
         # ---------------- Tier 1: Primary Exact Queries ----------------
         if area and city and state:
             add_query(f"{keyword} in {area}, {city}, {state}")
-            add_query(f"{keyword} near {area}, {city}, {state}")
             if area_focused:
-                add_query(f"{keyword} {area} {city}")
-                synonyms = cls.get_synonyms_for_keyword(keyword)
-                for syn in synonyms[:4]:
-                    add_query(f"{syn} in {area}, {city}, {state}")
                 logger.info(
-                    f"[EXPANDER] Generated {len(queries)} area-focused queries for '{area}, {city}'."
+                    f"[EXPANDER] Generated {len(queries)} single area-focused query for '{area}, {city}'."
                 )
                 return queries
+            add_query(f"{keyword} near {area}, {city}, {state}")
+        elif area_focused and area and city:
+            add_query(f"{keyword} in {area}, {city}")
+            logger.info(
+                f"[EXPANDER] Generated {len(queries)} single area-focused query for '{area}, {city}'."
+            )
+            return queries
         if city and state:
             add_query(f"{keyword} in {city}, {state}")
             add_query(f"{keyword} near {city}, {state}")

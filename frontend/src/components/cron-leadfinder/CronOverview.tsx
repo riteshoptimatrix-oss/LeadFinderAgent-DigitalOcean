@@ -1,9 +1,20 @@
 'use client';
 
 import { useState, useMemo } from 'react';
-import Link from 'next/link';
-import { HelpCircle, Play, Square } from 'lucide-react';
+import {
+  HelpCircle,
+  Play,
+  Square,
+  MapPin,
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  XCircle,
+  Search,
+} from 'lucide-react';
 import type { CronScrapingConfig } from './SearchScrapingPreferences';
+import type { CityProgressionSummary } from './ScheduledTaskMonitor';
 import { cn } from '@/src/lib/utils';
 
 interface CronOverviewProps {
@@ -14,8 +25,23 @@ interface CronOverviewProps {
   lifetimeLeads: number;
   areasDiscovered: number;
   isActive: boolean;
+  cityProgression?: CityProgressionSummary | null;
   onToggleActive: () => void;
   onGoToConfig: () => void;
+}
+
+function cityStatusBadgeClass(status: string) {
+  switch (status) {
+    case 'Completed':
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    case 'In Progress':
+      return 'bg-blue-50 text-blue-700 border-blue-200';
+    case 'Failed':
+      return 'bg-rose-50 text-rose-700 border-rose-200';
+    case 'Pending':
+    default:
+      return 'bg-slate-50 text-slate-600 border-slate-200';
+  }
 }
 
 export default function CronOverview({
@@ -26,10 +52,14 @@ export default function CronOverview({
   lifetimeLeads,
   areasDiscovered,
   isActive,
+  cityProgression,
   onToggleActive,
   onGoToConfig,
 }: CronOverviewProps) {
   const [showGuide, setShowGuide] = useState(true);
+  const [citySearch, setCitySearch] = useState('');
+  const [cityStatusFilter, setCityStatusFilter] = useState<string>('ALL');
+  const [visibleCitiesCount, setVisibleCitiesCount] = useState(20);
 
   const dailyLimit = config.dailyLimit || 500;
   const totalToday = todayTotalLeads ?? todayCollected + (todayManualLeads ?? 0);
@@ -91,6 +121,27 @@ export default function CronOverview({
     const timeStr = `${yyyy}-${mm}-${dd} ${config.hour}:${config.minute} ${config.period} ${tzAbbr}`;
     return isActive ? `Next: ${timeStr}` : `Paused · ${timeStr}`;
   }, [config.hour, config.minute, config.period, tzAbbr, tzIana, isActive]);
+
+  const filteredCities = useMemo(() => {
+    const all = cityProgression?.cities ?? [];
+    const q = citySearch.trim().toLowerCase();
+    return all.filter((item) => {
+      if (cityStatusFilter !== 'ALL' && item.status !== cityStatusFilter) return false;
+      if (q && !item.city.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [cityProgression?.cities, citySearch, cityStatusFilter]);
+
+  const displayedCities = useMemo(
+    () => filteredCities.slice(0, visibleCitiesCount),
+    [filteredCities, visibleCitiesCount]
+  );
+
+  const cityPercent = useMemo(() => {
+    const total = cityProgression?.total_cities ?? 0;
+    const completed = cityProgression?.completed_cities_count ?? 0;
+    return total > 0 ? Math.round((completed / total) * 100) : 0;
+  }, [cityProgression?.total_cities, cityProgression?.completed_cities_count]);
 
   return (
     <div className="w-full space-y-4">
@@ -203,6 +254,259 @@ export default function CronOverview({
           <p className="text-[10.5px] text-slate-400 truncate w-full">{nextRunLabel}</p>
         </div>
       </div>
+
+      {/* Row 2: City-Wise Automatic Progression & Next City Indicator */}
+      {cityProgression && cityProgression.total_cities > 0 && (
+        <div className="bg-white border border-slate-200/80 rounded-xl p-4 shadow-[0_2px_12px_rgba(15,23,42,0.02)] space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-blue-600" />
+              <h3 className="text-xs font-bold text-slate-900">
+                City-Wise Execution Progress
+                {cityProgression.state || cityProgression.country ? (
+                  <span className="font-medium text-slate-500">
+                    {' '}
+                    · {[cityProgression.state, cityProgression.country].filter(Boolean).join(', ')}
+                  </span>
+                ) : null}
+              </h3>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-600">
+              <span>
+                {cityProgression.completed_cities_count} / {cityProgression.total_cities} Cities Completed ({cityPercent}%)
+              </span>
+            </div>
+          </div>
+
+          {cityProgression.workflow_completed && (
+            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>
+                All {cityProgression.total_cities} cities and their areas in{' '}
+                {[cityProgression.state, cityProgression.country].filter(Boolean).join(', ') || 'the queue'}{' '}
+                have been processed successfully.
+              </span>
+            </div>
+          )}
+
+          {/* Next City Indicator Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 space-y-1">
+              <span className="text-[10.5px] font-semibold text-slate-400 uppercase tracking-wider">
+                Current City
+              </span>
+              <p className="text-sm font-bold text-slate-900 truncate">
+                {cityProgression.current_city || 'None'}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 space-y-1">
+              <span className="text-[10.5px] font-semibold text-slate-400 uppercase tracking-wider">
+                Current Status
+              </span>
+              <div>
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold',
+                    cityStatusBadgeClass(cityProgression.current_status || 'Pending')
+                  )}
+                >
+                  {cityProgression.current_status === 'In Progress' && (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  )}
+                  {cityProgression.current_status === 'Completed' && (
+                    <CheckCircle2 className="w-3 h-3" />
+                  )}
+                  {cityProgression.current_status === 'Failed' && (
+                    <XCircle className="w-3 h-3" />
+                  )}
+                  {cityProgression.current_status === 'Pending' && <Clock className="w-3 h-3" />}
+                  {cityProgression.current_status || 'Pending'}
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 space-y-1">
+              <span className="text-[10.5px] font-semibold text-slate-400 uppercase tracking-wider">
+                Next City
+              </span>
+              <p className="text-sm font-bold text-blue-700 truncate flex items-center gap-1.5">
+                {cityProgression.next_city ? (
+                  <>
+                    <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{cityProgression.next_city}</span>
+                  </>
+                ) : (
+                  <span className="text-slate-500 font-semibold">None</span>
+                )}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 space-y-1">
+              <span className="text-[10.5px] font-semibold text-slate-400 uppercase tracking-wider">
+                Completed Cities
+              </span>
+              <p
+                className="text-xs font-semibold text-slate-700 truncate"
+                title={
+                  cityProgression.completed_cities.length > 0
+                    ? cityProgression.completed_cities.join(', ')
+                    : 'None'
+                }
+              >
+                {cityProgression.completed_cities.length > 0
+                  ? `${cityProgression.completed_cities.length} (${cityProgression.completed_cities.slice(0, 3).join(', ')}${cityProgression.completed_cities.length > 3 ? '…' : ''})`
+                  : 'None'}
+              </p>
+            </div>
+          </div>
+
+          {/* Search & Status Filter */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={citySearch}
+                onChange={(e) => {
+                  setCitySearch(e.target.value);
+                  setVisibleCitiesCount(20);
+                }}
+                placeholder="Search cities..."
+                className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 focus:bg-white"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(['ALL', 'In Progress', 'Completed', 'Pending', 'Failed'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => {
+                    setCityStatusFilter(st);
+                    setVisibleCitiesCount(20);
+                  }}
+                  className={cn(
+                    'px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer',
+                    cityStatusFilter === st
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  )}
+                >
+                  {st === 'ALL' ? `All (${cityProgression.total_cities})` : st}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* City-Wise Progress Table */}
+          <div className="overflow-x-auto border border-slate-200/80 rounded-xl">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50/80 border-b border-slate-200/80 text-[10.5px] font-bold text-slate-500 uppercase tracking-wider">
+                  <th className="py-2.5 px-3">#</th>
+                  <th className="py-2.5 px-3">City Name</th>
+                  <th className="py-2.5 px-3 text-right">Total Areas</th>
+                  <th className="py-2.5 px-3 text-right">Completed Areas</th>
+                  <th className="py-2.5 px-3 text-right">Pending Areas</th>
+                  <th className="py-2.5 px-3">City Processing Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {displayedCities.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-slate-400">
+                      No cities match the selected filter.
+                    </td>
+                  </tr>
+                ) : (
+                  displayedCities.map((item) => {
+                    const isCurrent =
+                      cityProgression.current_city &&
+                      item.city.toLowerCase() === cityProgression.current_city.toLowerCase();
+                    const isNext =
+                      cityProgression.next_city &&
+                      item.city.toLowerCase() === cityProgression.next_city.toLowerCase();
+
+                    return (
+                      <tr
+                        key={`${item.city}-${item.order}`}
+                        className={cn(
+                          'hover:bg-slate-50/60 transition-colors',
+                          isCurrent && 'bg-blue-50/30'
+                        )}
+                      >
+                        <td className="py-2.5 px-3 text-slate-400 font-medium tabular-nums">
+                          {item.order}
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold text-slate-900">
+                          <div className="flex items-center gap-2">
+                            <span>{item.city}</span>
+                            {isCurrent && (
+                              <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 text-[10px] font-bold">
+                                Current
+                              </span>
+                            )}
+                            {isNext && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-bold">
+                                Next
+                              </span>
+                            )}
+                          </div>
+                          {item.error && (
+                            <p className="text-[10.5px] text-rose-600 font-normal mt-0.5">
+                              {item.error}
+                            </p>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-slate-700 font-medium tabular-nums">
+                          {item.total_areas}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-emerald-700 font-semibold tabular-nums">
+                          {item.completed_areas}
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-amber-700 font-semibold tabular-nums">
+                          {item.pending_areas}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span
+                            className={cn(
+                              'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-semibold',
+                              cityStatusBadgeClass(item.status)
+                            )}
+                          >
+                            {item.status === 'In Progress' && (
+                              <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                            )}
+                            {item.status === 'Completed' && (
+                              <CheckCircle2 className="w-2.5 h-2.5" />
+                            )}
+                            {item.status === 'Failed' && <XCircle className="w-2.5 h-2.5" />}
+                            {item.status === 'Pending' && <Clock className="w-2.5 h-2.5" />}
+                            {item.status}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {filteredCities.length > visibleCitiesCount && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => setVisibleCitiesCount((prev) => prev + 30)}
+                className="px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Show More Cities ({filteredCities.length - visibleCitiesCount} remaining)
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Row 3: How Auto LeadFinder Works */}
       <div className="bg-white border border-slate-200/80 rounded-xl p-4 shadow-[0_2px_12px_rgba(15,23,42,0.02)] space-y-3">

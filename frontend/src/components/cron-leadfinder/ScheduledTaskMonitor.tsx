@@ -58,6 +58,36 @@ export interface QueuedAreaItem {
   is_next: boolean;
 }
 
+export interface CityProgressItem {
+  city: string;
+  order: number;
+  status: 'Completed' | 'In Progress' | 'Pending' | 'Failed' | string;
+  total_areas: number;
+  completed_areas: number;
+  pending_areas: number;
+  failed_areas: number;
+  leads_collected: number;
+  error?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+}
+
+export interface CityProgressionSummary {
+  country: string;
+  state: string;
+  total_cities: number;
+  completed_cities_count: number;
+  in_progress_cities_count: number;
+  pending_cities_count: number;
+  failed_cities_count: number;
+  current_city?: string | null;
+  current_status?: string;
+  next_city?: string | null;
+  completed_cities: string[];
+  workflow_completed: boolean;
+  cities: CityProgressItem[];
+}
+
 export interface CronMonitorData {
   is_active: boolean;
   is_running: boolean;
@@ -70,6 +100,7 @@ export interface CronMonitorData {
   next_run_at?: string | null;
   starting_area?: string | null;
   queued_areas?: QueuedAreaItem[];
+  city_progression?: CityProgressionSummary | null;
   active_run: CronRunRecord | null;
   recent_runs: CronRunRecord[];
 }

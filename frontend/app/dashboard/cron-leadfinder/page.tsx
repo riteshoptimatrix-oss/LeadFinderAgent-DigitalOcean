@@ -1,9 +1,9 @@
 'use client';
 
-import { useState, useMemo, useEffect, useSyncExternalStore, useCallback } from 'react';
+import { useState, useMemo, useEffect, useSyncExternalStore, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Country, State } from 'country-state-city';
+import { Country, State, City } from 'country-state-city';
 import { toast } from 'sonner';
 import {
   LayoutDashboard,
@@ -120,6 +120,7 @@ export default function CronLeadFinderPage() {
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [discoveringCity, setDiscoveringCity] = useState<string>('');
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+  const backfilledQueueForRef = useRef<string | null>(null);
 
   // Verify user-wise access permission
   const { data: userProfile, isLoading: isProfileLoading } = useQuery({
@@ -202,16 +203,49 @@ export default function CronLeadFinderPage() {
   const isRunning = Boolean(monitorData?.is_running);
 
   const persistConfigToBackend = useCallback(
-    async (next: CronScrapingConfig, nextIsActive?: boolean) => {
+    async (
+      next: CronScrapingConfig,
+      nextIsActive?: boolean,
+      options?: { resetCityQueue?: boolean }
+    ) => {
       writeConfigToStorage(next);
       const countryObj = Country.getCountryByCode(next.countryCode);
       const stateObj = State.getStateByCodeAndCountry(next.stateCode, next.countryCode);
+
+      const rawStateCities =
+        next.countryCode && next.stateCode
+          ? City.getCitiesOfState(next.countryCode, next.stateCode).map((c) => c.name)
+          : [];
+      const seenCities = new Set<string>();
+      const dedupedCities: string[] = [];
+      for (const name of rawStateCities) {
+        const clean = name.trim();
+        const key = clean.toLowerCase();
+        if (clean && !seenCities.has(key)) {
+          seenCities.add(key);
+          dedupedCities.push(clean);
+        }
+      }
+      const targetCity = next.city.trim();
+      let cityQueue: string[] = dedupedCities;
+      if (targetCity) {
+        const targetIdx = dedupedCities.findIndex(
+          (c) => c.toLowerCase() === targetCity.toLowerCase()
+        );
+        cityQueue =
+          targetIdx >= 0
+            ? [...dedupedCities.slice(targetIdx), ...dedupedCities.slice(0, targetIdx)]
+            : [targetCity, ...dedupedCities];
+      }
+
       await api.put('/cron-leadfinder/config', {
         country_code: next.countryCode,
         country: countryObj?.name || next.countryCode,
         state_code: next.stateCode,
         state: stateObj?.name || next.stateCode,
         city: next.city,
+        city_queue: cityQueue,
+        reset_city_queue: Boolean(options?.resetCityQueue),
         keyword: next.keyword,
         target_cap: next.targetCap || 'ALL',
         daily_limit: next.dailyLimit || 500,
@@ -245,7 +279,7 @@ export default function CronLeadFinderPage() {
     );
     try {
       await api.delete('/cron-leadfinder/areas');
-      await persistConfigToBackend(EMPTY_CRON_CONFIG, false);
+      await persistConfigToBackend(EMPTY_CRON_CONFIG, false, { resetCityQueue: true });
     } catch {
       // Ignore if none stored
     }
@@ -391,6 +425,49 @@ export default function CronLeadFinderPage() {
 
   const areasDiscovered = areasData?.areas?.length ?? 0;
 
+  // Keep DiscoveredAreasPanel synced when backend auto-advances to the next city
+  useEffect(() => {
+    const remoteCity = String(monitorData?.config?.city || '').trim();
+    const storedCity = String(areasData?.city || '').trim();
+    if (
+      remoteCity &&
+      storedCity &&
+      remoteCity.toLowerCase() !== storedCity.toLowerCase() &&
+      !activeJobId
+    ) {
+      queryClient.invalidateQueries({
+        queryKey: ['cron-leadfinder-areas', userProfile?.id || userProfile?.email],
+      });
+    }
+  }, [
+    monitorData?.config?.city,
+    areasData?.city,
+    activeJobId,
+    queryClient,
+    userProfile?.id,
+    userProfile?.email,
+  ]);
+
+  // Backfill city_queue automatically for existing saved configs that predate multi-city progression
+  useEffect(() => {
+    const remote = monitorData?.config;
+    if (!remote) return;
+    const remoteQueue = Array.isArray(remote.city_queue) ? remote.city_queue : [];
+    const key = `${config.countryCode}|${config.stateCode}|${config.city}`;
+    if (
+      remoteQueue.length === 0 &&
+      config.countryCode &&
+      config.stateCode &&
+      config.city &&
+      backfilledQueueForRef.current !== key
+    ) {
+      backfilledQueueForRef.current = key;
+      persistConfigToBackend(config).catch(() => {
+        // Non-fatal: will retry on next manual save
+      });
+    }
+  }, [monitorData?.config, config, persistConfigToBackend]);
+
   const activeTabMeta = useMemo(
     () => TABS.find((t) => t.id === activeTab) || TABS[0],
     [activeTab]
@@ -477,6 +554,7 @@ export default function CronLeadFinderPage() {
           lifetimeLeads={monitorData?.lifetime_leads ?? 0}
           areasDiscovered={areasDiscovered}
           isActive={isRunning || isActive}
+          cityProgression={monitorData?.city_progression ?? null}
           onToggleActive={isRunning ? handleStopNow : handleRunNow}
           onGoToConfig={() => setActiveTab('configuration')}
         />

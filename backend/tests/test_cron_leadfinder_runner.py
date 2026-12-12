@@ -8,8 +8,13 @@ from app.services.cron_leadfinder_runner import (
     _finalize_running_area_results,
     _map_legacy_auto_run_to_cron_record,
     _map_legacy_search_job_to_cron_record,
+    build_city_progression_summary,
     compute_area_quota,
     compute_next_area_cursor,
+    find_next_actionable_city,
+    find_next_pending_city,
+    init_city_progress,
+    normalize_city_queue,
     normalize_keywords,
     parse_iana_timezone,
     parse_schedule_to_24h,
@@ -127,3 +132,61 @@ def test_legacy_auto_run_and_job_mapping():
     assert mapped_job["is_legacy"] is True
     assert mapped_job["leads_collected"] == 15
     assert mapped_job["area_results"][0]["job_id"] == "6b18f0000000000000000001"
+
+
+def test_city_queue_and_progression_helpers():
+    queue = normalize_city_queue(["Pune", "Mumbai", "Nashik", "Nagpur", "mumbai"], initial_city="Mumbai")
+    assert queue == ["Mumbai", "Nashik", "Nagpur", "Pune"]
+
+    progress = init_city_progress(queue)
+    assert progress["mumbai"]["status"] == "Pending"
+    assert progress["pune"]["order"] == 4
+
+    progress["mumbai"]["status"] = "Completed"
+    progress["mumbai"]["total_areas"] = 2
+    progress["mumbai"]["completed_areas_list"] = ["Andheri", "Bandra"]
+
+    progress["nashik"]["status"] = "In Progress"
+    progress["nashik"]["total_areas"] = 3
+    progress["nashik"]["completed_areas_list"] = ["Panchavati"]
+
+    assert find_next_pending_city(queue, progress, after_city="Nashik") == "Nagpur"
+    assert find_next_actionable_city(queue, progress, preferred_city="Mumbai") == "Nashik"
+
+    summary = build_city_progression_summary(
+        config={
+            "country": "India",
+            "state": "Maharashtra",
+            "city": "Nashik",
+            "city_queue": queue,
+            "city_progress": progress,
+        },
+        stored_areas={"city": "Nashik", "areas": ["Panchavati", "Cidco", "Satpur"]},
+        active_run=None,
+    )
+    assert summary["current_city"] == "Nashik"
+    assert summary["current_status"] == "In Progress"
+    assert summary["next_city"] == "Nagpur"
+    assert summary["completed_cities"] == ["Mumbai"]
+    assert summary["workflow_completed"] is False
+
+    # Mark remaining cities Completed
+    for k, areas in [("nashik", ["Panchavati", "Cidco", "Satpur"]), ("nagpur", ["Dharampeth"]), ("pune", ["Kothrud"])]:
+        progress[k]["status"] = "Completed"
+        progress[k]["total_areas"] = len(areas)
+        progress[k]["completed_areas_list"] = areas
+
+    done_summary = build_city_progression_summary(
+        config={
+            "country": "India",
+            "state": "Maharashtra",
+            "city": "Pune",
+            "city_queue": queue,
+            "city_progress": progress,
+        },
+        stored_areas={"city": "Pune", "areas": ["Kothrud"]},
+        active_run=None,
+    )
+    assert done_summary["workflow_completed"] is True
+    assert done_summary["next_city"] is None
+    assert done_summary["completed_cities_count"] == 4

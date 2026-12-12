@@ -196,6 +196,8 @@ class CronConfigRequest(BaseModel):
     period: str = Field("AM", max_length=4)
     timezone: str = Field("Asia/Kolkata (IST)", max_length=80)
     selected_areas: Optional[List[str]] = None
+    city_queue: Optional[List[str]] = None
+    reset_city_queue: bool = False
     is_active: bool = False
 
 
@@ -246,7 +248,7 @@ async def run_cron_leadfinder_now(
             detail="Please configure and save your target city and keyword before running.",
         )
     areas_doc = await get_user_stored_areas(user_id)
-    if not areas_doc or not areas_doc.get("areas"):
+    if (not areas_doc or not areas_doc.get("areas")) and not cfg.get("city_queue"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No discovered areas found for your city. Please wait for area discovery to finish.",

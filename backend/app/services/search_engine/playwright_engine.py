@@ -116,23 +116,35 @@ class PlaywrightEngine:
     async def _start_browser_internal(self):
         from app.core.browser import get_browser, shared_browser_manager
 
-        await shared_browser_manager.semaphore.acquire()
+        try:
+            await asyncio.wait_for(shared_browser_manager.semaphore.acquire(), timeout=45.0)
+        except asyncio.TimeoutError:
+            raise Exception("BROWSER_BUSY_TIMEOUT: Timed out waiting for a free browser concurrency slot.")
         self._slot_acquired = True
         try:
-            self.browser = await get_browser()
+            self.browser = await asyncio.wait_for(get_browser(), timeout=30.0)
             self._uses_shared_browser = True
+
+            self.context = await asyncio.wait_for(
+                self.browser.new_context(
+                    viewport={'width': 1280, 'height': 800},
+                    user_agent=random.choice(_USER_AGENTS),
+                    locale='en-US',
+                    extra_http_headers={'Accept-Language': 'en-US,en;q=0.9'},
+                ),
+                timeout=15.0,
+            )
+            await asyncio.wait_for(self.context.add_init_script(_STEALTH_INIT_SCRIPT), timeout=10.0)
         except Exception:
+            if self.context:
+                try:
+                    await asyncio.wait_for(self.context.close(), timeout=5.0)
+                except Exception:
+                    pass
+                self.context = None
             self._slot_acquired = False
             shared_browser_manager.semaphore.release()
             raise
-
-        self.context = await self.browser.new_context(
-            viewport={'width': 1280, 'height': 800},
-            user_agent=random.choice(_USER_AGENTS),
-            locale='en-US',
-            extra_http_headers={'Accept-Language': 'en-US,en;q=0.9'},
-        )
-        await self.context.add_init_script(_STEALTH_INIT_SCRIPT)
 
         # Abort only heavy/tracking resources using targeted URL patterns so Google Maps
         # JS/CSS/XHR requests never stall on the Python-Playwright IPC bridge.
@@ -155,8 +167,20 @@ class PlaywrightEngine:
             except Exception:
                 pass
 
-        await self.context.route(_BLOCKED_RESOURCE_PATTERN, _abort_route)
-        self.page = await self.context.new_page()
+        try:
+            await asyncio.wait_for(self.context.route(_BLOCKED_RESOURCE_PATTERN, _abort_route), timeout=10.0)
+            self.page = await asyncio.wait_for(self.context.new_page(), timeout=15.0)
+        except Exception:
+            if self.context:
+                try:
+                    await asyncio.wait_for(self.context.close(), timeout=5.0)
+                except Exception:
+                    pass
+                self.context = None
+            if self._slot_acquired:
+                self._slot_acquired = False
+                shared_browser_manager.semaphore.release()
+            raise
         logger.info("[ENGINE] Turbo browser started successfully.")
         
     async def close(self):

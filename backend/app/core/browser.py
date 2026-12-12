@@ -67,12 +67,15 @@ class SharedBrowserManager:
             await self._close_locked()
 
         if self._playwright is None:
-            self._playwright = await async_playwright().start()
+            self._playwright = await asyncio.wait_for(async_playwright().start(), timeout=20.0)
 
         logger.info("[BROWSER] Launching shared headless Chromium instance...")
-        self._browser = await self._playwright.chromium.launch(
-            headless=True,
-            args=_DEFAULT_LAUNCH_ARGS,
+        self._browser = await asyncio.wait_for(
+            self._playwright.chromium.launch(
+                headless=True,
+                args=_DEFAULT_LAUNCH_ARGS,
+            ),
+            timeout=30.0,
         )
         logger.info("[BROWSER] Shared Chromium launched and connected.")
         return self._browser
@@ -98,14 +101,14 @@ class SharedBrowserManager:
     async def _close_locked(self) -> None:
         if self._browser is not None:
             try:
-                await self._browser.close()
+                await asyncio.wait_for(self._browser.close(), timeout=5.0)
             except Exception as exc:
                 logger.warning(f"[BROWSER] Error closing shared browser: {exc}")
             self._browser = None
 
         if self._playwright is not None:
             try:
-                await self._playwright.stop()
+                await asyncio.wait_for(self._playwright.stop(), timeout=5.0)
             except Exception as exc:
                 logger.warning(f"[BROWSER] Error stopping Playwright: {exc}")
             self._playwright = None

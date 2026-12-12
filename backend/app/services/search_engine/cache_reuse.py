@@ -297,10 +297,7 @@ class SearchCacheReuseService:
             job_query["city"] = _exact_ci_regex(city)
         if area:
             job_query["area"] = _exact_ci_regex(area)
-        else:
-            job_query["$and"] = [
-                {"$or": [{"area": {"$in": [None, ""]}}, {"area": {"$exists": False}}]}
-            ]
+        # When area is blank (city/state-wide search), allow matching leads from any area within that city/state.
 
         jobs = (
             await db["search_jobs"]
@@ -342,6 +339,8 @@ class SearchCacheReuseService:
         )
         now = datetime.now(timezone.utc)
 
+        cache_leads: List[Dict[str, Any]] = []
+        cache_source_job_id: Optional[str] = None
         cache_entry = await db["search_cache"].find_one({"search_fingerprint": fp})
         if cache_entry:
             expires_at = cache_entry.get("expires_at")
@@ -367,37 +366,59 @@ class SearchCacheReuseService:
                         {"_id": cache_entry["_id"]},
                         {"$inc": {"reuse_count": 1}, "$set": {"last_reused_at": now}},
                     )
-                    return raw_leads[:limit], cache_entry.get("source_job_id"), True
+                    if len(raw_leads) >= limit:
+                        return raw_leads[:limit], cache_entry.get("source_job_id"), True
+                    # Cached entry has fewer leads than requested; keep them and also check fallback `leads`
+                    cache_leads = raw_leads
+                    cache_source_job_id = cache_entry.get("source_job_id")
             elif not is_fresh:
                 logger.info(f"[CACHE_REUSE] Cache entry expired for fp={fp[:12]}...; will refresh via scraper.")
                 return [], None, False
 
-        # Fallback: inspect existing `search_jobs` + `leads` (for searches run prior to `search_cache`)
+        # Fallback: inspect existing `search_jobs` + `leads` (for legacy data, cross-area city searches, or larger limits)
         matched_job_ids = await self._find_matching_job_ids(
             db, keyword=keyword, area=area, city=city, state=state, country=country
         )
-        primary_source_job_id = matched_job_ids[0] if matched_job_ids else None
+        primary_source_job_id = cache_source_job_id or (matched_job_ids[0] if matched_job_ids else None)
 
         or_branches: List[Dict[str, Any]] = []
         if matched_job_ids:
             or_branches.append({"source_job_id": {"$in": matched_job_ids}})
             or_branches.append({"job_id": {"$in": matched_job_ids}})
 
-        direct_match: Dict[str, Any] = {
-            "$or": [
-                {"search_keyword": _exact_ci_regex(keyword)},
-                {"category": _exact_ci_regex(keyword)},
-            ]
-        }
+        # Match keyword variants (e.g. singular/plural) against search_keyword, category, google_category
+        kw_variants = {_clean_text(keyword)}
+        kw_low = _clean_text(keyword).lower()
+        if kw_low.endswith("ies") and len(kw_low) > 3:
+            kw_variants.add(kw_low[:-3] + "y")
+        elif kw_low.endswith("y") and len(kw_low) > 2:
+            kw_variants.add(kw_low[:-1] + "ies")
+        elif kw_low.endswith("s") and len(kw_low) > 2:
+            kw_variants.add(kw_low[:-1])
+        else:
+            kw_variants.add(kw_low + "s")
+
+        kw_or: List[Dict[str, Any]] = []
+        for kwv in kw_variants:
+            rx = _exact_ci_regex(kwv)
+            kw_or.append({"search_keyword": rx})
+            kw_or.append({"category": rx})
+            kw_or.append({"google_category": rx})
+
+        direct_and: List[Dict[str, Any]] = [{"$or": kw_or}]
         if country:
-            direct_match["country"] = _exact_ci_regex(country)
+            c_rx = _exact_ci_regex(country)
+            direct_and.append({"$or": [{"country": c_rx}, {"location.country": c_rx}]})
         if state:
-            direct_match["state"] = _exact_ci_regex(state)
+            s_rx = _exact_ci_regex(state)
+            direct_and.append({"$or": [{"state": s_rx}, {"location.state": s_rx}]})
         if city:
-            direct_match["city"] = _exact_ci_regex(city)
+            ci_rx = _exact_ci_regex(city)
+            direct_and.append({"$or": [{"city": ci_rx}, {"location.city": ci_rx}]})
         if area:
-            direct_match["area"] = _exact_ci_regex(area)
-        or_branches.append(direct_match)
+            a_rx = _exact_ci_regex(area)
+            direct_and.append({"$or": [{"area": a_rx}, {"location.area": a_rx}]})
+        or_branches.append({"$and": direct_and})
 
         fetch_cap = max(limit * 3, 200)
         raw_leads = (
@@ -407,6 +428,8 @@ class SearchCacheReuseService:
             .limit(fetch_cap)
             .to_list(fetch_cap)
         )
+        if cache_leads:
+            raw_leads = cache_leads + raw_leads
 
         seen_urls: Set[str] = set()
         seen_phones: Set[str] = set()

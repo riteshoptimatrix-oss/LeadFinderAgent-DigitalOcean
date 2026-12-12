@@ -190,3 +190,189 @@ def test_city_queue_and_progression_helpers():
     assert done_summary["workflow_completed"] is True
     assert done_summary["next_city"] is None
     assert done_summary["completed_cities_count"] == 4
+
+
+def test_execute_auto_leadfinder_multi_city_progression_e2e(monkeypatch):
+    """End-to-end simulation of automatic city-to-city progression, area discovery, and failure handling."""
+    from types import SimpleNamespace
+    import app.services.cron_leadfinder_runner as runner
+
+    class _FakeCursor:
+        def __init__(self, docs):
+            self._docs = list(docs)
+
+        def sort(self, key, direction=-1):
+            self._docs.sort(key=lambda d: str(d.get(key) or ""), reverse=(direction == -1))
+            return self
+
+        def limit(self, n):
+            self._docs = self._docs[:n]
+            return self
+
+        def __aiter__(self):
+            self._iter = iter(self._docs)
+            return self
+
+        async def __anext__(self):
+            try:
+                return next(self._iter)
+            except StopIteration:
+                raise StopAsyncIteration
+
+    class _FakeCollection:
+        def __init__(self):
+            self.docs = []
+
+        async def find_one(self, query, projection=None):
+            for doc in self.docs:
+                if all(doc.get(k) == v for k, v in query.items() if not isinstance(v, dict)):
+                    out = dict(doc)
+                    if projection and projection.get("_id") == 0:
+                        out.pop("_id", None)
+                    return out
+            return None
+
+        async def insert_one(self, doc):
+            self.docs.append(dict(doc))
+
+        async def update_one(self, query, update, upsert=False):
+            found = None
+            for doc in self.docs:
+                if all(doc.get(k) == v for k, v in query.items()):
+                    found = doc
+                    break
+            if found is None and upsert:
+                found = dict(query)
+                self.docs.append(found)
+            if found is not None and "$set" in update:
+                found.update(update["$set"])
+
+        async def count_documents(self, query):
+            if "source_job_id" in query:
+                return sum(1 for d in self.docs if d.get("source_job_id") == query["source_job_id"])
+            return len(self.docs)
+
+        def find(self, query, projection=None):
+            matched = [
+                dict(d) for d in self.docs
+                if all(d.get(k) == v for k, v in query.items() if not isinstance(v, dict))
+            ]
+            if projection and projection.get("_id") == 0:
+                for m in matched:
+                    m.pop("_id", None)
+            return _FakeCursor(matched)
+
+    fake_db = {
+        "cron_leadfinder_configs": _FakeCollection(),
+        "cron_leadfinder_areas": _FakeCollection(),
+        "cron_leadfinder_runs": _FakeCollection(),
+        "leads": _FakeCollection(),
+        "search_jobs": _FakeCollection(),
+        "auto_leadfinder_settings": _FakeCollection(),
+        "auto_leadfinder_runs": _FakeCollection(),
+    }
+
+    async def _run_e2e():
+        uid = "user-e2e-1"
+        await fake_db["cron_leadfinder_configs"].insert_one({
+            "user_id": uid,
+            "user_email": "e2e@example.com",
+            "country": "India",
+            "country_code": "IN",
+            "state": "Maharashtra",
+            "state_code": "MH",
+            "city": "Mumbai",
+            "city_queue": ["Mumbai", "Pune", "BrokenCity", "Nagpur"],
+            "city_progress": runner.init_city_progress(["Mumbai", "Pune", "BrokenCity", "Nagpur"]),
+            "keyword": "IT Company",
+            "keywords": ["IT Company"],
+            "daily_limit": 500,
+            "is_active": True,
+        })
+        await fake_db["cron_leadfinder_areas"].insert_one({
+            "user_id": uid,
+            "city": "Mumbai",
+            "state": "Maharashtra",
+            "country": "India",
+            "areas": ["Andheri", "Bandra"],
+        })
+
+        discovered_cities = []
+        scraped_calls = []
+
+        async def _fake_discover_areas(*, user_id, user_email, country, country_code, state, state_code, city):
+            discovered_cities.append(city)
+            if city == "BrokenCity":
+                raise RuntimeError("Discovery failed for BrokenCity")
+            areas_map = {
+                "Pune": ["Kothrud", "Baner"],
+                "Nagpur": ["Dharampeth"],
+            }
+            doc = {
+                "user_id": user_id,
+                "city": city,
+                "state": state,
+                "country": country,
+                "areas": areas_map[city],
+                "total_areas": len(areas_map[city]),
+            }
+            await fake_db["cron_leadfinder_areas"].update_one({"user_id": user_id}, {"$set": doc}, upsert=True)
+            return doc
+
+        async def _fake_get_areas(user_id):
+            return await fake_db["cron_leadfinder_areas"].find_one({"user_id": user_id}, {"_id": 0})
+
+        job_counter = [0]
+
+        class _FakeProgress:
+            async def create_job(self, **kwargs):
+                job_counter[0] += 1
+                return f"job-{job_counter[0]}"
+
+        class _FakeSearchAPI:
+            def __init__(self):
+                self.progress = _FakeProgress()
+
+        class _FakeSearchService:
+            async def execute_job(self, **kwargs):
+                scraped_calls.append((kwargs["city"], kwargs["area"]))
+                await fake_db["leads"].insert_one({
+                    "user_id": kwargs["user_id"],
+                    "source_job_id": kwargs["job_id"],
+                    "is_auto_lead": True,
+                    "created_at": datetime.now(timezone.utc),
+                })
+
+        async def _fake_validate_credits(*args, **kwargs):
+            return None
+
+        async def _fake_daily_count(db, user_id, tz_label=None):
+            return len(fake_db["leads"].docs)
+
+        monkeypatch.setattr(runner, "_raw_db", lambda: fake_db)
+        monkeypatch.setattr(runner, "discover_and_store_user_areas", _fake_discover_areas)
+        monkeypatch.setattr(runner, "get_user_stored_areas", _fake_get_areas)
+        monkeypatch.setattr(runner, "SearchEngineAPI", _FakeSearchAPI)
+        monkeypatch.setattr(runner, "SearchService", _FakeSearchService)
+        monkeypatch.setattr(runner, "get_user_daily_auto_leads_count", _fake_daily_count)
+        monkeypatch.setattr("app.services.credit_pricing_service.validate_credits_for_feature", _fake_validate_credits)
+
+        result = await runner.execute_user_auto_leadfinder(uid, trigger_type="manual")
+        assert result["leads_collected"] == 5
+        assert discovered_cities == ["Pune", "BrokenCity", "Nagpur"]
+        assert sorted(scraped_calls) == sorted([
+            ("Mumbai", "Andheri"),
+            ("Mumbai", "Bandra"),
+            ("Pune", "Kothrud"),
+            ("Pune", "Baner"),
+            ("Nagpur", "Dharampeth"),
+        ])
+
+        monitor = await runner.get_user_cron_monitor(uid)
+        prog = monitor["city_progression"]
+        assert prog["completed_cities"] == ["Mumbai", "Pune", "Nagpur"]
+        assert prog["failed_cities_count"] == 1
+        assert prog["next_city"] is None
+        assert prog["workflow_completed"] is False  # BrokenCity failed, so not 100% completed
+
+    asyncio.run(_run_e2e())

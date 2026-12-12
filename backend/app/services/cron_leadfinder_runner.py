@@ -97,7 +97,11 @@ def _city_key(city_name: Optional[str]) -> str:
     return re.sub(r"\s+", " ", str(city_name or "")).strip().casefold()
 
 
-def normalize_city_queue(raw_queue: Optional[List[str]], initial_city: Optional[str] = None) -> List[str]:
+def normalize_city_queue(
+    raw_queue: Optional[List[str]],
+    initial_city: Optional[str] = None,
+    rotate_to_initial: bool = True,
+) -> List[str]:
     """Normalize and deduplicate city queue preserving order, ensuring initial_city is present."""
     seen: Set[str] = set()
     result: List[str] = []
@@ -119,7 +123,7 @@ def normalize_city_queue(raw_queue: Optional[List[str]], initial_city: Optional[
         init_key = clean_initial.casefold()
         if init_key not in seen:
             result.insert(0, clean_initial)
-        else:
+        elif rotate_to_initial:
             # Rotate so initial_city is first in execution order
             idx = next((i for i, c in enumerate(result) if c.casefold() == init_key), 0)
             if idx > 0:
@@ -687,7 +691,11 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
     if remaining_daily <= 0:
         return {"status": "completed", "message": f"Daily limit already reached ({today_collected}/{daily_limit})."}
 
-    city_queue = normalize_city_queue(config.get("city_queue"), config.get("city"))
+    city_queue = normalize_city_queue(
+        config.get("city_queue"),
+        config.get("city"),
+        rotate_to_initial=not bool(config.get("city_queue")),
+    )
     if not city_queue:
         return {"status": "failed", "error": "No target city configured."}
 
@@ -1460,7 +1468,11 @@ def build_city_progression_summary(
     cfg = config or {}
     raw_city_queue = list(cfg.get("city_queue") or [])
     active_cfg_city = str(cfg.get("city") or "").strip()
-    city_queue = normalize_city_queue(raw_city_queue, active_cfg_city)
+    city_queue = normalize_city_queue(
+        raw_city_queue,
+        active_cfg_city,
+        rotate_to_initial=not bool(raw_city_queue),
+    )
     city_progress = dict(cfg.get("city_progress") or {})
 
     stored_city_key = _city_key((stored_areas or {}).get("city"))

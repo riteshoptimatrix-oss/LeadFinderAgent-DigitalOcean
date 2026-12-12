@@ -193,12 +193,12 @@ export default function ScheduledTaskMonitor({
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Today&apos;s Auto Leads: <strong className="text-slate-800">{todayCollected} / {dailyLimit}</strong>
+              {/* Hidden per request: Today's Auto Leads: {todayCollected} / {dailyLimit} */}
               {monitor?.schedule_label && (
-                <> · Scheduled: <strong className="text-slate-800">{monitor.schedule_label}</strong></>
+                <>Scheduled: <strong className="text-slate-800">{monitor.schedule_label}</strong></>
               )}
               {nextRunFormatted && (
-                <> · Next Run: <strong className="text-indigo-600">{nextRunFormatted}</strong></>
+                <>{monitor?.schedule_label ? ' · ' : ''}Next Run: <strong className="text-indigo-600">{nextRunFormatted}</strong></>
               )}
               {latestRun?.current_area && isRunning ? (
                 <> · Processing: <strong className="text-blue-600">{latestRun.current_area}</strong></>

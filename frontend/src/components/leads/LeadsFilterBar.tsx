@@ -14,7 +14,6 @@ import {
   UserPlus,
   Layers,
   Check,
-  SlidersHorizontal,
   Loader2,
 } from 'lucide-react';
 import HierarchicalLocationDropdown, {
@@ -517,7 +516,6 @@ export default function LeadsFilterBar({
 }: LeadsFilterBarProps) {
   const baseId = useId();
   const [dateOpen, setDateOpen] = useState(false);
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const dateRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -781,33 +779,187 @@ export default function LeadsFilterBar({
             onChange={onLocationChange}
           />
 
-          {/* Advanced Filters Toggle */}
-          {(() => {
-            const advCount =
-              (isDateActive ? 1 : 0) +
-              (duplicateFilter !== 'all' ? 1 : 0) +
-              (isAdmin && assignedTo ? 1 : 0);
-            return (
-              <button
-                type="button"
-                aria-expanded={showAdvanced}
-                onClick={() => setShowAdvanced((prev) => !prev)}
-                className={`h-10 px-3 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer ${
-                  showAdvanced || advCount > 0
-                    ? 'bg-blue-50/80 border-blue-200 text-blue-700'
-                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+          {/* Date Range Popover (directly visible) */}
+          <div className="relative" ref={dateRef}>
+            <button
+              type="button"
+              aria-expanded={dateOpen}
+              onClick={() => setDateOpen((prev) => !prev)}
+              className={`h-10 px-3 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer shadow-2xs ${isDateActive
+                ? 'bg-blue-50/90 border-blue-300 text-blue-700'
+                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                 }`}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span>Advanced Filters</span>
-                {advCount > 0 && (
-                  <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-blue-600 text-white">
-                    {advCount}
-                  </span>
-                )}
-              </button>
-            );
-          })()}
+            >
+              <Calendar className={`w-3.5 h-3.5 ${isDateActive ? 'text-blue-600' : 'text-slate-400'}`} />
+              <span>{dateDisplayLabel}</span>
+              {isDateActive ? (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  aria-label="Clear date filter"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDateChange('all', '', '');
+                    setDateOpen(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      onDateChange('all', '', '');
+                      setDateOpen(false);
+                    }
+                  }}
+                  className="ml-0.5 p-0.5 rounded-full hover:bg-blue-200/70 text-blue-600"
+                >
+                  <X className="w-3 h-3" />
+                </span>
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              )}
+            </button>
+
+            {dateOpen && (
+              <div className="absolute left-0 top-full mt-2 w-80 sm:w-[360px] bg-white border border-slate-200 rounded-2xl shadow-xl z-40 p-4 space-y-3.5 origin-top-left animate-in fade-in zoom-in-95 duration-150">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+                      <Calendar className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="text-xs font-bold text-slate-800">Filter by Date</span>
+                  </div>
+                  {isDateActive && (
+                    <button
+                      type="button"
+                      onClick={() => onDateChange('all', '', '')}
+                      className="text-[11px] font-semibold text-rose-600 hover:text-rose-700 hover:underline cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                    Quick Selection
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        'all',
+                        'today',
+                        'yesterday',
+                        'last_7_days',
+                        'last_30_days',
+                        'this_month',
+                      ] as DatePreset[]
+                    ).map((preset) => {
+                      const isSelected = datePreset === preset;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            onDateChange(preset, '', '');
+                            setDateOpen(false);
+                          }}
+                          className={`px-2.5 py-2 rounded-xl text-xs font-semibold text-left cursor-pointer transition-all flex items-center justify-between active:scale-[0.98] ${
+                            isSelected
+                              ? 'bg-blue-600 text-white shadow-xs'
+                              : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200/60'
+                          }`}
+                        >
+                          <span>{DATE_PRESET_LABELS[preset]}</span>
+                          {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Custom Date Range
+                    </span>
+                    <span className="text-[10px] text-slate-400">Click field to pick</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <DatePickerField
+                      id={`${baseId}-date-from`}
+                      label="Start Date"
+                      value={dateFrom}
+                      max={dateTo || undefined}
+                      onChange={(val) => {
+                        if (!val && !dateTo) {
+                          onDateChange('all', '', '');
+                        } else {
+                          onDateChange('custom', val, dateTo);
+                        }
+                      }}
+                    />
+                    <DatePickerField
+                      id={`${baseId}-date-to`}
+                      label="End Date"
+                      value={dateTo}
+                      min={dateFrom || undefined}
+                      onChange={(val) => {
+                        if (!dateFrom && !val) {
+                          onDateChange('all', '', '');
+                        } else {
+                          onDateChange('custom', dateFrom, val);
+                        }
+                      }}
+                    />
+                  </div>
+
+                  {(dateFrom || dateTo) && (
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="text-[11px] font-medium text-blue-700 bg-blue-50 px-2.5 py-1 rounded-lg truncate">
+                        {dateFrom ? formatPrettyDate(dateFrom) : 'Any'} → {dateTo ? formatPrettyDate(dateTo) : 'Any'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setDateOpen(false)}
+                        className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer transition-colors shrink-0"
+                      >
+                        Done
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Duplicate Filter (directly visible) */}
+          {onDuplicateFilterChange && (
+            <select
+              aria-label="Filter by duplicate status"
+              value={duplicateFilter}
+              onChange={(e) => onDuplicateFilterChange(e.target.value as DuplicateFilter)}
+              className="h-10 px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer"
+            >
+              <option value="all">Duplicate Status: All</option>
+              <option value="unique">Unique Records Only</option>
+              <option value="duplicates">Flagged Duplicates</option>
+            </select>
+          )}
+
+          {/* Assigned To Filter (Admin Only, directly visible) */}
+          {isAdmin && (
+            <SearchableDropdown
+              id={`${baseId}-assigned`}
+              label="Assigned To"
+              placeholder="Search team member..."
+              allLabel="All Team Members"
+              value={assignedTo}
+              options={userOptions}
+              icon={<UserCheck className="w-3.5 h-3.5" />}
+              allowCustomText={false}
+              onChange={onAssignedToChange}
+            />
+          )}
 
           {/* Right Side: Total Count + One-Click Clear All */}
           <div className="flex items-center gap-2.5 ml-auto">
@@ -837,193 +989,6 @@ export default function LeadsFilterBar({
             )}
           </div>
         </div>
-
-        {/* Collapsible Advanced Filters Panel */}
-        {showAdvanced && (
-          <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-2.5">
-            {/* Date Range Popover */}
-            <div className="relative" ref={dateRef}>
-              <button
-                type="button"
-                aria-expanded={dateOpen}
-                onClick={() => setDateOpen((prev) => !prev)}
-                className={`h-10 px-3 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer shadow-2xs ${isDateActive
-                  ? 'bg-blue-50/90 border-blue-300 text-blue-700'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                  }`}
-              >
-                <Calendar className={`w-3.5 h-3.5 ${isDateActive ? 'text-blue-600' : 'text-slate-400'}`} />
-                <span>{dateDisplayLabel}</span>
-                {isDateActive ? (
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    aria-label="Clear date filter"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDateChange('all', '', '');
-                      setDateOpen(false);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.stopPropagation();
-                        e.preventDefault();
-                        onDateChange('all', '', '');
-                        setDateOpen(false);
-                      }
-                    }}
-                    className="ml-0.5 p-0.5 rounded-full hover:bg-blue-200/70 text-blue-600"
-                  >
-                    <X className="w-3 h-3" />
-                  </span>
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
-                )}
-              </button>
-
-              {dateOpen && (
-                <div className="absolute left-0 top-full mt-2 w-80 sm:w-[360px] bg-white border border-slate-200 rounded-2xl shadow-xl z-40 p-4 space-y-3.5 origin-top-left animate-in fade-in zoom-in-95 duration-150">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-                        <Calendar className="w-3.5 h-3.5" />
-                      </span>
-                      <span className="text-xs font-bold text-slate-800">Filter by Date</span>
-                    </div>
-                    {isDateActive && (
-                      <button
-                        type="button"
-                        onClick={() => onDateChange('all', '', '')}
-                        className="text-[11px] font-semibold text-rose-600 hover:text-rose-700 hover:underline cursor-pointer"
-                      >
-                        Reset
-                      </button>
-                    )}
-                  </div>
-
-                  <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">
-                      Quick Selection
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {(
-                        [
-                          'all',
-                          'today',
-                          'yesterday',
-                          'last_7_days',
-                          'last_30_days',
-                          'this_month',
-                        ] as DatePreset[]
-                      ).map((preset) => {
-                        const isSelected = datePreset === preset;
-                        return (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => {
-                              onDateChange(preset, '', '');
-                              setDateOpen(false);
-                            }}
-                            className={`px-2.5 py-2 rounded-xl text-xs font-semibold text-left cursor-pointer transition-all flex items-center justify-between active:scale-[0.98] ${
-                              isSelected
-                                ? 'bg-blue-600 text-white shadow-xs'
-                                : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200/60'
-                            }`}
-                          >
-                            <span>{DATE_PRESET_LABELS[preset]}</span>
-                            {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="pt-3 border-t border-slate-100 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                        Custom Date Range
-                      </span>
-                      <span className="text-[10px] text-slate-400">Click field to pick</span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <DatePickerField
-                        id={`${baseId}-date-from`}
-                        label="Start Date"
-                        value={dateFrom}
-                        max={dateTo || undefined}
-                        onChange={(val) => {
-                          if (!val && !dateTo) {
-                            onDateChange('all', '', '');
-                          } else {
-                            onDateChange('custom', val, dateTo);
-                          }
-                        }}
-                      />
-                      <DatePickerField
-                        id={`${baseId}-date-to`}
-                        label="End Date"
-                        value={dateTo}
-                        min={dateFrom || undefined}
-                        onChange={(val) => {
-                          if (!dateFrom && !val) {
-                            onDateChange('all', '', '');
-                          } else {
-                            onDateChange('custom', dateFrom, val);
-                          }
-                        }}
-                      />
-                    </div>
-
-                    {(dateFrom || dateTo) && (
-                      <div className="flex items-center justify-between gap-2 pt-1">
-                        <span className="text-[11px] font-medium text-blue-700 bg-blue-50 px-2.5 py-1 rounded-lg truncate">
-                          {dateFrom ? formatPrettyDate(dateFrom) : 'Any'} → {dateTo ? formatPrettyDate(dateTo) : 'Any'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setDateOpen(false)}
-                          className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer transition-colors shrink-0"
-                        >
-                          Done
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Duplicate Filter */}
-            {onDuplicateFilterChange && (
-              <select
-                aria-label="Filter by duplicate status"
-                value={duplicateFilter}
-                onChange={(e) => onDuplicateFilterChange(e.target.value as DuplicateFilter)}
-                className="h-10 px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer"
-              >
-                <option value="all">Duplicate Status: All</option>
-                <option value="unique">Unique Records Only</option>
-                <option value="duplicates">Flagged Duplicates</option>
-              </select>
-            )}
-
-            {/* Assigned To Filter (Admin Only) */}
-            {isAdmin && (
-              <SearchableDropdown
-                id={`${baseId}-assigned`}
-                label="Assigned To"
-                placeholder="Search team member..."
-                allLabel="All Team Members"
-                value={assignedTo}
-                options={userOptions}
-                icon={<UserCheck className="w-3.5 h-3.5" />}
-                allowCustomText={false}
-                onChange={onAssignedToChange}
-              />
-            )}
-          </div>
-        )}
 
         {/* Filter Loading Progress Bar */}
         {isLoading && (

@@ -2947,6 +2947,11 @@ function LeadsPageContent() {
                             if (!hasWebsite) missingFields.push('Website');
 
                             const ls = String(lead.lifecycle_status || 'discovered').toLowerCase();
+                            const isAutoLead = Boolean(
+                              lead.is_auto_lead ||
+                              lead.source === 'auto_leadfinder' ||
+                              lead.requested_provider === 'Auto LeadFinder'
+                            );
                             const stageMeta: Record<string, { style: string; desc: string }> = {
                               discovered: { style: 'bg-slate-100 text-slate-700 border-slate-200', desc: 'Newly collected business record. Not yet enriched or qualified.' },
                               enriched: { style: 'bg-sky-50 text-sky-700 border-sky-200', desc: 'Contact details or AI website insights have been added.' },
@@ -2985,8 +2990,23 @@ function LeadsPageContent() {
                                       {initials}
                                     </div>
                                     <div className="min-w-0 flex-1">
-                                      <div className="font-semibold text-slate-900 text-sm leading-snug group-hover:text-blue-700 transition-colors break-words">
-                                        {displayName}
+                                      <div className="font-semibold text-slate-900 text-sm leading-snug group-hover:text-blue-700 transition-colors break-words flex items-center gap-1.5 flex-wrap">
+                                        <span>{displayName}</span>
+                                        {isAutoLead ? (
+                                          <span
+                                            title="Collected via Auto LeadFinder"
+                                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-violet-50 border border-violet-200 text-violet-700 shrink-0"
+                                          >
+                                            <Sparkles className="w-2.5 h-2.5" /> Auto
+                                          </span>
+                                        ) : (
+                                          <span
+                                            title="Manually added or searched"
+                                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 border border-teal-200 text-teal-700 shrink-0"
+                                          >
+                                            <UserPlus className="w-2.5 h-2.5" /> Manual
+                                          </span>
+                                        )}
                                       </div>
                                       <div className="mt-1 flex items-center gap-1.5 flex-wrap">
                                         {displayCategory ? (
@@ -3335,7 +3355,18 @@ function LeadsPageContent() {
                                 className="w-4 h-4 rounded border-slate-300 text-blue-600 mt-1 shrink-0"
                               />
                               <div className="min-w-0">
-                                <div className="font-semibold text-slate-900 text-sm">{displayName}</div>
+                                <div className="font-semibold text-slate-900 text-sm flex items-center gap-1.5 flex-wrap">
+                                  <span>{displayName}</span>
+                                  {(lead.is_auto_lead || lead.source === 'auto_leadfinder' || lead.requested_provider === 'Auto LeadFinder') ? (
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-violet-50 border border-violet-200 text-violet-700 shrink-0">
+                                      <Sparkles className="w-2.5 h-2.5" /> Auto
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 border border-teal-200 text-teal-700 shrink-0">
+                                      <UserPlus className="w-2.5 h-2.5" /> Manual
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="text-xs text-slate-500 mt-0.5">{displayCategory || 'Uncategorized'}</div>
                               </div>
                             </div>
@@ -3424,9 +3455,13 @@ function LeadsPageContent() {
                                   </span>
                                 );
                               })()}
-                              {(lead.is_auto_lead || lead.source === 'auto_leadfinder' || lead.requested_provider === 'Auto LeadFinder') && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-50 border border-teal-200 text-teal-700">
-                                  <Sparkles className="w-2.5 h-2.5" /> Auto Lead
+                              {(lead.is_auto_lead || lead.source === 'auto_leadfinder' || lead.requested_provider === 'Auto LeadFinder') ? (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-violet-50 border border-violet-200 text-violet-700">
+                                  <Sparkles className="w-2.5 h-2.5" /> Auto
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 border border-teal-200 text-teal-700">
+                                  <UserPlus className="w-2.5 h-2.5" /> Manual
                                 </span>
                               )}
                               {isAdmin && lead.visibility === 'hidden' && (

@@ -771,7 +771,7 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
                     return
 
                 # Brief anti-block cooldown before claiming next area
-                await asyncio.sleep(random.uniform(1.0, 2.5))
+                await asyncio.sleep(random.uniform(0.8, 1.5))
 
         await asyncio.gather(*[_area_worker(w) for w in range(worker_count)])
 

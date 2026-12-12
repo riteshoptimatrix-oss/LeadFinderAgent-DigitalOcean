@@ -801,6 +801,9 @@ class PlaywrightEngine:
                                         let name = a.getAttribute('aria-label') || '';
                                         let phone = null;
                                         let website = null;
+                                        let rating = null;
+                                        let reviews_count = null;
+                                        let category = null;
                                         if (card) {
                                             const wLink = card.querySelector('a[data-value="Website"], a[aria-label*="Website" i]');
                                             if (wLink) {
@@ -808,10 +811,31 @@ class PlaywrightEngine:
                                                 if (wh.startsWith('http') && !wh.includes('google.com')) website = wh;
                                             }
                                             const txt = card.innerText || '';
-                                            const pMatch = txt.match(/(?:\\+?\\d[\\d\\s\\-().]{6,}\\d)/);
-                                            if (pMatch) phone = pMatch[0].trim();
+                                            const lines = txt.split('\\n').map(s => s.trim()).filter(Boolean);
+                                            for (const ln of lines) {
+                                                const rMatch = ln.match(/^(\\d\\.\\d)\\s*\\(([\\d,]+)\\)/);
+                                                if (rMatch && rating === null) {
+                                                    rating = parseFloat(rMatch[1]);
+                                                    reviews_count = parseInt(rMatch[2].replace(/,/g, ''), 10);
+                                                    continue;
+                                                }
+                                                if (!category && ln.includes('·') && !/^\\d\\.\\d/.test(ln)) {
+                                                    const part = ln.split('·')[0].trim();
+                                                    if (part && part.length <= 50 && !/\\d{5,}/.test(part)) {
+                                                        category = part;
+                                                    }
+                                                }
+                                            }
+                                            const pMatches = txt.match(/(?:\\+?\\d[\\d\\s\\-().]{6,}\\d)/g) || [];
+                                            for (const pm of pMatches) {
+                                                const digits = pm.replace(/\\D/g, '');
+                                                if (digits.length >= 7 && digits.length <= 15) {
+                                                    phone = pm.trim();
+                                                    break;
+                                                }
+                                            }
                                         }
-                                        out.push({ href, name: name.trim(), phone, website });
+                                        out.push({ href, name: name.trim(), phone, website, rating, reviews_count, category });
                                     }
                                     return out;
                                 }'''
@@ -832,9 +856,9 @@ class PlaywrightEngine:
                         processed_links.add(ckey)
                         new_count += 1
 
-                        # Fast-path: if feed card already has name + phone + website, extract coordinates from href
-                        # and yield immediately without a worker tab page load.
-                        if extract_data and card.get("name") and card.get("phone") and card.get("website"):
+                        # Fast-path: if feed card already has name + phone, yield immediately
+                        # without opening a worker tab (fewer Google requests = faster + safer against IP blocks).
+                        if extract_data and card.get("name") and card.get("phone"):
                             import re as _re
                             coords = None
                             cm = _re.search(r'!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)', href)
@@ -843,7 +867,10 @@ class PlaywrightEngine:
                             await result_queue.put(({
                                 "name": card["name"],
                                 "phone": card["phone"],
-                                "website": card["website"],
+                                "website": card.get("website"),
+                                "category": card.get("category"),
+                                "rating": card.get("rating"),
+                                "reviews_count": card.get("reviews_count"),
                                 "url": href,
                                 "coordinates": coords,
                             }, href))

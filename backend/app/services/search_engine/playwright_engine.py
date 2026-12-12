@@ -134,30 +134,28 @@ class PlaywrightEngine:
         )
         await self.context.add_init_script(_STEALTH_INIT_SCRIPT)
 
-        # Abort images, media, fonts, map tiles, and trackers at network layer across all tabs
-        async def _block_heavy_resources(route):
-            req = route.request
-            rtype = req.resource_type
-            if rtype in ("image", "media", "font", "ping", "csp_report", "manifest"):
-                await route.abort()
-                return
-            url_low = req.url.lower()
-            if any(blocked in url_low for blocked in (
-                "google-analytics.com", "analytics.google.com", "doubleclick.net",
-                "googletagmanager.com", "play.google.com", "ggpht.com",
-                "lh3.googleusercontent.com", "lh4.googleusercontent.com",
-                "lh5.googleusercontent.com", "lh6.googleusercontent.com",
-                "streetviewpixels", "photometa", "/maps/vt", "khms",
-                "/maps/preview/log204", "gen_204", "accounts.google.com",
-                "apis.google.com", "youtube.com", "ytimg.com",
-                "staticmapservice", "gstatic.com/og",
-                "fonts.googleapis.com", "fonts.gstatic.com", "ogs.google.com", "csp.withgoogle.com"
-            )):
-                await route.abort()
-            else:
-                await route.continue_()
+        # Abort only heavy/tracking resources using targeted URL patterns so Google Maps
+        # JS/CSS/XHR requests never stall on the Python-Playwright IPC bridge.
+        import re as _re_route
+        _BLOCKED_RESOURCE_PATTERN = _re_route.compile(
+            r"(?:\.(?:png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|mp4|webm)(?:\?|$)"
+            r"|google-analytics\.com|analytics\.google\.com|doubleclick\.net"
+            r"|googletagmanager\.com|play\.google\.com|ggpht\.com"
+            r"|lh[3-6]\.googleusercontent\.com|streetviewpixels|photometa"
+            r"|/maps/vt|khms|/maps/preview/log204|gen_204"
+            r"|accounts\.google\.com|apis\.google\.com|youtube\.com|ytimg\.com"
+            r"|staticmapservice|gstatic\.com/og|fonts\.googleapis\.com"
+            r"|fonts\.gstatic\.com|ogs\.google\.com|csp\.withgoogle\.com)",
+            _re_route.IGNORECASE,
+        )
 
-        await self.context.route("**/*", _block_heavy_resources)
+        async def _abort_route(route):
+            try:
+                await route.abort()
+            except Exception:
+                pass
+
+        await self.context.route(_BLOCKED_RESOURCE_PATTERN, _abort_route)
         self.page = await self.context.new_page()
         logger.info("[ENGINE] Turbo browser started successfully.")
         
@@ -958,29 +956,32 @@ class PlaywrightEngine:
                             if extract_data:
                                 extracted = await asyncio.wait_for(
                                     wp.evaluate(self._JS_EXTRACT_BUSINESS),
-                                    timeout=8.0,
+                                    timeout=5.0,
                                 )
                                 if extracted:
                                     await result_queue.put((extracted, c_url))
                             else:
-                                c_html = await asyncio.wait_for(wp.content(), timeout=8.0)
+                                c_html = await asyncio.wait_for(wp.content(), timeout=5.0)
                                 await result_queue.put((c_html, c_url))
                             extracted_ok = True
                             break
                         except Exception as nav_err:
-                            # Reset dirty tab after timeout/interrupted navigation so the next URL never collides
-                            try:
-                                if not wp.is_closed():
-                                    await asyncio.wait_for(wp.close(), timeout=3.0)
-                            except Exception:
-                                pass
-                            if attempt == 0 and not stop_event.is_set():
+                            err_low = str(nav_err).lower()
+                            is_tab_crash = any(tok in err_low for tok in ("closed", "targetclosed", "crashed", "disconnected"))
+                            if is_tab_crash:
                                 try:
-                                    wp = await asyncio.wait_for(self.context.new_page(), timeout=8.0)
+                                    if not wp.is_closed():
+                                        await asyncio.wait_for(wp.close(), timeout=2.0)
                                 except Exception:
-                                    break
-                            else:
-                                logger.debug(f"[ENGINE] Worker failed for {target_href}: {nav_err}")
+                                    pass
+                                if attempt == 0 and not stop_event.is_set():
+                                    try:
+                                        wp = await asyncio.wait_for(self.context.new_page(), timeout=5.0)
+                                        continue
+                                    except Exception:
+                                        break
+                            logger.debug(f"[ENGINE] Worker failed for {target_href}: {nav_err}")
+                            break
                 except Exception as e:
                     logger.debug(f"[ENGINE] Worker failed for {target_href}: {e}")
                 finally:
@@ -1008,13 +1009,13 @@ class PlaywrightEngine:
                     if scroller_done.is_set() and href_queue.empty() and all(t.done() for t in worker_tasks) and result_queue.empty():
                         break
                     idle_secs = loop.time() - last_activity
-                    if scroller_done.is_set() and href_queue.empty() and result_queue.empty() and idle_secs > 25.0:
+                    if scroller_done.is_set() and href_queue.empty() and result_queue.empty() and idle_secs > 10.0:
                         logger.warning(
                             f"[ENGINE] Pipeline drain stalled for {idle_secs:.1f}s after scroller finished; cancelling hung workers."
                         )
                         stop_event.set()
                         break
-                    if idle_secs > 60.0:
+                    if idle_secs > 25.0:
                         logger.warning(
                             f"[ENGINE] Pipeline produced no results for {idle_secs:.1f}s; aborting stalled query."
                         )

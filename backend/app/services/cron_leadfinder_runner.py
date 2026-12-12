@@ -12,7 +12,10 @@ from apscheduler.triggers.cron import CronTrigger
 from bson import ObjectId
 
 from app.db.database import db_instance, get_db
-from app.services.cron_leadfinder_areas import get_user_stored_areas
+from app.services.cron_leadfinder_areas import (
+    discover_and_store_user_areas,
+    get_user_stored_areas,
+)
 from app.services.search_engine.api import SearchEngineAPI
 from app.services.search_engine.service import SearchService
 
@@ -88,6 +91,112 @@ def normalize_keywords(keyword: Optional[str] = None, keywords: Optional[List[st
             seen.add(low)
             result.append(cleaned)
     return result
+
+
+def _city_key(city_name: Optional[str]) -> str:
+    return re.sub(r"\s+", " ", str(city_name or "")).strip().casefold()
+
+
+def normalize_city_queue(raw_queue: Optional[List[str]], initial_city: Optional[str] = None) -> List[str]:
+    """Normalize and deduplicate city queue preserving order, ensuring initial_city is present."""
+    seen: Set[str] = set()
+    result: List[str] = []
+
+    clean_initial = re.sub(r"\s+", " ", str(initial_city or "")).strip()
+    if raw_queue and isinstance(raw_queue, list):
+        for item in raw_queue:
+            if not isinstance(item, str):
+                continue
+            cleaned = re.sub(r"\s+", " ", item).strip()
+            if not cleaned:
+                continue
+            key = cleaned.casefold()
+            if key not in seen:
+                seen.add(key)
+                result.append(cleaned)
+
+    if clean_initial:
+        init_key = clean_initial.casefold()
+        if init_key not in seen:
+            result.insert(0, clean_initial)
+        else:
+            # Rotate so initial_city is first in execution order
+            idx = next((i for i, c in enumerate(result) if c.casefold() == init_key), 0)
+            if idx > 0:
+                result = result[idx:] + result[:idx]
+
+    return result
+
+
+def init_city_progress(city_queue: List[str]) -> Dict[str, Dict[str, Any]]:
+    """Initialize persisted city-wise progress map keyed by normalized city name."""
+    progress: Dict[str, Dict[str, Any]] = {}
+    for idx, city_name in enumerate(city_queue):
+        key = _city_key(city_name)
+        if not key:
+            continue
+        progress[key] = {
+            "city": city_name,
+            "order": idx + 1,
+            "status": "Pending",
+            "total_areas": 0,
+            "completed_areas_list": [],
+            "failed_areas_list": [],
+            "leads_collected": 0,
+            "error": None,
+            "started_at": None,
+            "completed_at": None,
+        }
+    return progress
+
+
+def find_next_pending_city(
+    city_queue: List[str],
+    city_progress: Dict[str, Dict[str, Any]],
+    after_city: Optional[str] = None,
+) -> Optional[str]:
+    """Return the next Pending city in city_queue after `after_city` (never returning Completed/Failed/same city)."""
+    if not city_queue:
+        return None
+
+    start_idx = 0
+    after_key = _city_key(after_city)
+    if after_key:
+        for i, c in enumerate(city_queue):
+            if _city_key(c) == after_key:
+                start_idx = i + 1
+                break
+
+    ordered_candidates = city_queue[start_idx:] + city_queue[:start_idx]
+    for candidate in ordered_candidates:
+        c_key = _city_key(candidate)
+        if not c_key or c_key == after_key:
+            continue
+        entry = city_progress.get(c_key) or {}
+        if str(entry.get("status") or "Pending") == "Pending":
+            return candidate
+    return None
+
+
+def find_next_actionable_city(
+    city_queue: List[str],
+    city_progress: Dict[str, Dict[str, Any]],
+    preferred_city: Optional[str] = None,
+) -> Optional[str]:
+    """Return preferred_city if Pending/In Progress, else the first In Progress or Pending city."""
+    pref_key = _city_key(preferred_city)
+    if pref_key:
+        pref_entry = city_progress.get(pref_key) or {}
+        if str(pref_entry.get("status") or "Pending") in ("Pending", "In Progress"):
+            return preferred_city
+
+    for status_target in ("In Progress", "Pending"):
+        for candidate in city_queue:
+            c_key = _city_key(candidate)
+            entry = city_progress.get(c_key) or {}
+            if str(entry.get("status") or "Pending") == status_target:
+                return candidate
+    return None
 
 
 def compute_area_quota(remaining_daily: int, active_slots: int = 1) -> int:
@@ -186,16 +295,51 @@ async def save_user_cron_config(
 
     # Reset area cursor / exhausted list if city changed
     new_city = str(payload.get("city", existing.get("city", ""))).strip()
-    city_changed = new_city.casefold() != str(existing.get("city", "")).strip().casefold()
+    new_country_code = str(payload.get("country_code", existing.get("country_code", ""))).strip()
+    new_state_code = str(payload.get("state_code", existing.get("state_code", ""))).strip()
+
+    existing_city = str(existing.get("city", "")).strip()
+    existing_country_code = str(existing.get("country_code", "")).strip()
+    existing_state_code = str(existing.get("state_code", "")).strip()
+
+    country_changed = new_country_code.casefold() != existing_country_code.casefold()
+    state_changed = new_state_code.casefold() != existing_state_code.casefold()
+    city_changed = new_city.casefold() != existing_city.casefold()
+
+    incoming_queue = payload.get("city_queue")
+    existing_queue = list(existing.get("city_queue") or [])
+    existing_progress = dict(existing.get("city_progress") or {})
+
+    should_reset_cities = (
+        bool(payload.get("reset_city_queue"))
+        or country_changed
+        or state_changed
+        or (city_changed and bool(new_city))
+        or (not existing_queue and bool(new_city))
+    )
+
+    if should_reset_cities:
+        city_queue = normalize_city_queue(incoming_queue, new_city)
+        city_progress = init_city_progress(city_queue)
+        # Preserve existing exhausted_areas when backfilling an existing config for the same city
+        if not existing_queue and not city_changed and not country_changed and not state_changed and new_city:
+            c_key = _city_key(new_city)
+            if c_key in city_progress and existing.get("exhausted_areas"):
+                city_progress[c_key]["completed_areas_list"] = list(existing.get("exhausted_areas") or [])
+    else:
+        city_queue = existing_queue or normalize_city_queue(incoming_queue, new_city)
+        city_progress = existing_progress or init_city_progress(city_queue)
 
     doc: Dict[str, Any] = {
         "user_id": str(user_id),
         "user_email": user_email,
-        "country_code": str(payload.get("country_code", existing.get("country_code", ""))).strip(),
+        "country_code": new_country_code,
         "country": str(payload.get("country", existing.get("country", ""))).strip(),
-        "state_code": str(payload.get("state_code", existing.get("state_code", ""))).strip(),
+        "state_code": new_state_code,
         "state": str(payload.get("state", existing.get("state", ""))).strip(),
         "city": new_city,
+        "city_queue": city_queue,
+        "city_progress": city_progress,
         "keyword": primary_kw,
         "keywords": kw_list,
         "target_cap": str(payload.get("target_cap", existing.get("target_cap", "ALL")) or "ALL").strip(),
@@ -420,44 +564,104 @@ async def start_user_auto_leadfinder_run(user_id: str, trigger_type: str = "manu
 
 
 async def stop_user_auto_leadfinder(user_id: str) -> Dict[str, Any]:
-    """Cooperatively stop an active Auto LeadFinder run and its current SearchService job."""
+    """Force-stop any active or orphaned Auto LeadFinder run and its child SearchService jobs."""
     uid = str(user_id)
     evt = _active_stop_events.get(uid)
     if evt:
         evt.set()
 
-    active_jobs = list(_active_job_ids.get(uid) or ())
-    for current_job_id in active_jobs:
+    job_ids_to_stop: Set[str] = set(_active_job_ids.get(uid) or ())
+    db = _raw_db()
+    now_utc = datetime.now(timezone.utc)
+
+    if db is not None:
+        # Also discover any RUNNING job_ids persisted in MongoDB (handles server restarts / multi-worker)
         try:
-            await SearchEngineAPI().stop_job(current_job_id)
+            async for run_doc in db["cron_leadfinder_runs"].find(
+                {"user_id": uid, "status": "RUNNING"},
+                {"area_results": 1},
+            ):
+                for ar in run_doc.get("area_results") or []:
+                    if isinstance(ar, dict) and ar.get("job_id") and str(ar.get("status") or "").upper() == "RUNNING":
+                        job_ids_to_stop.add(str(ar["job_id"]))
+        except Exception as exc:
+            logger.warning(f"[CRON_LF] Failed scanning cron_leadfinder_runs for stop: {exc}")
+
+        try:
+            async for sj in db["search_jobs"].find(
+                {
+                    "user_id": uid,
+                    "provider": "Auto LeadFinder",
+                    "status": {"$in": ["RUNNING", "QUEUED", "PENDING"]},
+                },
+                {"_id": 1},
+            ):
+                job_ids_to_stop.add(str(sj["_id"]))
+        except Exception as exc:
+            logger.warning(f"[CRON_LF] Failed scanning search_jobs for stop: {exc}")
+
+    search_api = SearchEngineAPI()
+    for current_job_id in job_ids_to_stop:
+        try:
+            await search_api.stop_job(current_job_id)
         except Exception as exc:
             logger.warning(f"[CRON_LF] Failed stopping child job {current_job_id}: {exc}")
 
-    db = _raw_db()
+    # Cancel the orchestrator asyncio task if still running in this worker
+    run_task = _active_run_tasks.get(uid)
+    if run_task and not run_task.done():
+        run_task.cancel()
+
     if db is not None:
-        now_utc = datetime.now(timezone.utc)
+        try:
+            await db["search_jobs"].update_many(
+                {
+                    "user_id": uid,
+                    "provider": "Auto LeadFinder",
+                    "status": {"$in": ["RUNNING", "QUEUED", "PENDING"]},
+                },
+                {"$set": {
+                    "status": "STOPPED",
+                    "current_step": "Search Stopped by User",
+                    "completed_at": now_utc,
+                    "updated_at": now_utc,
+                }},
+            )
+        except Exception as exc:
+            logger.warning(f"[CRON_LF] Failed force-stopping search_jobs in DB: {exc}")
+
+        # Mark any RUNNING area_results entries STOPPED first, then mark the run document STOPPED
+        try:
+            await db["cron_leadfinder_runs"].update_many(
+                {"user_id": uid, "status": "RUNNING", "area_results.status": "RUNNING"},
+                {"$set": {
+                    "area_results.$[runningArea].status": "STOPPED",
+                    "area_results.$[runningArea].completed_at": now_utc.isoformat(),
+                }},
+                array_filters=[{"runningArea.status": "RUNNING"}],
+            )
+        except Exception as exc:
+            logger.warning(f"[CRON_LF] Failed updating area_results on stop: {exc}")
+
         await db["cron_leadfinder_runs"].update_many(
             {"user_id": uid, "status": "RUNNING"},
             {"$set": {
                 "status": "STOPPED",
                 "completed_at": now_utc,
                 "updated_at": now_utc,
-                "area_results.$[runningArea].status": "STOPPED",
-                "area_results.$[runningArea].completed_at": now_utc.isoformat(),
             }},
-            array_filters=[{"runningArea.status": "RUNNING"}],
         )
 
-    return {"status": "stopped", "message": "Auto LeadFinder stop requested."}
+    return {"status": "stopped", "message": "Auto LeadFinder stopped."}
 
 
 async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual") -> Dict[str, Any]:
     """
-    Core Area-Wise Auto LeadFinder Orchestrator:
-    - Loads user config & discovered areas
+    Core Area-Wise & City-Wise Auto LeadFinder Orchestrator:
+    - Loads user config, city queue, and discovered areas
     - Enforces timezone-aware daily_limit & available credits
     - Iterates area-by-area and keyword-by-keyword using SearchService.execute_job()
-    - Dynamically distributes remaining daily target across remaining areas with rollover
+    - Automatically advances to the next pending city once all areas of the current city complete
     """
     uid = str(user_id)
     db = _raw_db()
@@ -475,11 +679,6 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
     if not keywords:
         return {"status": "failed", "error": "No target keywords configured."}
 
-    stored_areas = await get_user_stored_areas(uid)
-    ordered_areas = await _build_ordered_areas(config, stored_areas)
-    if not ordered_areas:
-        return {"status": "failed", "error": "No discovered areas available for the configured city."}
-
     tz_label = config.get("timezone", "Asia/Kolkata (IST)")
     daily_limit = max(1, int(config.get("daily_limit", 500) or 500))
     today_collected = await get_user_daily_auto_leads_count(db, uid, tz_label)
@@ -487,6 +686,23 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
 
     if remaining_daily <= 0:
         return {"status": "completed", "message": f"Daily limit already reached ({today_collected}/{daily_limit})."}
+
+    city_queue = normalize_city_queue(config.get("city_queue"), config.get("city"))
+    if not city_queue:
+        return {"status": "failed", "error": "No target city configured."}
+
+    city_progress: Dict[str, Dict[str, Any]] = dict(config.get("city_progress") or {})
+    if not city_progress:
+        city_progress = init_city_progress(city_queue)
+
+    current_city = find_next_actionable_city(city_queue, city_progress, preferred_city=config.get("city"))
+    if not current_city:
+        return {"status": "completed", "message": "All cities and areas in the queue have been processed."}
+
+    stored_areas = await get_user_stored_areas(uid)
+    initial_areas: List[str] = []
+    if stored_areas and _city_key(stored_areas.get("city")) == _city_key(current_city):
+        initial_areas = await _build_ordered_areas(config, stored_areas)
 
     run_id = str(uuid.uuid4())
     now_utc = datetime.now(timezone.utc)
@@ -504,7 +720,7 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
             "completed_at": None,
             "duration_seconds": 0,
         }
-        for a in ordered_areas
+        for a in initial_areas
     ]
 
     run_doc = {
@@ -512,15 +728,15 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
         "user_id": uid,
         "trigger_type": trigger_type,
         "status": "RUNNING",
-        "city": config.get("city", ""),
+        "city": current_city,
         "keywords": keywords,
         "target_cap": config.get("target_cap", "ALL"),
         "daily_limit": daily_limit,
         "initial_today_collected": today_collected,
         "leads_collected": 0,
-        "current_area": ordered_areas[0],
+        "current_area": initial_areas[0] if initial_areas else None,
         "current_keyword": keywords[0],
-        "total_areas": len(ordered_areas),
+        "total_areas": len(initial_areas),
         "completed_areas": 0,
         "area_results": area_results,
         "started_at": now_utc,
@@ -535,261 +751,564 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
     run_leads_collected = 0
     final_status = "COMPLETED"
     final_error: Optional[str] = None
-    exhausted_set = {a.strip().casefold() for a in (config.get("exhausted_areas") or []) if a}
+    user_email = str(config.get("user_email") or "")
 
     try:
         from app.services.credit_service import FEATURE_LEAD_SEARCH
         from app.services.credit_pricing_service import validate_credits_for_feature
 
-        state_lock = asyncio.Lock()
-        next_idx_box = [0]
-        completed_count_box = [0]
-        active_areas_set: Set[str] = set()
-        worker_count = max(1, min(AREA_PARALLEL_CONCURRENCY, len(ordered_areas)))
         _active_job_ids[uid] = set()
+        state_lock = asyncio.Lock()
 
-        async def _area_worker(worker_num: int) -> None:
-            nonlocal run_leads_collected, final_status, final_error
+        while not stop_event.is_set() and current_city is not None:
+            today_now = await get_user_daily_auto_leads_count(db, uid, tz_label)
+            remaining_daily = max(0, daily_limit - today_now)
+            if remaining_daily <= 0:
+                break
 
-            while not stop_event.is_set():
-                async with state_lock:
-                    if stop_event.is_set() or next_idx_box[0] >= len(ordered_areas):
-                        return
+            c_key = _city_key(current_city)
+            if c_key not in city_progress:
+                city_progress[c_key] = {
+                    "city": current_city,
+                    "order": len(city_progress) + 1,
+                    "status": "Pending",
+                    "total_areas": 0,
+                    "completed_areas_list": [],
+                    "failed_areas_list": [],
+                    "leads_collected": 0,
+                    "error": None,
+                    "started_at": None,
+                    "completed_at": None,
+                }
 
-                    today_now = await get_user_daily_auto_leads_count(db, uid, tz_label)
-                    remaining_daily = max(0, daily_limit - today_now)
-                    if remaining_daily <= 0:
-                        return
+            city_entry = city_progress[c_key]
+            city_entry["status"] = "In Progress"
+            if not city_entry.get("started_at"):
+                city_entry["started_at"] = datetime.now(timezone.utc).isoformat()
+            city_entry["error"] = None
 
-                    # Credit check before claiming next area
-                    try:
-                        await validate_credits_for_feature(db, user_id=uid, feature_key=FEATURE_LEAD_SEARCH, quantity=1)
-                    except Exception as cred_err:
-                        final_status = "STOPPED"
-                        final_error = f"Stopped due to credit/access limit: {cred_err}"
-                        stop_event.set()
-                        return
+            # Ensure config.city points to current_city
+            if _city_key(config.get("city")) != c_key:
+                config["city"] = current_city
+                config["area_cursor_index"] = 0
+                config["exhausted_areas"] = []
+                config["selected_areas"] = None
 
-                    idx = next_idx_box[0]
-                    next_idx_box[0] += 1
-                    area_name = ordered_areas[idx]
+            await db["cron_leadfinder_configs"].update_one(
+                {"user_id": uid},
+                {"$set": {
+                    "city": current_city,
+                    "city_queue": city_queue,
+                    "city_progress": city_progress,
+                    "area_cursor_index": int(config.get("area_cursor_index", 0) or 0),
+                    "exhausted_areas": list(config.get("exhausted_areas") or []),
+                    "selected_areas": config.get("selected_areas"),
+                    "updated_at": datetime.now(timezone.utc),
+                }},
+            )
 
-                    # Split remaining daily leads dynamically across active parallel slots
-                    active_slots = max(1, min(worker_count, len(ordered_areas) - idx))
-                    area_target = compute_area_quota(remaining_daily, active_slots)
-                    area_started_at = datetime.now(timezone.utc)
-                    area_results[idx]["status"] = "RUNNING"
-                    area_results[idx]["started_at"] = area_started_at.isoformat()
-                    active_areas_set.add(area_name)
-
-                    await db["cron_leadfinder_runs"].update_one(
-                        {"run_id": run_id},
+            # Fetch areas for current_city if not already stored for this city
+            stored_areas = await get_user_stored_areas(uid)
+            if not stored_areas or _city_key(stored_areas.get("city")) != c_key or not stored_areas.get("areas"):
+                await db["cron_leadfinder_runs"].update_one(
+                    {"run_id": run_id},
+                    {"$set": {
+                        "city": current_city,
+                        "current_area": f"Discovering areas for {current_city}...",
+                        "current_step": f"Discovering areas for {current_city}...",
+                        "updated_at": datetime.now(timezone.utc),
+                    }},
+                )
+                try:
+                    stored_areas = await asyncio.wait_for(
+                        discover_and_store_user_areas(
+                            user_id=uid,
+                            user_email=user_email,
+                            country=str(config.get("country") or config.get("country_code") or ""),
+                            country_code=str(config.get("country_code") or ""),
+                            state=str(config.get("state") or config.get("state_code") or ""),
+                            state_code=str(config.get("state_code") or ""),
+                            city=current_city,
+                        ),
+                        timeout=150.0,
+                    )
+                except Exception as disc_exc:
+                    err_msg = re.sub(r"\bgemini\b", "Opti Scrapper", str(disc_exc) or "", flags=re.IGNORECASE).strip()
+                    logger.error(f"[CRON_LF] Area discovery failed for city '{current_city}': {err_msg}")
+                    city_entry["status"] = "Failed"
+                    city_entry["error"] = err_msg or f"Failed to discover areas for {current_city}."
+                    city_entry["completed_at"] = datetime.now(timezone.utc).isoformat()
+                    next_city = find_next_pending_city(city_queue, city_progress, after_city=current_city)
+                    if next_city:
+                        config["city"] = next_city
+                        config["area_cursor_index"] = 0
+                        config["exhausted_areas"] = []
+                        config["selected_areas"] = None
+                    await db["cron_leadfinder_configs"].update_one(
+                        {"user_id": uid},
                         {"$set": {
-                            "current_area": ", ".join(sorted(active_areas_set)),
-                            "active_areas": sorted(active_areas_set),
-                            "area_results": area_results,
+                            "city": config.get("city", current_city),
+                            "city_progress": city_progress,
+                            "area_cursor_index": 0,
+                            "exhausted_areas": [],
+                            "selected_areas": None,
                             "updated_at": datetime.now(timezone.utc),
                         }},
                     )
+                    current_city = next_city
+                    continue
 
-                area_saved_total = 0
-                area_deadline = asyncio.get_running_loop().time() + AREA_MAX_DURATION_SECONDS
-                area_timed_out = False
+            all_city_areas = list((stored_areas or {}).get("areas") or [])
+            selected = config.get("selected_areas")
+            if isinstance(selected, list) and len(selected) > 0:
+                selected_set = {a.strip().casefold() for a in selected if a and a.strip()}
+                all_city_areas = [a for a in all_city_areas if a.strip().casefold() in selected_set]
 
-                for kw in keywords:
-                    if stop_event.is_set() or area_saved_total >= area_target:
-                        break
+            if not all_city_areas:
+                logger.warning(f"[CRON_LF] Empty area list for city '{current_city}'; marking Failed and advancing.")
+                city_entry["status"] = "Failed"
+                city_entry["error"] = f"No areas found for {current_city}."
+                city_entry["completed_at"] = datetime.now(timezone.utc).isoformat()
+                next_city = find_next_pending_city(city_queue, city_progress, after_city=current_city)
+                if next_city:
+                    config["city"] = next_city
+                    config["area_cursor_index"] = 0
+                    config["exhausted_areas"] = []
+                    config["selected_areas"] = None
+                await db["cron_leadfinder_configs"].update_one(
+                    {"user_id": uid},
+                    {"$set": {
+                        "city": config.get("city", current_city),
+                        "city_progress": city_progress,
+                        "area_cursor_index": 0,
+                        "exhausted_areas": [],
+                        "selected_areas": None,
+                        "updated_at": datetime.now(timezone.utc),
+                    }},
+                )
+                current_city = next_city
+                continue
 
-                    seconds_left = area_deadline - asyncio.get_running_loop().time()
-                    if seconds_left <= 1.0:
-                        area_timed_out = True
-                        break
+            city_entry["total_areas"] = len(all_city_areas)
+            already_completed_cf = {
+                a.strip().casefold() for a in (city_entry.get("completed_areas_list") or []) if a
+            }
+            ordered_areas = [
+                a for a in await _build_ordered_areas(config, stored_areas)
+                if a.strip().casefold() not in already_completed_cf
+            ]
 
-                    today_now = await get_user_daily_auto_leads_count(db, uid, tz_label)
-                    remaining_daily = max(0, daily_limit - today_now)
-                    if remaining_daily <= 0:
-                        break
+            if not ordered_areas:
+                # All required areas for this city were already completed
+                failed_cf = {a.strip().casefold() for a in (city_entry.get("failed_areas_list") or []) if a}
+                if not failed_cf:
+                    city_entry["status"] = "Completed"
+                    city_entry["completed_at"] = datetime.now(timezone.utc).isoformat()
+                else:
+                    city_entry["status"] = "Failed"
+                    city_entry["error"] = f"{len(failed_cf)} area(s) failed in {current_city}."
+                next_city = find_next_pending_city(city_queue, city_progress, after_city=current_city)
+                if next_city:
+                    config["city"] = next_city
+                    config["area_cursor_index"] = 0
+                    config["exhausted_areas"] = []
+                    config["selected_areas"] = None
+                await db["cron_leadfinder_configs"].update_one(
+                    {"user_id": uid},
+                    {"$set": {
+                        "city": config.get("city", current_city),
+                        "city_progress": city_progress,
+                        "area_cursor_index": 0,
+                        "exhausted_areas": [],
+                        "selected_areas": None,
+                        "updated_at": datetime.now(timezone.utc),
+                    }},
+                )
+                current_city = next_city
+                continue
 
-                    per_kw_limit = min(remaining_daily, area_target - area_saved_total)
-                    if per_kw_limit <= 0:
-                        break
+            exhausted_set = {a.strip().casefold() for a in (config.get("exhausted_areas") or []) if a}
+            area_results = [
+                {
+                    "area": a,
+                    "status": "PENDING",
+                    "leads_saved": 0,
+                    "job_id": None,
+                    "keyword": None,
+                    "started_at": None,
+                    "completed_at": None,
+                    "duration_seconds": 0,
+                }
+                for a in ordered_areas
+            ]
+            await db["cron_leadfinder_configs"].update_one(
+                {"user_id": uid},
+                {"$set": {"city_progress": city_progress, "updated_at": datetime.now(timezone.utc)}},
+            )
+            await db["cron_leadfinder_runs"].update_one(
+                {"run_id": run_id},
+                {"$set": {
+                    "city": current_city,
+                    "current_area": ordered_areas[0],
+                    "current_step": None,
+                    "total_areas": len(ordered_areas),
+                    "completed_areas": 0,
+                    "area_results": area_results,
+                    "updated_at": datetime.now(timezone.utc),
+                }},
+            )
 
-                    job_id = await search_api.progress.create_job(
-                        keyword=kw,
-                        area=area_name,
-                        city=config.get("city", ""),
-                        state=config.get("state", ""),
-                        country=config.get("country", ""),
-                        limit=per_kw_limit,
-                        provider="Auto LeadFinder",
-                        user_id=uid,
-                        exhaustive=True,
-                        grid_size=2,
-                        target_cap=config.get("target_cap", "ALL"),
-                        auto_resume=False,
-                    )
-                    _active_job_ids.setdefault(uid, set()).add(job_id)
+            next_idx_box = [0]
+            completed_count_box = [0]
+            active_areas_set: Set[str] = set()
+            worker_count = max(1, min(AREA_PARALLEL_CONCURRENCY, len(ordered_areas)))
 
+            async def _area_worker(worker_num: int) -> None:
+                nonlocal run_leads_collected, final_status, final_error
+
+                while not stop_event.is_set():
                     async with state_lock:
-                        area_results[idx]["keyword"] = kw
-                        area_results[idx]["job_id"] = job_id
+                        if stop_event.is_set() or next_idx_box[0] >= len(ordered_areas):
+                            return
+
+                        today_now = await get_user_daily_auto_leads_count(db, uid, tz_label)
+                        remaining_daily = max(0, daily_limit - today_now)
+                        if remaining_daily <= 0:
+                            return
+
+                        # Credit check before claiming next area
+                        try:
+                            await validate_credits_for_feature(db, user_id=uid, feature_key=FEATURE_LEAD_SEARCH, quantity=1)
+                        except Exception as cred_err:
+                            final_status = "STOPPED"
+                            final_error = f"Stopped due to credit/access limit: {cred_err}"
+                            stop_event.set()
+                            return
+
+                        idx = next_idx_box[0]
+                        next_idx_box[0] += 1
+                        area_name = ordered_areas[idx]
+
+                        # Split remaining daily leads dynamically across active parallel slots
+                        active_slots = max(1, min(worker_count, len(ordered_areas) - idx))
+                        area_target = compute_area_quota(remaining_daily, active_slots)
+                        area_started_at = datetime.now(timezone.utc)
+                        area_results[idx]["status"] = "RUNNING"
+                        area_results[idx]["started_at"] = area_started_at.isoformat()
+                        active_areas_set.add(area_name)
+
                         await db["cron_leadfinder_runs"].update_one(
                             {"run_id": run_id},
                             {"$set": {
-                                "current_keyword": kw,
+                                "city": current_city,
+                                "current_area": ", ".join(sorted(active_areas_set)),
+                                "active_areas": sorted(active_areas_set),
                                 "area_results": area_results,
                                 "updated_at": datetime.now(timezone.utc),
                             }},
                         )
 
-                    try:
-                        await asyncio.wait_for(
-                            search_service.execute_job(
-                                job_id=job_id,
-                                keyword=kw,
-                                area=area_name,
-                                city=config.get("city", ""),
-                                state=config.get("state", ""),
-                                country=config.get("country", ""),
-                                limit=per_kw_limit,
-                                provider="Auto LeadFinder",
-                                user_id=uid,
-                                exhaustive=True,
-                                grid_size=2,
-                                target_cap=config.get("target_cap", "ALL"),
-                                max_consecutive_zero_queries=2,
-                                max_consecutive_skipped=3,
-                                auto_resume=False,
-                                area_focused=True,
-                            ),
-                            timeout=seconds_left,
-                        )
-                    except asyncio.TimeoutError:
-                        area_timed_out = True
-                        logger.info(
-                            f"[CRON_LF] 10-minute window expired for area '{area_name}' (job {job_id}); stopping area cleanly and advancing."
-                        )
-                        try:
-                            await search_api.stop_job(job_id)
-                        except Exception as stop_exc:
-                            logger.warning(f"[CRON_LF] Failed stopping timed-out job {job_id}: {stop_exc}")
-                        # Recycle shared Chromium after a forced area timeout only if no other job holds a slot
-                        try:
-                            from app.core.browser import shared_browser_manager
-                            from app.core.config import settings as _app_settings
-                            max_conc = max(1, int(_app_settings.BROWSER_MAX_CONCURRENCY))
-                            if shared_browser_manager.semaphore._value >= max_conc:
-                                await shared_browser_manager.restart()
-                        except Exception as restart_exc:
-                            logger.warning(f"[CRON_LF] Shared browser restart skipped after timeout: {restart_exc}")
-                    except Exception as job_exc:
-                        err_str = str(job_exc)
-                        if "RATE_LIMIT_DETECTED" in err_str:
-                            async with state_lock:
-                                final_status = "FAILED"
-                                final_error = err_str
-                                area_results[idx]["status"] = "FAILED"
-                                stop_event.set()
+                    area_saved_total = 0
+                    area_deadline = asyncio.get_running_loop().time() + AREA_MAX_DURATION_SECONDS
+                    area_timed_out = False
+
+                    for kw in keywords:
+                        if stop_event.is_set() or area_saved_total >= area_target:
                             break
-                        logger.warning(f"[CRON_LF] Area '{area_name}' keyword '{kw}' error: {err_str}")
-                    finally:
-                        _active_job_ids.get(uid, set()).discard(job_id)
 
-                    saved_for_job = await db["leads"].count_documents({"source_job_id": job_id})
-                    area_saved_total += int(saved_for_job)
-                    async with state_lock:
-                        run_leads_collected += int(saved_for_job)
+                        seconds_left = area_deadline - asyncio.get_running_loop().time()
+                        if seconds_left <= 1.0:
+                            area_timed_out = True
+                            break
 
-                    if not stop_event.is_set() and not area_timed_out and int(saved_for_job) == 0:
-                        try:
-                            j_oid = ObjectId(job_id) if ObjectId.is_valid(str(job_id)) else job_id
-                            await db["search_jobs"].update_one(
-                                {"_id": j_oid},
+                        today_now = await get_user_daily_auto_leads_count(db, uid, tz_label)
+                        remaining_daily = max(0, daily_limit - today_now)
+                        if remaining_daily <= 0:
+                            break
+
+                        per_kw_limit = min(remaining_daily, area_target - area_saved_total)
+                        if per_kw_limit <= 0:
+                            break
+
+                        job_id = await search_api.progress.create_job(
+                            keyword=kw,
+                            area=area_name,
+                            city=current_city,
+                            state=config.get("state", ""),
+                            country=config.get("country", ""),
+                            limit=per_kw_limit,
+                            provider="Auto LeadFinder",
+                            user_id=uid,
+                            exhaustive=True,
+                            grid_size=2,
+                            target_cap=config.get("target_cap", "ALL"),
+                            auto_resume=False,
+                        )
+                        _active_job_ids.setdefault(uid, set()).add(job_id)
+
+                        async with state_lock:
+                            area_results[idx]["keyword"] = kw
+                            area_results[idx]["job_id"] = job_id
+                            await db["cron_leadfinder_runs"].update_one(
+                                {"run_id": run_id},
                                 {"$set": {
-                                    "status": "LEADS_NOT_AVAILABLE",
-                                    "current_step": "Leads Are Not Available",
+                                    "current_keyword": kw,
+                                    "area_results": area_results,
                                     "updated_at": datetime.now(timezone.utc),
                                 }},
                             )
-                        except Exception as sj_exc:
-                            logger.warning(f"[CRON_LF] Failed updating search_jobs status for {job_id}: {sj_exc}")
 
-                    if area_timed_out:
-                        break
+                        try:
+                            await asyncio.wait_for(
+                                search_service.execute_job(
+                                    job_id=job_id,
+                                    keyword=kw,
+                                    area=area_name,
+                                    city=current_city,
+                                    state=config.get("state", ""),
+                                    country=config.get("country", ""),
+                                    limit=per_kw_limit,
+                                    provider="Auto LeadFinder",
+                                    user_id=uid,
+                                    exhaustive=True,
+                                    grid_size=2,
+                                    target_cap=config.get("target_cap", "ALL"),
+                                    max_consecutive_zero_queries=2,
+                                    max_consecutive_skipped=3,
+                                    auto_resume=False,
+                                    area_focused=True,
+                                ),
+                                timeout=seconds_left,
+                            )
+                        except asyncio.TimeoutError:
+                            area_timed_out = True
+                            logger.info(
+                                f"[CRON_LF] 10-minute window expired for area '{area_name}' (job {job_id}); stopping area cleanly and advancing."
+                            )
+                            try:
+                                await search_api.stop_job(job_id)
+                            except Exception as stop_exc:
+                                logger.warning(f"[CRON_LF] Failed stopping timed-out job {job_id}: {stop_exc}")
+                            try:
+                                from app.core.browser import shared_browser_manager
+                                from app.core.config import settings as _app_settings
+                                max_conc = max(1, int(_app_settings.BROWSER_MAX_CONCURRENCY))
+                                if shared_browser_manager.semaphore._value >= max_conc:
+                                    await shared_browser_manager.restart()
+                            except Exception as restart_exc:
+                                logger.warning(f"[CRON_LF] Shared browser restart skipped after timeout: {restart_exc}")
+                        except Exception as job_exc:
+                            err_str = str(job_exc)
+                            if "RATE_LIMIT_DETECTED" in err_str:
+                                async with state_lock:
+                                    final_status = "FAILED"
+                                    final_error = err_str
+                                    area_results[idx]["status"] = "FAILED"
+                                    stop_event.set()
+                                break
+                            logger.warning(f"[CRON_LF] Area '{area_name}' keyword '{kw}' error: {err_str}")
+                        finally:
+                            _active_job_ids.get(uid, set()).discard(job_id)
 
-                area_ended_at = datetime.now(timezone.utc)
-                async with state_lock:
-                    area_results[idx]["completed_at"] = area_ended_at.isoformat()
-                    area_results[idx]["duration_seconds"] = int((area_ended_at - area_started_at).total_seconds())
+                        saved_for_job = await db["leads"].count_documents({"source_job_id": job_id})
+                        area_saved_total += int(saved_for_job)
+                        async with state_lock:
+                            run_leads_collected += int(saved_for_job)
 
-                    if area_results[idx]["status"] == "RUNNING":
-                        if stop_event.is_set():
-                            area_results[idx]["status"] = "STOPPED"
-                            if final_status == "COMPLETED":
-                                final_status = "STOPPED"
-                        elif area_timed_out:
-                            area_results[idx]["status"] = "COMPLETED"
-                        elif area_saved_total == 0:
-                            area_results[idx]["status"] = "Leads Are Not Available"
-                            exhausted_set.add(area_name.strip().casefold())
-                        else:
-                            area_results[idx]["status"] = "COMPLETED"
-                    area_results[idx]["leads_saved"] = area_saved_total
-                    active_areas_set.discard(area_name)
-                    completed_count_box[0] += 1
+                        if not stop_event.is_set() and not area_timed_out and int(saved_for_job) == 0:
+                            try:
+                                j_oid = ObjectId(job_id) if ObjectId.is_valid(str(job_id)) else job_id
+                                await db["search_jobs"].update_one(
+                                    {"_id": j_oid},
+                                    {"$set": {
+                                        "status": "LEADS_NOT_AVAILABLE",
+                                        "current_step": "Leads Are Not Available",
+                                        "updated_at": datetime.now(timezone.utc),
+                                    }},
+                                )
+                            except Exception as sj_exc:
+                                logger.warning(f"[CRON_LF] Failed updating search_jobs status for {job_id}: {sj_exc}")
 
-                    # Advance cursor using the area's true index in all_raw so resume continues accurately
-                    all_raw = list((stored_areas or {}).get("areas") or [])
-                    next_cursor = compute_next_area_cursor(
-                        all_raw=all_raw,
-                        area_name=area_name,
-                        area_status=area_results[idx]["status"],
-                        fallback_idx=idx,
+                        if area_timed_out:
+                            break
+
+                    area_ended_at = datetime.now(timezone.utc)
+                    async with state_lock:
+                        area_results[idx]["completed_at"] = area_ended_at.isoformat()
+                        area_results[idx]["duration_seconds"] = int((area_ended_at - area_started_at).total_seconds())
+
+                        if area_results[idx]["status"] == "RUNNING":
+                            if stop_event.is_set():
+                                area_results[idx]["status"] = "STOPPED"
+                                if final_status == "COMPLETED":
+                                    final_status = "STOPPED"
+                            elif area_timed_out:
+                                area_results[idx]["status"] = "COMPLETED"
+                            elif area_saved_total == 0:
+                                area_results[idx]["status"] = "Leads Are Not Available"
+                                exhausted_set.add(area_name.strip().casefold())
+                            else:
+                                area_results[idx]["status"] = "COMPLETED"
+                        area_results[idx]["leads_saved"] = area_saved_total
+                        active_areas_set.discard(area_name)
+                        completed_count_box[0] += 1
+
+                        area_st = area_results[idx]["status"]
+                        if area_st in ("COMPLETED", "Leads Are Not Available"):
+                            comp_list = list(city_entry.get("completed_areas_list") or [])
+                            if area_name.strip().casefold() not in {x.strip().casefold() for x in comp_list}:
+                                comp_list.append(area_name)
+                            city_entry["completed_areas_list"] = comp_list
+                            city_entry["leads_collected"] = int(city_entry.get("leads_collected") or 0) + area_saved_total
+                        elif area_st == "FAILED":
+                            fail_list = list(city_entry.get("failed_areas_list") or [])
+                            if area_name.strip().casefold() not in {x.strip().casefold() for x in fail_list}:
+                                fail_list.append(area_name)
+                            city_entry["failed_areas_list"] = fail_list
+
+                        all_raw = list((stored_areas or {}).get("areas") or [])
+                        next_cursor = compute_next_area_cursor(
+                            all_raw=all_raw,
+                            area_name=area_name,
+                            area_status=area_st,
+                            fallback_idx=idx,
+                        )
+                        await db["cron_leadfinder_configs"].update_one(
+                            {"user_id": uid},
+                            {"$set": {
+                                "area_cursor_index": next_cursor,
+                                "exhausted_areas": list(exhausted_set),
+                                "city_progress": city_progress,
+                                "updated_at": datetime.now(timezone.utc),
+                            }},
+                        )
+
+                        await db["cron_leadfinder_runs"].update_one(
+                            {"run_id": run_id},
+                            {"$set": {
+                                "current_area": ", ".join(sorted(active_areas_set)) if active_areas_set else None,
+                                "active_areas": sorted(active_areas_set),
+                                "leads_collected": run_leads_collected,
+                                "completed_areas": completed_count_box[0],
+                                "area_results": area_results,
+                                "updated_at": datetime.now(timezone.utc),
+                            }},
+                        )
+
+                    if stop_event.is_set():
+                        return
+
+                    await asyncio.sleep(random.uniform(0.8, 1.5))
+
+            await asyncio.gather(*[_area_worker(w) for w in range(worker_count)])
+
+            if stop_event.is_set() or final_status == "FAILED":
+                if final_status == "FAILED":
+                    city_entry["status"] = "Failed"
+                    city_entry["error"] = final_error
+                    await db["cron_leadfinder_configs"].update_one(
+                        {"user_id": uid},
+                        {"$set": {"city_progress": city_progress, "updated_at": datetime.now(timezone.utc)}},
                     )
+                break
+
+            completed_cf = {a.strip().casefold() for a in (city_entry.get("completed_areas_list") or []) if a}
+            failed_cf = {a.strip().casefold() for a in (city_entry.get("failed_areas_list") or []) if a}
+            all_done = all(a.strip().casefold() in completed_cf for a in all_city_areas) and len(failed_cf) == 0
+
+            today_now = await get_user_daily_auto_leads_count(db, uid, tz_label)
+            remaining_daily = max(0, daily_limit - today_now)
+
+            if all_done:
+                city_entry["status"] = "Completed"
+                city_entry["completed_at"] = datetime.now(timezone.utc).isoformat()
+                next_city = find_next_pending_city(city_queue, city_progress, after_city=current_city)
+                if next_city:
+                    config["city"] = next_city
+                    config["area_cursor_index"] = 0
+                    config["exhausted_areas"] = []
+                    config["selected_areas"] = None
                     await db["cron_leadfinder_configs"].update_one(
                         {"user_id": uid},
                         {"$set": {
-                            "area_cursor_index": next_cursor,
-                            "exhausted_areas": list(exhausted_set),
+                            "city": next_city,
+                            "city_progress": city_progress,
+                            "area_cursor_index": 0,
+                            "exhausted_areas": [],
+                            "selected_areas": None,
                             "updated_at": datetime.now(timezone.utc),
                         }},
                     )
-
-                    await db["cron_leadfinder_runs"].update_one(
-                        {"run_id": run_id},
+                    logger.info(f"[CRON_LF] City '{current_city}' completed. Advancing to next city '{next_city}'.")
+                    if remaining_daily <= 0:
+                        break
+                    current_city = next_city
+                else:
+                    await db["cron_leadfinder_configs"].update_one(
+                        {"user_id": uid},
+                        {"$set": {"city_progress": city_progress, "updated_at": datetime.now(timezone.utc)}},
+                    )
+                    logger.info(f"[CRON_LF] City '{current_city}' completed. All cities in queue finished.")
+                    break
+            elif failed_cf:
+                city_entry["status"] = "Failed"
+                city_entry["error"] = f"{len(failed_cf)} area(s) failed in {current_city}."
+                next_city = find_next_pending_city(city_queue, city_progress, after_city=current_city)
+                if next_city and remaining_daily > 0:
+                    config["city"] = next_city
+                    config["area_cursor_index"] = 0
+                    config["exhausted_areas"] = []
+                    config["selected_areas"] = None
+                    await db["cron_leadfinder_configs"].update_one(
+                        {"user_id": uid},
                         {"$set": {
-                            "current_area": ", ".join(sorted(active_areas_set)) if active_areas_set else None,
-                            "active_areas": sorted(active_areas_set),
-                            "leads_collected": run_leads_collected,
-                            "completed_areas": completed_count_box[0],
-                            "area_results": area_results,
+                            "city": next_city,
+                            "city_progress": city_progress,
+                            "area_cursor_index": 0,
+                            "exhausted_areas": [],
+                            "selected_areas": None,
                             "updated_at": datetime.now(timezone.utc),
                         }},
                     )
+                    current_city = next_city
+                else:
+                    await db["cron_leadfinder_configs"].update_one(
+                        {"user_id": uid},
+                        {"$set": {"city_progress": city_progress, "updated_at": datetime.now(timezone.utc)}},
+                    )
+                    break
+            else:
+                # Daily limit reached mid-city; keep In Progress for next run
+                await db["cron_leadfinder_configs"].update_one(
+                    {"user_id": uid},
+                    {"$set": {"city_progress": city_progress, "updated_at": datetime.now(timezone.utc)}},
+                )
+                break
 
-                if stop_event.is_set():
-                    return
-
-                # Brief anti-block cooldown before claiming next area
-                await asyncio.sleep(random.uniform(0.8, 1.5))
-
-        await asyncio.gather(*[_area_worker(w) for w in range(worker_count)])
-
-        # Never mark the run as COMPLETED if the daily target was not reached
+        # Mark PARTIALLY_COMPLETED only if daily limit not reached AND some cities remain pending/failed
         if final_status == "COMPLETED":
             today_end = await get_user_daily_auto_leads_count(db, uid, tz_label)
-            if today_end < daily_limit:
+            has_remaining_work = any(
+                str((city_progress.get(_city_key(c)) or {}).get("status") or "Pending") in ("Pending", "In Progress")
+                for c in city_queue
+            )
+            if today_end < daily_limit and has_remaining_work:
                 final_status = "PARTIALLY_COMPLETED"
                 logger.warning(
-                    f"[CRON_LF] Run {run_id} finished all {len(ordered_areas)} areas with shortfall: "
+                    f"[CRON_LF] Run {run_id} finished with shortfall: "
                     f"{today_end}/{daily_limit} leads collected today (marked PARTIALLY_COMPLETED)."
                 )
 
+    except asyncio.CancelledError:
+        final_status = "STOPPED"
+        logger.info(f"[CRON_LF] Run {run_id} cancelled by stop request.")
     except Exception as exc:
         final_status = "FAILED"
         final_error = str(exc)
         logger.error(f"[CRON_LF] Run {run_id} failed: {exc}", exc_info=True)
     finally:
+        if stop_event.is_set() and final_status not in ("FAILED", "STOPPED"):
+            final_status = "STOPPED"
         _active_stop_events.pop(uid, None)
         _active_job_ids.pop(uid, None)
         _active_run_tasks.pop(uid, None)
@@ -929,6 +1448,120 @@ def _map_legacy_search_job_to_cron_record(job_doc: Dict[str, Any]) -> Dict[str, 
         "completed_at": end_iso,
         "error": job_doc.get("error_message"),
         "is_legacy": True,
+    }
+
+
+def build_city_progression_summary(
+    config: Optional[Dict[str, Any]],
+    stored_areas: Optional[Dict[str, Any]],
+    active_run: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Build city-wise execution progress summary for the Overview dashboard."""
+    cfg = config or {}
+    raw_city_queue = list(cfg.get("city_queue") or [])
+    active_cfg_city = str(cfg.get("city") or "").strip()
+    city_queue = normalize_city_queue(raw_city_queue, active_cfg_city)
+    city_progress = dict(cfg.get("city_progress") or {})
+
+    stored_city_key = _city_key((stored_areas or {}).get("city"))
+    stored_area_list = list((stored_areas or {}).get("areas") or [])
+    selected_areas = cfg.get("selected_areas")
+    if isinstance(selected_areas, list) and len(selected_areas) > 0:
+        selected_cf = {a.strip().casefold() for a in selected_areas if a and a.strip()}
+        stored_area_count = len([a for a in stored_area_list if a.strip().casefold() in selected_cf])
+    else:
+        stored_area_count = len(stored_area_list)
+
+    active_run_city_key = _city_key((active_run or {}).get("city"))
+
+    cities_out: List[Dict[str, Any]] = []
+    completed_cities: List[str] = []
+    in_progress_city: Optional[str] = None
+    first_pending_city: Optional[str] = None
+    failed_count = 0
+
+    for idx, city_name in enumerate(city_queue):
+        c_key = _city_key(city_name)
+        entry = dict(city_progress.get(c_key) or {})
+        status = str(entry.get("status") or "Pending")
+
+        total_areas = int(entry.get("total_areas") or 0)
+        if total_areas == 0 and c_key == stored_city_key and stored_area_count > 0:
+            total_areas = stored_area_count
+
+        completed_areas = len(entry.get("completed_areas_list") or [])
+        failed_areas = len(entry.get("failed_areas_list") or [])
+
+        # If actively running on this city, reflect live active_run progress
+        if active_run is not None and c_key == active_run_city_key and status != "Completed":
+            status = "In Progress"
+            live_total = int(active_run.get("total_areas") or 0)
+            if total_areas == 0 and live_total > 0:
+                total_areas = live_total
+
+        pending_areas = max(0, total_areas - completed_areas - failed_areas)
+
+        if status == "Completed":
+            completed_cities.append(city_name)
+        elif status == "In Progress" and in_progress_city is None:
+            in_progress_city = city_name
+        elif status == "Pending" and first_pending_city is None:
+            first_pending_city = city_name
+        elif status == "Failed":
+            failed_count += 1
+
+        cities_out.append({
+            "city": city_name,
+            "order": idx + 1,
+            "status": status,
+            "total_areas": total_areas,
+            "completed_areas": completed_areas,
+            "pending_areas": pending_areas,
+            "failed_areas": failed_areas,
+            "leads_collected": int(entry.get("leads_collected") or 0),
+            "error": entry.get("error"),
+            "started_at": _iso_str(entry.get("started_at")),
+            "completed_at": _iso_str(entry.get("completed_at")),
+        })
+
+    current_city = in_progress_city or (active_cfg_city if active_cfg_city else None)
+    if not current_city and cities_out:
+        current_city = cities_out[-1]["city"]
+
+    current_status = "Pending"
+    if current_city:
+        cur_entry = next((c for c in cities_out if _city_key(c["city"]) == _city_key(current_city)), None)
+        if cur_entry:
+            current_status = cur_entry["status"]
+
+    next_city = find_next_pending_city(city_queue, city_progress, after_city=current_city)
+    if not next_city:
+        next_city = first_pending_city if first_pending_city and _city_key(first_pending_city) != _city_key(current_city) else None
+
+    pending_cities_count = sum(1 for c in cities_out if c["status"] == "Pending")
+    in_progress_cities_count = sum(1 for c in cities_out if c["status"] == "In Progress")
+    workflow_completed = (
+        len(cities_out) > 0
+        and pending_cities_count == 0
+        and in_progress_cities_count == 0
+        and failed_count == 0
+        and all(c["status"] == "Completed" and c["pending_areas"] == 0 for c in cities_out)
+    )
+
+    return {
+        "country": str(cfg.get("country") or ""),
+        "state": str(cfg.get("state") or ""),
+        "total_cities": len(cities_out),
+        "completed_cities_count": len(completed_cities),
+        "in_progress_cities_count": in_progress_cities_count,
+        "pending_cities_count": pending_cities_count,
+        "failed_cities_count": failed_count,
+        "current_city": current_city,
+        "current_status": current_status,
+        "next_city": next_city,
+        "completed_cities": completed_cities,
+        "workflow_completed": workflow_completed,
+        "cities": cities_out,
     }
 
 
@@ -1118,6 +1751,7 @@ async def get_user_cron_monitor(user_id: str) -> Dict[str, Any]:
         "next_run_at": next_run_at,
         "starting_area": ordered_areas[0] if ordered_areas else None,
         "queued_areas": queued_areas,
+        "city_progression": build_city_progression_summary(config, stored_areas, active_run),
         "active_run": active_run,
         "recent_runs": recent_runs,
     }

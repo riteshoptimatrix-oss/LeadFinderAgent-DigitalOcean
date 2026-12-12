@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useMemo } from 'react';
+import { useEffect, useRef, useState, useMemo, memo } from 'react';
 import { useSearchParams, useRouter, useParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/src/lib/axios';
@@ -66,6 +66,46 @@ const formatTime = (seconds?: number) => {
 };
 
 const TERMINAL_STATUSES = ['COMPLETED', 'PARTIALLY_COMPLETED', 'FAILED', 'CANCELLED', 'TIMEOUT', 'STOPPED'];
+const MAX_IN_MEMORY_LOGS = 800;
+
+interface LiveDurationValueProps {
+  startedAt?: string | number | null;
+  completedAt?: string | number | null;
+  durationSeconds?: number;
+  isTerminal?: boolean;
+}
+
+const LiveDurationValue = memo(function LiveDurationValue({
+  startedAt,
+  completedAt,
+  durationSeconds,
+  isTerminal,
+}: LiveDurationValueProps) {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (isTerminal) return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isTerminal]);
+
+  const backendDuration = typeof durationSeconds === 'number' ? durationSeconds : 0;
+  const startD = parseSafeDate(startedAt);
+  if (isTerminal) {
+    if (backendDuration > 0) return <>{formatTime(backendDuration)}</>;
+    const endD = parseSafeDate(completedAt);
+    if (startD && endD) {
+      return <>{formatTime(Math.max(0, Math.floor((endD.getTime() - startD.getTime()) / 1000)))}</>;
+    }
+    return <>{formatTime(0)}</>;
+  }
+  if (!startD) return <>{formatTime(backendDuration)}</>;
+  const liveElapsed = Math.max(0, Math.floor((nowMs - startD.getTime()) / 1000));
+  return <>{formatTime(Math.max(backendDuration, liveElapsed))}</>;
+});
 
 const parseTimeStringToMs = (timeStr: string, baseDate?: Date): number | null => {
   if (!timeStr) return null;
@@ -143,7 +183,8 @@ export default function JobProgressPage() {
   const [showConfigDrawer, setShowConfigDrawer] = useState(false);
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [copiedPhoneId, setCopiedPhoneId] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [visibleLeadsCount, setVisibleLeadsCount] = useState<number>(50);
+  const [visibleLogsCount, setVisibleLogsCount] = useState<number>(150);
 
   const { data: initialJob, isLoading } = useQuery({
     queryKey: ['searchJob', id],
@@ -164,11 +205,12 @@ export default function JobProgressPage() {
   const job = liveData || initialJob;
 
   // Authoritative saved leads count and records for this search campaign
+  const leadsFetchLimit = Math.min(Math.max(Number(initialJob?.limit || 200), 200), 1000);
   const { data: jobLeadsData } = useQuery({
-    queryKey: ['jobSavedLeads', id],
+    queryKey: ['jobSavedLeads', id, leadsFetchLimit],
     queryFn: async () => {
       if (!id) return { data: [], total: 0 };
-      const res = await api.get(`/leads?job_id=${id}&limit=100`);
+      const res = await api.get(`/leads?job_id=${id}&limit=${leadsFetchLimit}`);
       return res.data || { data: [], total: 0 };
     },
     enabled: Boolean(id),
@@ -310,9 +352,80 @@ export default function JobProgressPage() {
     let ws: WebSocket | null = null;
     let reconnectTimer: any;
     let connectTimeout: any;
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
     let isComponentMounted = true;
     let reconnectAttempts = 0;
     let hasConnected = false;
+
+    // Batch incoming WS updates over a short window so high-frequency scraper events
+    // don't trigger full React tree + log-sort recomputations on every single message.
+    let pendingUpdates: Record<string, any> = {};
+    let pendingWorkerStates: Record<string, any> = {};
+    let pendingLogs: string[] = [];
+
+    const flushWsBatch = () => {
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      if (!isComponentMounted) return;
+      const updatesToApply = pendingUpdates;
+      const workersToApply = pendingWorkerStates;
+      const logsToApply = pendingLogs;
+      if (
+        Object.keys(updatesToApply).length === 0 &&
+        Object.keys(workersToApply).length === 0 &&
+        logsToApply.length === 0
+      ) {
+        return;
+      }
+      pendingUpdates = {};
+      pendingWorkerStates = {};
+      pendingLogs = [];
+
+      setLiveData((prev: any) => {
+        const current = prev || initialJobRef.current || {};
+        let incoming = updatesToApply;
+        if (current.status && TERMINAL_STATUSES.includes(current.status)) {
+          if (!TERMINAL_STATUSES.includes(incoming.status)) {
+            incoming = { ...updatesToApply };
+            delete incoming.status;
+            delete incoming.progress;
+            delete incoming.current_step;
+            delete incoming.current_action;
+            delete incoming.current_business;
+            delete incoming.total_found;
+            delete incoming.total_leads;
+            delete incoming.accepted_leads;
+            delete incoming.rejected_leads;
+            delete incoming.completed_leads;
+            delete incoming.failed_leads;
+            delete incoming.duplicates_removed;
+            delete incoming.businesses_processed;
+            delete incoming.duration_seconds;
+            delete incoming.estimated_remaining_time;
+          }
+        }
+
+        const mergedWorkerStates =
+          Object.keys(workersToApply).length > 0
+            ? { ...(current.worker_states || {}), ...workersToApply }
+            : current.worker_states || {};
+
+        let newLogs = current.logs || [];
+        if (logsToApply.length > 0) {
+          const combined = [...newLogs, ...logsToApply];
+          newLogs = combined.length > MAX_IN_MEMORY_LOGS ? combined.slice(-MAX_IN_MEMORY_LOGS) : combined;
+        }
+
+        return {
+          ...current,
+          ...incoming,
+          worker_states: mergedWorkerStates,
+          logs: newLogs
+        };
+      });
+    };
 
     const connectWs = () => {
       if (!isComponentMounted || terminalRef.current) return;
@@ -370,16 +483,17 @@ export default function JobProgressPage() {
             return;
           }
 
-          // Only invalidate queries on lifecycle/terminal events; live leads and stats stream via WS state
+          // Only invalidate active job queries immediately on lifecycle/terminal events;
+          // mark secondary views stale without firing 4 background HTTP requests at once.
           if ([
             'SEARCH_COMPLETED', 'SEARCH_FAILED', 'SEARCH_STARTED', 'job_stopped'
           ].includes(payload.event_type || payload.type)) {
             queryClient.invalidateQueries({ queryKey: ['jobSavedLeads', id] });
-            queryClient.invalidateQueries({ queryKey: ['searchHistory'] });
-            queryClient.invalidateQueries({ queryKey: ['leads'] });
             queryClient.invalidateQueries({ queryKey: ['searchJob', id] });
-            queryClient.invalidateQueries({ queryKey: ['dashboardStats'] });
-            queryClient.invalidateQueries({ queryKey: ['dashboardCharts'] });
+            queryClient.invalidateQueries({ queryKey: ['searchHistory'], refetchType: 'none' });
+            queryClient.invalidateQueries({ queryKey: ['leads'], refetchType: 'none' });
+            queryClient.invalidateQueries({ queryKey: ['dashboardStats'], refetchType: 'none' });
+            queryClient.invalidateQueries({ queryKey: ['dashboardCharts'], refetchType: 'none' });
           }
 
           // Format log message
@@ -577,44 +691,27 @@ export default function JobProgressPage() {
             }
           }
 
-          setLiveData((prev: any) => {
-            const current = prev || initialJobRef.current || {};
-            let incoming = updates;
-            if (current.status && TERMINAL_STATUSES.includes(current.status)) {
-              if (!TERMINAL_STATUSES.includes(incoming.status)) {
-                incoming = { ...updates };
-                delete incoming.status;
-                delete incoming.progress;
-                delete incoming.current_step;
-                delete incoming.current_action;
-                delete incoming.current_business;
-                delete incoming.total_found;
-                delete incoming.total_leads;
-                delete incoming.accepted_leads;
-                delete incoming.rejected_leads;
-                delete incoming.completed_leads;
-                delete incoming.failed_leads;
-                delete incoming.duplicates_removed;
-                delete incoming.businesses_processed;
-                delete incoming.duration_seconds;
-                delete incoming.estimated_remaining_time;
-              }
-            }
+          const { worker_states: incomingWorkers, ...scalarUpdates } = updates;
+          if (Object.keys(scalarUpdates).length > 0) {
+            pendingUpdates = { ...pendingUpdates, ...scalarUpdates };
+          }
+          if (incomingWorkers && typeof incomingWorkers === 'object') {
+            pendingWorkerStates = { ...pendingWorkerStates, ...incomingWorkers };
+          }
+          if (logMsg && logMsg.trim()) {
+            pendingLogs.push(logMsg.trim());
+          }
 
-            const mergedWorkerStates = {
-              ...(current.worker_states || {}),
-              ...(incoming.worker_states || {})
-            };
-
-            const newLogs = (logMsg && logMsg.trim()) ? [...(current.logs || []), logMsg.trim()] : (current.logs || []);
-
-            return {
-              ...current,
-              ...incoming,
-              worker_states: mergedWorkerStates,
-              logs: newLogs
-            };
-          });
+          const isImmediateEvent =
+            terminalRef.current ||
+            ['SEARCH_COMPLETED', 'SEARCH_FAILED', 'SEARCH_STARTED', 'job_stopped'].includes(
+              payload.event_type || payload.type
+            );
+          if (isImmediateEvent) {
+            flushWsBatch();
+          } else if (!flushTimer) {
+            flushTimer = setTimeout(flushWsBatch, 150);
+          }
 
         } catch (e) {
           console.error("Error parsing WS message", e);
@@ -646,6 +743,7 @@ export default function JobProgressPage() {
       isComponentMounted = false;
       clearTimeout(reconnectTimer);
       clearTimeout(connectTimeout);
+      if (flushTimer) clearTimeout(flushTimer);
       if (ws) {
         ws.onopen = null;
         ws.onmessage = null;
@@ -697,31 +795,13 @@ export default function JobProgressPage() {
 
   const isTerminalStatus = job && ['COMPLETED', 'PARTIALLY_COMPLETED', 'FAILED', 'CANCELLED', 'TIMEOUT', 'STOPPED'].includes(job.status);
 
-  // Tick every second while the job is active so Elapsed Time updates in real time
   useEffect(() => {
-    if (!job || isTerminalStatus) return;
-    setNowMs(Date.now());
-    const timer = setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [Boolean(job), Boolean(isTerminalStatus)]);
+    setVisibleLeadsCount(50);
+  }, [leadSearchQuery]);
 
-  const displayDuration = useMemo(() => {
-    const backendDuration = typeof job?.duration_seconds === 'number' ? job.duration_seconds : 0;
-    const startD = parseSafeDate(job?.started_at || job?.created_at);
-    if (isTerminalStatus) {
-      if (backendDuration > 0) return backendDuration;
-      const endD = parseSafeDate(job?.completed_at);
-      if (startD && endD) {
-        return Math.max(0, Math.floor((endD.getTime() - startD.getTime()) / 1000));
-      }
-      return 0;
-    }
-    if (!startD) return backendDuration;
-    const liveElapsed = Math.max(0, Math.floor((nowMs - startD.getTime()) / 1000));
-    return Math.max(backendDuration, liveElapsed);
-  }, [job?.duration_seconds, job?.started_at, job?.created_at, job?.completed_at, isTerminalStatus, nowMs]);
+  useEffect(() => {
+    setVisibleLogsCount(150);
+  }, [logFilter]);
 
   const targetLeads = job?.requested_target ?? job?.limit ?? 100;
   const completedLeads = job?.completed_leads || 0;
@@ -729,10 +809,19 @@ export default function JobProgressPage() {
     ? Math.min(100, Math.max(0, job?.progress !== undefined && (job.status === 'COMPLETED' || job.status === 'PARTIALLY_COMPLETED') ? job.progress : Math.round((completedLeads / targetLeads) * 100)))
     : 100;
 
-  // Velocity calculation
-  const leadsPerMin = displayDuration > 5 && completedLeads > 0
-    ? ((completedLeads / displayDuration) * 60).toFixed(1)
-    : null;
+  // Velocity calculation (recomputed on progress/lead updates rather than every 1s)
+  const leadsPerMin = useMemo(() => {
+    if (completedLeads <= 0) return null;
+    const backendDur = typeof job?.duration_seconds === 'number' ? job.duration_seconds : 0;
+    const startD = parseSafeDate(job?.started_at || job?.created_at);
+    const endD = isTerminalStatus ? parseSafeDate(job?.completed_at) : null;
+    const elapsed = backendDur > 0
+      ? backendDur
+      : startD
+        ? Math.max(0, Math.floor(((endD ? endD.getTime() : Date.now()) - startD.getTime()) / 1000))
+        : 0;
+    return elapsed > 5 ? ((completedLeads / elapsed) * 60).toFixed(1) : null;
+  }, [completedLeads, job?.duration_seconds, job?.started_at, job?.created_at, job?.completed_at, isTerminalStatus]);
 
   const stopMutation = useMutation({
     mutationFn: async () => {
@@ -1383,7 +1472,14 @@ export default function JobProgressPage() {
             },
             {
               label: 'Elapsed Time',
-              value: formatTime(displayDuration),
+              value: (
+                <LiveDurationValue
+                  startedAt={job?.started_at || job?.created_at}
+                  completedAt={job?.completed_at}
+                  durationSeconds={job?.duration_seconds}
+                  isTerminal={Boolean(isTerminalStatus)}
+                />
+              ),
               unit: '',
               sub:
                 job.status === 'COMPLETED'
@@ -1544,7 +1640,7 @@ export default function JobProgressPage() {
                 viewMode === 'cards' ? (
                   /* Cards View */
                   <div className="space-y-3">
-                    {filteredLeads.map((lead: any, idx: number) => {
+                    {filteredLeads.slice(0, visibleLeadsCount).map((lead: any, idx: number) => {
                       const businessName = lead.name || lead.business_name || 'Business Name';
                       const category = lead.category || job.keyword || 'Company';
                       const location = lead.city || lead.location || lead.address || job.location;
@@ -1637,6 +1733,17 @@ export default function JobProgressPage() {
                         </div>
                       );
                     })}
+                    {filteredLeads.length > visibleLeadsCount && (
+                      <div className="pt-2 flex justify-center">
+                        <button
+                          type="button"
+                          onClick={() => setVisibleLeadsCount((prev) => prev + 50)}
+                          className="px-4 py-2 text-xs font-semibold text-blue-600 bg-white hover:bg-blue-50 border border-blue-200 rounded-xl shadow-2xs transition-colors cursor-pointer"
+                        >
+                          Load more leads ({filteredLeads.length - visibleLeadsCount} remaining)
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   /* Compact Table View */
@@ -1651,7 +1758,7 @@ export default function JobProgressPage() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {filteredLeads.map((lead: any, idx: number) => (
+                        {filteredLeads.slice(0, visibleLeadsCount).map((lead: any, idx: number) => (
                           <tr key={lead._id || idx} className="hover:bg-slate-50/80 transition-colors">
                             <td className="px-4 py-3">
                               <p className="font-bold text-slate-900">{lead.name || lead.business_name}</p>
@@ -1695,6 +1802,17 @@ export default function JobProgressPage() {
                         ))}
                       </tbody>
                     </table>
+                    {filteredLeads.length > visibleLeadsCount && (
+                      <div className="p-3 border-t border-slate-100 bg-slate-50/50 flex justify-center">
+                        <button
+                          type="button"
+                          onClick={() => setVisibleLeadsCount((prev) => prev + 50)}
+                          className="px-4 py-1.5 text-xs font-semibold text-blue-600 bg-white hover:bg-blue-50 border border-blue-200 rounded-lg shadow-2xs transition-colors cursor-pointer"
+                        >
+                          Load more leads ({filteredLeads.length - visibleLeadsCount} remaining)
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )
               ) : (
@@ -1820,7 +1938,19 @@ export default function JobProgressPage() {
               className="flex-1 p-4 overflow-y-auto overscroll-contain font-mono text-[11px] space-y-2 custom-scrollbar bg-slate-50/80 border-t border-slate-100 text-slate-800 relative"
             >
               {filteredLogs.length > 0 ? (
-                filteredLogs.map((log: any, i: number) => {
+                <>
+                  {filteredLogs.length > visibleLogsCount && (
+                    <div className="pb-2 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleLogsCount((prev) => prev + 150)}
+                        className="px-3 py-1 text-[11px] font-sans font-semibold text-blue-600 bg-white hover:bg-blue-50 border border-blue-200 rounded-lg shadow-2xs transition-colors cursor-pointer"
+                      >
+                        Show older logs ({filteredLogs.length - visibleLogsCount} more)
+                      </button>
+                    </div>
+                  )}
+                  {filteredLogs.slice(-visibleLogsCount).map((log: any, i: number) => {
                   const isLifecycle = log.rawMsg.includes("LIFECYCLE_LOG");
                   const lowerMsg = log.rawMsg.toLowerCase();
                   const lowerStage = (log.stage || '').toLowerCase();
@@ -1872,7 +2002,8 @@ export default function JobProgressPage() {
                       <span className="break-all">{log.rawMsg}</span>
                     </div>
                   );
-                })
+                })}
+                </>
               ) : (
                 <div className="h-full min-h-[300px] flex flex-col items-center justify-center p-8 text-center text-slate-500 gap-3">
                   {logFilter === 'warnings' ? (
@@ -2147,7 +2278,17 @@ export default function JobProgressPage() {
                 { label: 'Target', value: targetLeads },
                 { label: 'Collected', value: job.actual_collected ?? completedLeads },
                 { label: 'Dupes', value: job.duplicates_removed || 0 },
-                { label: 'Time', value: formatTime(displayDuration) }
+                {
+                  label: 'Time',
+                  value: (
+                    <LiveDurationValue
+                      startedAt={job?.started_at || job?.created_at}
+                      completedAt={job?.completed_at}
+                      durationSeconds={job?.duration_seconds}
+                      isTerminal={Boolean(isTerminalStatus)}
+                    />
+                  )
+                }
               ].map((stat, idx) => (
                 <div key={idx} className="text-center px-2">
                   <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">{stat.label}</p>

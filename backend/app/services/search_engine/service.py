@@ -413,7 +413,7 @@ class SearchService:
                 state=state,
                 country=country,
                 target_limit=limit,
-                exhaustive=bool(exhaustive or resume_attempt > 0),
+                exhaustive=bool(exhaustive or (resume_attempt > 0 and limit > 20)),
                 area_focused=area_focused,
             )
 
@@ -466,6 +466,7 @@ class SearchService:
             target_reached = initial_saved >= limit
             consecutive_zero_queries = 0
             consecutive_skipped = 0
+            consecutive_nav_failures = 0
             saturated_early = False
 
             from .storage import _collect_phones, _normalize_domain
@@ -504,9 +505,11 @@ class SearchService:
 
                 try:
                     await engine.navigate_to_maps(search_query)
+                    consecutive_nav_failures = 0
                 except Exception as e:
                     err_str = str(e)
                     if "NO_RESULTS_FOUND" in err_str:
+                        consecutive_nav_failures = 0
                         logger.info(f"[SERVICE] No results on Google Maps for '{search_query}'; advancing.")
                         await self._set_target_state(job_id, search_query, "COMPLETED")
                         await self._mark_query_completed(job_id, search_query)
@@ -533,13 +536,30 @@ class SearchService:
                         await engine.start_browser()
                         try:
                             await engine.navigate_to_maps(search_query)
+                            consecutive_nav_failures = 0
                         except Exception as retry_err:
+                            consecutive_nav_failures += 1
                             await self.progress.log(job_id, stage="NAVIGATION_ERROR", message=f"Navigation failed for '{search_query}': {retry_err}")
                             await self._set_target_state(job_id, search_query, "FAILED")
+                            if consecutive_nav_failures >= 6:
+                                logger.warning("[SERVICE] 6 consecutive navigation failures; stopping query loop to avoid hanging.")
+                                break
                             continue
                     else:
+                        consecutive_nav_failures += 1
                         await self.progress.log(job_id, stage="NAVIGATION_ERROR", message=f"Navigation failed for '{search_query}': {err_str}")
                         await self._set_target_state(job_id, search_query, "FAILED")
+                        if consecutive_nav_failures == 3:
+                            logger.warning("[SERVICE] 3 consecutive FEED_NOT_FOUND failures; recycling Playwright browser instance.")
+                            try:
+                                await engine.close()
+                            except Exception:
+                                pass
+                            engine = PlaywrightEngine()
+                            await engine.start_browser()
+                        elif consecutive_nav_failures >= 6:
+                            logger.warning("[SERVICE] 6 consecutive navigation failures; stopping query loop to avoid hanging.")
+                            break
                         continue
 
                 self._raise_if_stopped(job_id)

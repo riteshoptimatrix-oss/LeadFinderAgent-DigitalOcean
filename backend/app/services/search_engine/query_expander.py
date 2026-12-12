@@ -353,14 +353,14 @@ class QueryExpander:
                 if syn.lower() != kw_lower and syn not in results:
                     results.append(syn)
 
-        # Generic fallbacks
+        # Generic fallbacks (skip suffixes already present in keyword, e.g. "Travel Agency" -> no "Travel Agency Agency")
+        kw_words = set(re.findall(r"[a-z0-9]+", kw_lower))
+        suffix_candidates = ["Services", "Solutions", "Agency", "Consultant", "Provider", "Specialists"]
         generic_terms = [
-            f"{keyword} Services",
-            f"{keyword} Solutions",
-            f"{keyword} Agency",
-            f"{keyword} Consultant",
-            f"{keyword} Provider",
-            f"{keyword} Specialists",
+            f"{keyword} {sfx}"
+            for sfx in suffix_candidates
+            if sfx.lower() not in kw_words
+        ] + [
             f"Best {keyword}",
             f"Top {keyword}",
             f"Local {keyword}",
@@ -448,7 +448,8 @@ class QueryExpander:
             syn_count = 3 if (target_limit <= 20 and not exhaustive) else 15
             for syn in synonyms[:syn_count]:
                 add_query(f"{syn} in {base_loc}")
-                add_query(f"{syn} near {base_loc}")
+                if exhaustive or target_limit > 50:
+                    add_query(f"{syn} near {base_loc}")
 
         # If target limit is small (<= 20) and not exhaustive, Tier 1 + Tier 2 synonyms are prioritized
         if target_limit <= 20 and not exhaustive:

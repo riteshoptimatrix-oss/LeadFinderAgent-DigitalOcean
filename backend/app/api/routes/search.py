@@ -263,13 +263,20 @@ async def get_search_status(job_id: str, current_user: Any = Depends(get_current
     Get the status of an existing search job.
     """
     try:
-        from app.db.database import get_db
+        from bson.objectid import ObjectId
         db = get_db()
-        job = await db["search_jobs"].find_one({"_id": __import__("bson").objectid.ObjectId(job_id) if len(job_id)==24 else job_id})
-        if job and getattr(current_user, "role", "") != "ADMIN" and job.get("user_id") != str(current_user.id):
-            raise HTTPException(status_code=403, detail="Forbidden: not owner")
-        status_data = await search_api.get_status(job_id)
-        return status_data
+        lookup_id = ObjectId(job_id) if len(job_id) == 24 else job_id
+        job = await db["search_jobs"].find_one({"_id": lookup_id})
+        if not job:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+        if getattr(current_user, "role", "") != "ADMIN" and job.get("user_id") != str(current_user.id):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: not owner")
+        job_dict = dict(job)
+        job_dict["_id"] = str(job_dict["_id"])
+        job_dict["job_id"] = job_dict["_id"]
+        return job_dict
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

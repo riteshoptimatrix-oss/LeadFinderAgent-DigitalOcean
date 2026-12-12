@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, useEffect, useMemo, useRef, Suspense, useId } from 'react';
-import { useForm, Controller } from 'react-hook-form';
+import { useState, useEffect, useMemo, useRef, Suspense, useId, memo } from 'react';
+import { useForm, Controller, useWatch, type Control } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation } from '@tanstack/react-query';
@@ -42,7 +42,15 @@ import {
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { PageHeader } from '@/src/components/common/PageHeader';
-import { Country, State, City } from 'country-state-city';
+import type { ICountry, IState, ICity } from 'country-state-city';
+
+let geoModulePromise: Promise<typeof import('country-state-city')> | null = null;
+function getGeoModule() {
+  if (!geoModulePromise) {
+    geoModulePromise = import('country-state-city');
+  }
+  return geoModulePromise;
+}
 
 const searchSchema = z
   .object({
@@ -214,6 +222,7 @@ function SearchableSelect({
   const listRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
+    if (!isOpen) return;
     function handleClickOutside(event: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         setIsOpen(false);
@@ -221,7 +230,7 @@ function SearchableSelect({
     }
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+  }, [isOpen]);
 
   const filtered = useMemo(() => {
     const lower = search.toLowerCase();
@@ -441,7 +450,6 @@ function SearchPageContent() {
     register,
     handleSubmit,
     control,
-    watch,
     setValue,
     formState: { errors, isValid }
   } = useForm<SearchFormValues>({
@@ -463,41 +471,60 @@ function SearchPageContent() {
     }
   }, [urlKeyword, setValue]);
 
-  const selectedCountryCode = watch('country');
-  const selectedStateCode = watch('state');
-  const watchKeyword = watch('keyword');
-  const watchProvider = watch('provider');
-  const watchCity = watch('city');
-  const watchArea = watch('area');
-  const watchTargetCap = watch('target_cap');
-  const watchMaxLeads = watch('max_leads');
-  const watchAutoResume = watch('auto_resume');
+  const selectedCountryCode = useWatch({ control, name: 'country' });
+  const selectedStateCode = useWatch({ control, name: 'state' });
+  const watchProvider = useWatch({ control, name: 'provider' });
+  const watchTargetCap = useWatch({ control, name: 'target_cap' });
 
-  const [countries, setCountries] = useState<any[]>([]);
-  const [states, setStates] = useState<any[]>([]);
-  const [cities, setCities] = useState<any[]>([]);
+  const [countries, setCountries] = useState<ICountry[]>([]);
+  const [states, setStates] = useState<IState[]>([]);
+  const [cities, setCities] = useState<ICity[]>([]);
 
   useEffect(() => {
-    setCountries(Country.getAllCountries());
+    let active = true;
+    getGeoModule().then((mod) => {
+      if (active) {
+        setCountries(mod.Country.getAllCountries());
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
+    let active = true;
     if (selectedCountryCode) {
-      setStates(State.getStatesOfCountry(selectedCountryCode));
+      getGeoModule().then((mod) => {
+        if (active) {
+          setStates(mod.State.getStatesOfCountry(selectedCountryCode));
+        }
+      });
       setValue('state', '');
       setValue('city', '');
     } else {
       setStates([]);
     }
+    return () => {
+      active = false;
+    };
   }, [selectedCountryCode, setValue]);
 
   useEffect(() => {
+    let active = true;
     if (selectedCountryCode && selectedStateCode) {
-      setCities(City.getCitiesOfState(selectedCountryCode, selectedStateCode));
+      getGeoModule().then((mod) => {
+        if (active) {
+          setCities(mod.City.getCitiesOfState(selectedCountryCode, selectedStateCode));
+        }
+      });
       setValue('city', '');
     } else {
       setCities([]);
     }
+    return () => {
+      active = false;
+    };
   }, [selectedCountryCode, selectedStateCode, setValue]);
 
   const countryOptions = useMemo(
@@ -522,31 +549,15 @@ function SearchPageContent() {
 
   const selectedCountryName = useMemo(() => {
     if (!selectedCountryCode) return '';
-    return Country.getCountryByCode(selectedCountryCode)?.name || '';
-  }, [selectedCountryCode]);
+    return countries.find((c) => c.isoCode === selectedCountryCode)?.name || '';
+  }, [selectedCountryCode, countries]);
 
   const selectedStateName = useMemo(() => {
     if (!selectedCountryCode || !selectedStateCode) return '';
-    return State.getStateByCodeAndCountry(selectedStateCode, selectedCountryCode)?.name || '';
-  }, [selectedCountryCode, selectedStateCode]);
+    return states.find((s) => s.isoCode === selectedStateCode)?.name || '';
+  }, [selectedCountryCode, selectedStateCode, states]);
 
   const [lastJobId, setLastJobId] = useState<string | null>(null);
-
-  const selectedCapLabel = useMemo(() => {
-    return TARGET_CAP_OPTIONS.find((opt) => opt.value === watchTargetCap)?.label || 'All Business Sizes';
-  }, [watchTargetCap]);
-
-  const effectiveLeadLimit = useMemo(() => {
-    const parsed = Number(watchMaxLeads);
-    if (!watchMaxLeads || Number.isNaN(parsed) || parsed <= 0) return 100;
-    return Math.floor(parsed);
-  }, [watchMaxLeads]);
-
-  const estimatedProcessingLabel = useMemo(() => {
-    if (effectiveLeadLimit <= 100) return '~1–2 min';
-    if (effectiveLeadLimit <= 500) return '~3–6 min';
-    return '~7+ min';
-  }, [effectiveLeadLimit]);
 
   const providerGuidance = useMemo(() => {
     return PROVIDER_GUIDANCE[watchProvider || 'Google Maps'] || PROVIDER_GUIDANCE['Google Maps'];
@@ -556,11 +567,10 @@ function SearchPageContent() {
   const { getUnitCost, isFeatureActive } = useCreditPricing();
   const leadUnitCost = getUnitCost('lead_search');
   const leadFeatureActive = isFeatureActive('lead_search');
-  const leadCreditCost = effectiveLeadLimit * leadUnitCost;
-  const hasLeadCredits = leadFeatureActive && hasEnoughCredits(leadCreditCost);
 
   const searchMutation = useMutation({
     mutationFn: async (data: SearchFormValues) => {
+      const { Country, State } = await getGeoModule();
       const countryData = Country.getCountryByCode(data.country);
       const stateData = data.state ? State.getStateByCodeAndCountry(data.state, data.country) : null;
 
@@ -958,7 +968,78 @@ function SearchPageContent() {
             </div>
           </div>
 
-          {/* Right: Agent Summary Card */}
+          {/* Right: Agent Summary Card (isolated with useWatch to avoid form-wide re-renders) */}
+          <AgentSummaryCard
+            control={control}
+            selectedCountryCode={selectedCountryCode}
+            selectedCountryName={selectedCountryName}
+            selectedStateName={selectedStateName}
+            focusField={focusField}
+            leadUnitCost={leadUnitCost}
+            leadFeatureActive={leadFeatureActive}
+            hasEnoughCredits={hasEnoughCredits}
+            lastJobId={lastJobId}
+            isValid={isValid}
+            isPending={searchMutation.isPending}
+          />
+        </form>
+      </search>
+    </div>
+  );
+}
+
+interface AgentSummaryCardProps {
+  control: Control<SearchFormValues>;
+  selectedCountryCode: string;
+  selectedCountryName: string;
+  selectedStateName: string;
+  focusField: (fieldId: string) => void;
+  leadUnitCost: number;
+  leadFeatureActive: boolean;
+  hasEnoughCredits: (cost: number) => boolean;
+  lastJobId: string | null;
+  isValid: boolean;
+  isPending: boolean;
+}
+
+const AgentSummaryCard = memo(function AgentSummaryCard({
+  control,
+  selectedCountryCode,
+  selectedCountryName,
+  selectedStateName,
+  focusField,
+  leadUnitCost,
+  leadFeatureActive,
+  hasEnoughCredits,
+  lastJobId,
+  isValid,
+  isPending,
+}: AgentSummaryCardProps) {
+  const [watchKeyword, watchProvider, watchCity, watchArea, watchTargetCap, watchMaxLeads, watchAutoResume] = useWatch({
+    control,
+    name: ['keyword', 'provider', 'city', 'area', 'target_cap', 'max_leads', 'auto_resume'],
+  });
+
+  const selectedCapLabel = useMemo(() => {
+    return TARGET_CAP_OPTIONS.find((opt) => opt.value === watchTargetCap)?.label || 'All Business Sizes';
+  }, [watchTargetCap]);
+
+  const effectiveLeadLimit = useMemo(() => {
+    const parsed = Number(watchMaxLeads);
+    if (!watchMaxLeads || Number.isNaN(parsed) || parsed <= 0) return 100;
+    return Math.floor(parsed);
+  }, [watchMaxLeads]);
+
+  const estimatedProcessingLabel = useMemo(() => {
+    if (effectiveLeadLimit <= 100) return '~1–2 min';
+    if (effectiveLeadLimit <= 500) return '~3–6 min';
+    return '~7+ min';
+  }, [effectiveLeadLimit]);
+
+  const leadCreditCost = effectiveLeadLimit * leadUnitCost;
+  const hasLeadCredits = leadFeatureActive && hasEnoughCredits(leadCreditCost);
+
+  return (
           <div className="lg:col-span-4 lg:sticky lg:top-6 bg-white border border-slate-200/70 rounded-2xl shadow-[0_2px_16px_rgba(15,23,42,0.03)] overflow-hidden">
             {/* Soft Blue Gradient Header */}
             <div className="px-5 py-4 bg-gradient-to-br from-blue-50/90 via-indigo-50/50 to-white border-b border-slate-100 flex items-center justify-between">
@@ -1144,16 +1225,16 @@ function SearchPageContent() {
               )}
               <button
                 type="submit"
-                disabled={!isValid || searchMutation.isPending || !hasLeadCredits}
+                disabled={!isValid || isPending || !hasLeadCredits}
                 className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-[13.5px] font-semibold rounded-full text-white bg-blue-600 hover:bg-blue-700 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed shadow-sm shadow-blue-600/20 transition-all duration-200 active:scale-[0.98] cursor-pointer"
               >
-                {searchMutation.isPending ? (
+                {isPending ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
                   <Rocket className="w-4 h-4" />
                 )}
-                <span>{searchMutation.isPending ? 'Launching Agent...' : 'Launch Scraper Agent'}</span>
-                {!searchMutation.isPending && <ArrowRight className="w-4 h-4" />}
+                <span>{isPending ? 'Launching Agent...' : 'Launch Scraper Agent'}</span>
+                {!isPending && <ArrowRight className="w-4 h-4" />}
               </button>
               <p className="text-[11px] text-center text-slate-400 font-medium leading-relaxed flex items-start justify-center gap-1.5">
                 <Lock className="w-3 h-3 text-slate-400 shrink-0 mt-0.5" />
@@ -1163,11 +1244,8 @@ function SearchPageContent() {
               </p>
             </div>
           </div>
-        </form>
-      </search>
-    </div>
   );
-}
+});
 
 export default function SearchPage() {
   return (

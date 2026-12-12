@@ -289,7 +289,7 @@ class PlaywrightEngine:
             await self.page.wait_for_selector(feed_or_card_selector, timeout=wait_ms)
             if await self.page.locator(card_selector).count() == 0:
                 try:
-                    await self.page.wait_for_selector(card_selector, timeout=min(2500, wait_ms))
+                    await self.page.wait_for_selector(card_selector, timeout=min(4000, wait_ms))
                 except PlaywrightError:
                     pass
             return True
@@ -297,6 +297,10 @@ class PlaywrightEngine:
             if any(tok in str(e).lower() for tok in ("closed", "targetclosed", "disconnected")):
                 raise
             last_error = e
+
+        # Immediately check for rate limit / CAPTCHA before wasting time on reload
+        if "sorry/index" in (self.page.url or "").lower():
+            raise Exception("RATE_LIMIT_DETECTED: Google has temporarily blocked this IP address (CAPTCHA).")
 
         # Fast-exit if Google Maps explicitly rendered a "No results" state (avoid 15s+ reload/retry)
         try:
@@ -306,7 +310,7 @@ class PlaywrightEngine:
                 ),
                 timeout=1.5,
             )
-            if "no results found" in body_text or "google maps can't find" in body_text:
+            if "no results found" in body_text or "google maps can't find" in body_text or "try a different search" in body_text:
                 logger.info("[ENGINE] Google Maps returned explicit 'No results' state; skipping reload.")
                 raise Exception("NO_RESULTS_FOUND: Google Maps returned no results for this query.")
         except Exception as no_res_exc:
@@ -316,7 +320,7 @@ class PlaywrightEngine:
         # Last resort: reload once and wait again for the feed
         logger.warning("[ENGINE] Feed not found on first load, reloading page and retrying...")
         try:
-            await self.page.reload(wait_until="commit", timeout=10000)
+            await self.page.reload(wait_until="domcontentloaded", timeout=12000)
         except PlaywrightError as e:
             last_error = e
         self._popups_checked = False
@@ -324,7 +328,7 @@ class PlaywrightEngine:
             await self.page.wait_for_selector(feed_or_card_selector, timeout=wait_ms)
             if await self.page.locator(card_selector).count() == 0:
                 try:
-                    await self.page.wait_for_selector(card_selector, timeout=min(2500, wait_ms))
+                    await self.page.wait_for_selector(card_selector, timeout=min(4000, wait_ms))
                 except PlaywrightError:
                     pass
             await self.handle_popups()
@@ -344,16 +348,15 @@ class PlaywrightEngine:
             return await asyncio.wrap_future(fut)
         return await self._navigate_to_maps_internal(query)
 
-    @async_retry(retries=1, base_delay=0.4, max_delay=1.5)
     async def _navigate_to_maps_internal(self, query: str) -> bool:
         if not self.page or self.page.is_closed():
             raise Exception("TargetClosed: browser page is closed")
         url = f"https://www.google.com/maps/search/{query.replace(' ', '+')}"
-        nav_timeout = int(getattr(search_config, "NAVIGATION_TIMEOUT_MS", 20000) or 20000)
+        nav_timeout = int(getattr(search_config, "NAVIGATION_TIMEOUT_MS", 18000) or 18000)
         
         logger.info(f"[ENGINE] Navigating to Maps: {url}")
         try:
-            await self.page.goto(url, wait_until="commit", timeout=min(nav_timeout, 12000))
+            await self.page.goto(url, wait_until="domcontentloaded", timeout=nav_timeout)
         except PlaywrightError as e:
             logger.warning(f"[ENGINE] Initial goto timed out, continuing anyway: {e}")
 
@@ -361,7 +364,7 @@ class PlaywrightEngine:
         if "consent.google" in self.page.url:
             await self._accept_consent_page()
             if "consent.google" in self.page.url:
-                await self.page.goto(url, wait_until="commit", timeout=min(nav_timeout, 12000))
+                await self.page.goto(url, wait_until="domcontentloaded", timeout=nav_timeout)
 
         if not await self._wait_for_feed():
             await self.handle_popups()
@@ -920,6 +923,26 @@ class PlaywrightEngine:
                         consecutive_unmoved_cycles += 1
                     else:
                         consecutive_unmoved_cycles = 0
+
+                    # If Google Maps is still showing a loading spinner inside the feed,
+                    # wait for the XHR batch instead of prematurely declaring exhaustion.
+                    is_loading_more = False
+                    if new_count == 0 and not scroll_moved:
+                        try:
+                            is_loading_more = await asyncio.wait_for(
+                                self.page.evaluate(
+                                    '''() => Boolean(document.querySelector('div[role="feed"] div[role="progressbar"], div[role="feed"] [aria-label*="Loading" i]'))'''
+                                ),
+                                timeout=2.0,
+                            )
+                        except (PlaywrightError, asyncio.TimeoutError):
+                            is_loading_more = False
+
+                    if is_loading_more:
+                        consecutive_empty_cycles = max(0, consecutive_empty_cycles - 1)
+                        consecutive_unmoved_cycles = max(0, consecutive_unmoved_cycles - 1)
+                        await asyncio.sleep(0.6)
+                        continue
 
                     # Only declare feed exhausted when DOM stops growing AND either
                     # consecutive empty cycles exceed limit without scroll movement,

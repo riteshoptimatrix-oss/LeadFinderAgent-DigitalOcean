@@ -315,24 +315,34 @@ export default function CronOverview({
                 Current Status
               </span>
               <div>
-                <span
-                  className={cn(
-                    'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold',
-                    cityStatusBadgeClass(cityProgression.current_status || 'Pending')
-                  )}
-                >
-                  {cityProgression.current_status === 'In Progress' && (
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                  )}
-                  {cityProgression.current_status === 'Completed' && (
-                    <CheckCircle2 className="w-3 h-3" />
-                  )}
-                  {cityProgression.current_status === 'Failed' && (
-                    <XCircle className="w-3 h-3" />
-                  )}
-                  {cityProgression.current_status === 'Pending' && <Clock className="w-3 h-3" />}
-                  {cityProgression.current_status || 'Pending'}
-                </span>
+                {(() => {
+                  const rawSt = cityProgression.current_status || 'Pending';
+                  const displaySt = rawSt === 'In Progress' && !isRunning ? 'Paused' : rawSt;
+                  return (
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold',
+                        displaySt === 'Paused'
+                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          : cityStatusBadgeClass(displaySt)
+                      )}
+                    >
+                      {displaySt === 'In Progress' && (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      )}
+                      {displaySt === 'Completed' && (
+                        <CheckCircle2 className="w-3 h-3" />
+                      )}
+                      {displaySt === 'Failed' && (
+                        <XCircle className="w-3 h-3" />
+                      )}
+                      {(displaySt === 'Pending' || displaySt === 'Paused') && (
+                        <Clock className="w-3 h-3" />
+                      )}
+                      {displaySt}
+                    </span>
+                  );
+                })()}
               </div>
             </div>
 
@@ -479,22 +489,32 @@ export default function CronOverview({
                           {item.pending_areas}
                         </td>
                         <td className="py-2.5 px-3">
-                          <span
-                            className={cn(
-                              'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-semibold',
-                              cityStatusBadgeClass(item.status)
-                            )}
-                          >
-                            {item.status === 'In Progress' && (
-                              <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                            )}
-                            {item.status === 'Completed' && (
-                              <CheckCircle2 className="w-2.5 h-2.5" />
-                            )}
-                            {item.status === 'Failed' && <XCircle className="w-2.5 h-2.5" />}
-                            {item.status === 'Pending' && <Clock className="w-2.5 h-2.5" />}
-                            {item.status}
-                          </span>
+                          {(() => {
+                            const displayItemSt =
+                              item.status === 'In Progress' && !isRunning ? 'Paused' : item.status;
+                            return (
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-semibold',
+                                  displayItemSt === 'Paused'
+                                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                    : cityStatusBadgeClass(displayItemSt)
+                                )}
+                              >
+                                {displayItemSt === 'In Progress' && (
+                                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                )}
+                                {displayItemSt === 'Completed' && (
+                                  <CheckCircle2 className="w-2.5 h-2.5" />
+                                )}
+                                {displayItemSt === 'Failed' && <XCircle className="w-2.5 h-2.5" />}
+                                {(displayItemSt === 'Pending' || displayItemSt === 'Paused') && (
+                                  <Clock className="w-2.5 h-2.5" />
+                                )}
+                                {displayItemSt}
+                              </span>
+                            );
+                          })()}
                         </td>
                       </tr>
                     );

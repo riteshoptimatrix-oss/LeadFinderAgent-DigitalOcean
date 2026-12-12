@@ -1074,7 +1074,7 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
                                     grid_size=2,
                                     target_cap=config.get("target_cap", "ALL"),
                                     max_consecutive_zero_queries=2,
-                                    max_consecutive_skipped=3,
+                                    max_consecutive_skipped=15,
                                     auto_resume=False,
                                     area_focused=True,
                                 ),

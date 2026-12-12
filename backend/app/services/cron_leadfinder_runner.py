@@ -660,6 +660,7 @@ async def execute_user_auto_leadfinder(user_id: str, trigger_type: str = "manual
                                 max_consecutive_zero_queries=2,
                                 max_consecutive_skipped=3,
                                 auto_resume=False,
+                                area_focused=True,
                             ),
                             timeout=seconds_left,
                         )

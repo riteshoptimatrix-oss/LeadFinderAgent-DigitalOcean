@@ -291,7 +291,7 @@ class PlaywrightEngine:
             await self.page.wait_for_selector(feed_or_card_selector, timeout=wait_ms)
             if await self.page.locator(card_selector).count() == 0:
                 try:
-                    await self.page.wait_for_selector(card_selector, timeout=min(4000, wait_ms))
+                    await self.page.wait_for_selector(card_selector, timeout=min(2500, wait_ms))
                 except PlaywrightError:
                     pass
             return True
@@ -306,7 +306,7 @@ class PlaywrightEngine:
                 self.page.evaluate(
                     "() => (document.body && document.body.innerText) ? document.body.innerText.slice(0, 1500).toLowerCase() : ''"
                 ),
-                timeout=3.0,
+                timeout=1.5,
             )
             if "no results found" in body_text or "google maps can't find" in body_text:
                 logger.info("[ENGINE] Google Maps returned explicit 'No results' state; skipping reload.")
@@ -326,7 +326,7 @@ class PlaywrightEngine:
             await self.page.wait_for_selector(feed_or_card_selector, timeout=wait_ms)
             if await self.page.locator(card_selector).count() == 0:
                 try:
-                    await self.page.wait_for_selector(card_selector, timeout=min(4000, wait_ms))
+                    await self.page.wait_for_selector(card_selector, timeout=min(2500, wait_ms))
                 except PlaywrightError:
                     pass
             await self.handle_popups()
@@ -346,7 +346,7 @@ class PlaywrightEngine:
             return await asyncio.wrap_future(fut)
         return await self._navigate_to_maps_internal(query)
 
-    @async_retry(retries=2, base_delay=0.8, max_delay=3.0)
+    @async_retry(retries=1, base_delay=0.4, max_delay=1.5)
     async def _navigate_to_maps_internal(self, query: str) -> bool:
         if not self.page or self.page.is_closed():
             raise Exception("TargetClosed: browser page is closed")
@@ -756,7 +756,7 @@ class PlaywrightEngine:
             max_conc = max(1, int(getattr(_app_settings, "BROWSER_MAX_CONCURRENCY", 1) or 1))
             active_slots = max_conc - int(shared_browser_manager.semaphore._value)
             if active_slots >= 2:
-                desired_workers = min(desired_workers, 2)
+                desired_workers = min(desired_workers, 3)
         except Exception:
             pass
         while len(self._worker_pages) < desired_workers:

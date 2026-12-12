@@ -387,6 +387,7 @@ class QueryExpander:
         country: Optional[str] = None,
         target_limit: int = 50,
         exhaustive: bool = False,
+        area_focused: bool = False,
     ) -> List[str]:
         """
         Builds a comprehensive, prioritized list of search queries.
@@ -416,6 +417,15 @@ class QueryExpander:
         if area and city and state:
             add_query(f"{keyword} in {area}, {city}, {state}")
             add_query(f"{keyword} near {area}, {city}, {state}")
+            if area_focused:
+                add_query(f"{keyword} {area} {city}")
+                synonyms = cls.get_synonyms_for_keyword(keyword)
+                for syn in synonyms[:4]:
+                    add_query(f"{syn} in {area}, {city}, {state}")
+                logger.info(
+                    f"[EXPANDER] Generated {len(queries)} area-focused queries for '{area}, {city}'."
+                )
+                return queries
         if city and state:
             add_query(f"{keyword} in {city}, {state}")
             add_query(f"{keyword} near {city}, {state}")

@@ -328,6 +328,7 @@ class SearchService:
         max_consecutive_skipped: Optional[int] = None,
         auto_resume: bool = False,
         resume_attempt: int = 0,
+        area_focused: bool = False,
     ):
         """
         Executes a background search job using the Playwright engine.
@@ -413,6 +414,7 @@ class SearchService:
                 country=country,
                 target_limit=limit,
                 exhaustive=bool(exhaustive or resume_attempt > 0),
+                area_focused=area_focused,
             )
 
             completed_queries = await self._get_completed_queries(job_id) if resume_attempt > 0 else set()

@@ -12,6 +12,7 @@ import {
   History,
   ShieldAlert,
   Loader2,
+  Square,
 } from 'lucide-react';
 import api from '@/src/lib/axios';
 import { isWorkspaceAdminRole } from '@/src/components/admin/userMeta';
@@ -314,6 +315,8 @@ export default function CronLeadFinderPage() {
     }
   };
 
+  const [isStoppingAll, setIsStoppingAll] = useState(false);
+
   const handleStopNow = async () => {
     setIsBusyAction(true);
     try {
@@ -323,6 +326,31 @@ export default function CronLeadFinderPage() {
     } catch {
       toast.error('Failed to stop Auto LeadFinder.');
     } finally {
+      setIsBusyAction(false);
+    }
+  };
+
+  const activeSearchJobsCount = Number(monitorData?.active_search_jobs_count ?? 0);
+  const hasAnyActiveProcess = isRunning || activeSearchJobsCount > 0;
+
+  const handleStopAll = async () => {
+    setIsStoppingAll(true);
+    setIsBusyAction(true);
+    try {
+      const res = await api.post('/cron-leadfinder/stop-all');
+      const stoppedCount = Number(res.data?.stopped_search_jobs ?? 0);
+      toast.success(
+        stoppedCount > 0
+          ? `Stopped Auto LeadFinder & ${stoppedCount} active search job(s).`
+          : 'All running processes stopped.'
+      );
+      await refetchMonitor();
+      queryClient.invalidateQueries({ queryKey: ['searchHistory'] });
+      queryClient.invalidateQueries({ queryKey: ['searchJob'] });
+    } catch {
+      toast.error('Failed to stop all running processes.');
+    } finally {
+      setIsStoppingAll(false);
       setIsBusyAction(false);
     }
   };
@@ -512,6 +540,29 @@ export default function CronLeadFinderPage() {
         ]}
         title="Auto LeadFinder"
         description="Automated area-wise lead discovery on a recurring schedule."
+        action={
+          hasAnyActiveProcess ? (
+            <button
+              type="button"
+              onClick={handleStopAll}
+              disabled={isStoppingAll}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-xl text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-60 shadow-sm shadow-rose-600/20 transition-all cursor-pointer"
+            >
+              {isStoppingAll ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Square className="w-3.5 h-3.5 fill-current" />
+              )}
+              <span>
+                {isStoppingAll
+                  ? 'Stopping All...'
+                  : activeSearchJobsCount > 0
+                    ? `Stop All (${activeSearchJobsCount})`
+                    : 'Stop All'}
+              </span>
+            </button>
+          ) : undefined
+        }
       />
 
       {/* Navigation Tabs */}

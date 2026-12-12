@@ -266,12 +266,73 @@ async def stop_cron_leadfinder_now(
     return {"success": True, **res}
 
 
+@router.post("/stop-all")
+async def stop_all_leadfinder_processes(
+    current_user: UserInDB = Depends(require_cron_leadfinder_access),
+):
+    """
+    Force-stop ALL running Auto LeadFinder executions and ALL active/queued
+    search jobs for the current user so every scraper & browser tab halts cleanly.
+    """
+    from app.db.database import get_db
+    from app.services.search_engine.api import SearchEngineAPI
+
+    uid = str(current_user.id)
+    cron_res = await stop_user_auto_leadfinder(uid)
+
+    stopped_search_jobs = 0
+    db = get_db()
+    if db is not None:
+        search_api = SearchEngineAPI()
+        active_cursor = db["search_jobs"].find(
+            {
+                "user_id": uid,
+                "status": {"$in": ["RUNNING", "QUEUED", "PENDING", "PROCESSING"]},
+            },
+            {"_id": 1},
+        )
+        active_jobs = await active_cursor.to_list(length=200)
+        for job_doc in active_jobs:
+            jid = str(job_doc.get("_id") or "")
+            if not jid:
+                continue
+            try:
+                await search_api.stop_job(jid)
+                stopped_search_jobs += 1
+            except Exception:
+                pass
+
+    return {
+        "success": True,
+        **cron_res,
+        "stopped_search_jobs": stopped_search_jobs,
+    }
+
+
 @router.get("/monitor")
 async def get_cron_leadfinder_monitor(
     current_user: UserInDB = Depends(require_cron_leadfinder_access),
 ):
     """Return live stats, active run progress, area queue, and recent run history."""
-    data = await get_user_cron_monitor(str(current_user.id))
+    from app.db.database import get_db
+
+    uid = str(current_user.id)
+    data = await get_user_cron_monitor(uid)
+    active_search_jobs_count = 0
+    db = get_db()
+    if db is not None:
+        try:
+            active_search_jobs_count = int(
+                await db["search_jobs"].count_documents(
+                    {
+                        "user_id": uid,
+                        "status": {"$in": ["RUNNING", "QUEUED", "PENDING", "PROCESSING"]},
+                    }
+                )
+            )
+        except Exception:
+            active_search_jobs_count = 0
+    data["active_search_jobs_count"] = active_search_jobs_count
     return {"success": True, "data": data}
 
 

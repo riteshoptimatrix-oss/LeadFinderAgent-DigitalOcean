@@ -91,6 +91,7 @@ export interface CityProgressionSummary {
 export interface CronMonitorData {
   is_active: boolean;
   is_running: boolean;
+  active_search_jobs_count?: number;
   today_collected: number;
   today_total_leads?: number;
   today_manual_leads?: number;

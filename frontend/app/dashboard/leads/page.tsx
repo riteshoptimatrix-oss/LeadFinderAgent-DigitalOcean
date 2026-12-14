@@ -58,6 +58,7 @@ import LeadsFilterBar, {
   computeDateIsoRange,
   DatePreset,
   DuplicateFilter,
+  HasFilterValue,
   LeadFilterOptions,
   LeadSourceFilter,
   LifecycleStatusFilter,
@@ -166,6 +167,8 @@ function LeadsPageContent() {
   const urlSortOrder = searchParams.get('sort_order') ? parseInt(searchParams.get('sort_order')!, 10) : -1;
   const urlAssignedTo = searchParams.get('assigned_to') || '';
   const urlIsAutoLead = searchParams.get('is_auto_lead') || 'all';
+  const urlHasWebsite = searchParams.get('has_website');
+  const urlHasPhone = searchParams.get('has_phone');
 
   const [page, setPage] = useState(() => (urlPage ? Math.max(0, parseInt(urlPage, 10)) : 0));
   const [limit, setLimit] = useState(() => (urlLimit ? parseInt(urlLimit, 10) : 10));
@@ -195,6 +198,12 @@ function LeadsPageContent() {
     area: urlArea,
   }));
   const [filterCategory, setFilterCategory] = useState(() => urlCategory || '');
+  const [hasWebsite, setHasWebsite] = useState<HasFilterValue>(() =>
+    urlHasWebsite === 'true' ? 'yes' : urlHasWebsite === 'false' ? 'no' : 'all'
+  );
+  const [hasPhone, setHasPhone] = useState<HasFilterValue>(() =>
+    urlHasPhone === 'true' ? 'yes' : urlHasPhone === 'false' ? 'no' : 'all'
+  );
   const [filterAssignedTo, setFilterAssignedTo] = useState(() => urlAssignedTo);
   const [filterIsAutoLead, setFilterIsAutoLead] = useState<LeadSourceFilter>(() =>
     urlIsAutoLead === 'true' || urlIsAutoLead === 'auto'
@@ -755,6 +764,10 @@ function LeadsPageContent() {
     if (filterLocation.city) params.set('city', filterLocation.city);
     if (filterLocation.area) params.set('area', filterLocation.area);
     if (filterCategory) params.set('category', filterCategory);
+    if (hasWebsite === 'yes') params.set('has_website', 'true');
+    if (hasWebsite === 'no') params.set('has_website', 'false');
+    if (hasPhone === 'yes') params.set('has_phone', 'true');
+    if (hasPhone === 'no') params.set('has_phone', 'false');
     if (filterAssignedTo) params.set('assigned_to', filterAssignedTo);
     if (filterIsAutoLead === 'auto') params.set('is_auto_lead', 'true');
     if (filterIsAutoLead === 'manual') params.set('is_auto_lead', 'false');
@@ -763,7 +776,7 @@ function LeadsPageContent() {
 
     const qs = params.toString();
     return `/dashboard/leads${qs ? `?${qs}` : ''}`;
-  }, [page, limit, debouncedSearch, activeSession?.job_id, datePreset, dateFrom, dateTo, filterLocation, filterCategory, filterAssignedTo, filterIsAutoLead, sortBy, sortOrder]);
+  }, [page, limit, debouncedSearch, activeSession?.job_id, datePreset, dateFrom, dateTo, filterLocation, filterCategory, hasWebsite, hasPhone, filterAssignedTo, filterIsAutoLead, sortBy, sortOrder]);
 
   // Keep browser address bar synchronized with current filters & pagination
   useEffect(() => {
@@ -964,6 +977,8 @@ function LeadsPageContent() {
     setDateTo('');
     setFilterLocation(EMPTY_LOCATION);
     setFilterCategory('');
+    setHasWebsite('all');
+    setHasPhone('all');
     setFilterAssignedTo('');
     setFilterIsAutoLead('all');
     setLifecycleStatus('all');
@@ -1043,6 +1058,10 @@ function LeadsPageContent() {
       if (filterLocation.city) params.append('city', filterLocation.city);
       if (filterLocation.area) params.append('area', filterLocation.area);
       if (filterCategory) params.append('category', filterCategory);
+      if (hasWebsite === 'yes') params.append('has_website', 'true');
+      if (hasWebsite === 'no') params.append('has_website', 'false');
+      if (hasPhone === 'yes') params.append('has_phone', 'true');
+      if (hasPhone === 'no') params.append('has_phone', 'false');
       if (filterAssignedTo) params.append('assigned_to', filterAssignedTo);
       if (filterIsAutoLead === 'auto') params.append('is_auto_lead', 'true');
       if (filterIsAutoLead === 'manual') params.append('is_auto_lead', 'false');
@@ -1062,6 +1081,8 @@ function LeadsPageContent() {
       dateTo,
       filterLocation,
       filterCategory,
+      hasWebsite,
+      hasPhone,
       filterAssignedTo,
       filterIsAutoLead,
       lifecycleStatus,
@@ -1101,6 +1122,8 @@ function LeadsPageContent() {
       dateTo,
       filterLocation,
       filterCategory,
+      hasWebsite,
+      hasPhone,
       filterAssignedTo,
       filterIsAutoLead,
     ],
@@ -1127,6 +1150,8 @@ function LeadsPageContent() {
       dateTo,
       filterLocation,
       filterCategory,
+      hasWebsite,
+      hasPhone,
       filterAssignedTo,
       filterIsAutoLead,
       lifecycleStatus,
@@ -2605,6 +2630,16 @@ function LeadsPageContent() {
                 category={filterCategory}
                 onCategoryChange={(val) => {
                   setFilterCategory(val);
+                  setPage(0);
+                }}
+                hasWebsite={hasWebsite}
+                onHasWebsiteChange={(val) => {
+                  setHasWebsite(val);
+                  setPage(0);
+                }}
+                hasPhone={hasPhone}
+                onHasPhoneChange={(val) => {
+                  setHasPhone(val);
                   setPage(0);
                 }}
                 assignedTo={currentAssignedFilterValue}

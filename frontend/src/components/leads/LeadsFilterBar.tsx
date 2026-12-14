@@ -15,6 +15,9 @@ import {
   Layers,
   Check,
   Loader2,
+  SlidersHorizontal,
+  Globe,
+  Phone,
 } from 'lucide-react';
 import HierarchicalLocationDropdown, {
   EMPTY_LOCATION,
@@ -22,6 +25,7 @@ import HierarchicalLocationDropdown, {
 } from './HierarchicalLocationDropdown';
 
 export type LeadSourceFilter = 'all' | 'manual' | 'auto';
+export type HasFilterValue = 'all' | 'yes' | 'no';
 export type LifecycleStatusFilter = 'all' | 'discovered' | 'enriched' | 'qualified' | 'contacted' | 'excluded';
 export type DuplicateFilter = 'all' | 'unique' | 'duplicates';
 export type DatePreset =
@@ -66,6 +70,10 @@ export interface LeadsFilterBarProps {
   onLocationChange: (value: LocationSelection) => void;
   category: string;
   onCategoryChange: (value: string) => void;
+  hasWebsite?: HasFilterValue;
+  onHasWebsiteChange?: (value: HasFilterValue) => void;
+  hasPhone?: HasFilterValue;
+  onHasPhoneChange?: (value: HasFilterValue) => void;
   assignedTo: string;
   onAssignedToChange: (value: string) => void;
   isAdmin: boolean;
@@ -497,6 +505,10 @@ export default function LeadsFilterBar({
   onLocationChange,
   category,
   onCategoryChange,
+  hasWebsite = 'all',
+  onHasWebsiteChange,
+  hasPhone = 'all',
+  onHasPhoneChange,
   assignedTo,
   onAssignedToChange,
   isAdmin,
@@ -517,6 +529,66 @@ export default function LeadsFilterBar({
   const baseId = useId();
   const [dateOpen, setDateOpen] = useState(false);
   const dateRef = useRef<HTMLDivElement>(null);
+
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const advancedDialogRef = useRef<HTMLDialogElement>(null);
+  const [draftHasWebsite, setDraftHasWebsite] = useState<HasFilterValue>(hasWebsite);
+  const [draftHasPhone, setDraftHasPhone] = useState<HasFilterValue>(hasPhone);
+  const [draftCategory, setDraftCategory] = useState<string>(category);
+
+  const openAdvancedDialog = () => {
+    setDraftHasWebsite(hasWebsite);
+    setDraftHasPhone(hasPhone);
+    setDraftCategory(category);
+    setAdvancedOpen(true);
+    advancedDialogRef.current?.showModal();
+  };
+
+  const closeAdvancedDialog = () => {
+    advancedDialogRef.current?.close();
+  };
+
+  const applyAdvancedFilters = () => {
+    onHasWebsiteChange?.(draftHasWebsite);
+    onHasPhoneChange?.(draftHasPhone);
+    onCategoryChange(draftCategory);
+    closeAdvancedDialog();
+  };
+
+  const resetDraftAdvancedFilters = () => {
+    setDraftHasWebsite('all');
+    setDraftHasPhone('all');
+    setDraftCategory('');
+  };
+
+  // Fallback light-dismiss for browsers without <dialog closedby="any"> support
+  useEffect(() => {
+    const dialog = advancedDialogRef.current;
+    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
+
+    const isOutside = (e: PointerEvent) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+
+    let pressedOutside = false;
+    const handlePointerDown = (e: PointerEvent) => {
+      pressedOutside = isOutside(e);
+    };
+    const handlePointerUp = (e: PointerEvent) => {
+      if (pressedOutside && isOutside(e)) {
+        dialog.close();
+      }
+      pressedOutside = false;
+    };
+
+    dialog.addEventListener('pointerdown', handlePointerDown);
+    dialog.addEventListener('pointerup', handlePointerUp);
+    return () => {
+      dialog.removeEventListener('pointerdown', handlePointerDown);
+      dialog.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, []);
 
   useEffect(() => {
     if (!dateOpen) return;
@@ -591,6 +663,10 @@ export default function LeadsFilterBar({
     .join(' › ');
 
   const isDateActive = datePreset !== 'all' || Boolean(dateFrom || dateTo);
+  const advancedActiveCount =
+    (hasWebsite !== 'all' ? 1 : 0) +
+    (hasPhone !== 'all' ? 1 : 0) +
+    (category ? 1 : 0);
   const hasAnyFilter =
     Boolean(searchQuery.trim()) ||
     isDateActive ||
@@ -599,6 +675,8 @@ export default function LeadsFilterBar({
     duplicateFilter !== 'all' ||
     hasLocationFilter ||
     Boolean(category) ||
+    hasWebsite !== 'all' ||
+    hasPhone !== 'all' ||
     Boolean(isAdmin && assignedTo) ||
     Boolean(activeSessionLabel);
 
@@ -961,6 +1039,31 @@ export default function LeadsFilterBar({
             />
           )}
 
+          {/* Advance Filters Popup Trigger */}
+          <button
+            type="button"
+            onClick={openAdvancedDialog}
+            aria-haspopup="dialog"
+            aria-expanded={advancedOpen}
+            className={`h-10 px-3.5 rounded-xl border text-xs font-semibold flex items-center gap-2 transition-all cursor-pointer shadow-2xs ${
+              advancedActiveCount > 0
+                ? 'bg-blue-50/90 border-blue-300 text-blue-700 hover:bg-blue-100/70'
+                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300'
+            }`}
+          >
+            <SlidersHorizontal
+              className={`w-3.5 h-3.5 ${
+                advancedActiveCount > 0 ? 'text-blue-600' : 'text-slate-400'
+              }`}
+            />
+            <span>Advance Filters</span>
+            {advancedActiveCount > 0 && (
+              <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-blue-600 text-white text-[10px] font-bold leading-none">
+                {advancedActiveCount}
+              </span>
+            )}
+          </button>
+
           {/* Right Side: Total Count + One-Click Clear All */}
           <div className="flex items-center gap-2.5 ml-auto">
             <div className="text-xs font-medium text-slate-500 px-2" aria-live="polite">
@@ -1101,6 +1204,32 @@ export default function LeadsFilterBar({
               </button>
             </span>
           )}
+          {hasWebsite !== 'all' && onHasWebsiteChange && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-sky-50 text-sky-700 border border-sky-200/70 rounded-lg text-xs font-semibold">
+              Has Website: {hasWebsite === 'yes' ? 'Yes' : 'No'}
+              <button
+                type="button"
+                onClick={() => onHasWebsiteChange('all')}
+                aria-label="Remove website filter"
+                className="hover:text-sky-900 p-0.5 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
+          {hasPhone !== 'all' && onHasPhoneChange && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200/70 rounded-lg text-xs font-semibold">
+              Has Mobile: {hasPhone === 'yes' ? 'Yes' : 'No'}
+              <button
+                type="button"
+                onClick={() => onHasPhoneChange('all')}
+                aria-label="Remove mobile number filter"
+                className="hover:text-emerald-900 p-0.5 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
           {isAdmin && assignedTo && (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 text-indigo-700 border border-indigo-200/70 rounded-lg text-xs font-semibold">
               Assigned: {selectedUserLabel}
@@ -1129,6 +1258,217 @@ export default function LeadsFilterBar({
           )}
         </div>
       )}
+
+      {/* Advance Filters Modal Popup */}
+      <dialog
+        ref={advancedDialogRef}
+        aria-labelledby={`${baseId}-adv-title`}
+        onClose={() => setAdvancedOpen(false)}
+        {...({ closedby: 'any' } as Record<string, string>)}
+        className="m-auto w-[calc(100%-2rem)] max-w-xl rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl open:animate-in open:fade-in open:zoom-in-95 open:duration-150"
+      >
+        {/* Popup Header */}
+        <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-slate-100 bg-gradient-to-r from-slate-50/90 via-white to-blue-50/40">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center shrink-0">
+              <SlidersHorizontal className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <h1
+                id={`${baseId}-adv-title`}
+                className="text-base font-bold text-slate-900 leading-tight"
+              >
+                Advance Filters
+              </h1>
+              <p className="text-xs text-slate-500 mt-0.5 truncate">
+                Refine leads by website, mobile number, and category
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={closeAdvancedDialog}
+            aria-label="Close advance filters"
+            className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Popup Body: 2-Column Top Row (Has Website | Has Mobile Number) + Centered Bottom Row (By Category) */}
+        <div className="p-6 space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Has Website */}
+            <div
+              className={`rounded-xl border p-4 transition-colors ${
+                draftHasWebsite !== 'all'
+                  ? 'border-blue-200 bg-blue-50/40'
+                  : 'border-slate-200 bg-slate-50/60'
+              }`}
+            >
+              <div className="flex items-center gap-2 mb-3">
+                <span className="w-7 h-7 rounded-lg bg-white border border-slate-200/80 text-blue-600 flex items-center justify-center shadow-2xs">
+                  <Globe className="w-3.5 h-3.5" />
+                </span>
+                <span className="text-xs font-bold text-slate-800">Has Website</span>
+              </div>
+              <div
+                role="group"
+                aria-label="Has Website"
+                className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-200/70"
+              >
+                {(
+                  [
+                    { value: 'all', label: 'All' },
+                    { value: 'yes', label: 'Yes' },
+                    { value: 'no', label: 'No' },
+                  ] as const
+                ).map((opt) => {
+                  const active = draftHasWebsite === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setDraftHasWebsite(opt.value)}
+                      className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                        active
+                          ? opt.value === 'all'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'bg-blue-600 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Has Mobile Number */}
+            <div
+              className={`rounded-xl border p-4 transition-colors ${
+                draftHasPhone !== 'all'
+                  ? 'border-teal-200 bg-teal-50/40'
+                  : 'border-slate-200 bg-slate-50/60'
+              }`}
+            >
+              <div className="flex items-center gap-2 mb-3">
+                <span className="w-7 h-7 rounded-lg bg-white border border-slate-200/80 text-teal-600 flex items-center justify-center shadow-2xs">
+                  <Phone className="w-3.5 h-3.5" />
+                </span>
+                <span className="text-xs font-bold text-slate-800">Has Mobile Number</span>
+              </div>
+              <div
+                role="group"
+                aria-label="Has Mobile Number"
+                className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-200/70"
+              >
+                {(
+                  [
+                    { value: 'all', label: 'All' },
+                    { value: 'yes', label: 'Yes' },
+                    { value: 'no', label: 'No' },
+                  ] as const
+                ).map((opt) => {
+                  const active = draftHasPhone === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setDraftHasPhone(opt.value)}
+                      className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                        active
+                          ? opt.value === 'all'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'bg-teal-600 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Centered By Category Dropdown */}
+          <div className="flex justify-center pt-1">
+            <div
+              className={`w-full sm:w-80 rounded-xl border p-4 transition-colors ${
+                draftCategory
+                  ? 'border-indigo-200 bg-indigo-50/40'
+                  : 'border-slate-200 bg-slate-50/60'
+              }`}
+            >
+              <div className="flex items-center justify-center gap-2 mb-3">
+                <span className="w-7 h-7 rounded-lg bg-white border border-slate-200/80 text-indigo-600 flex items-center justify-center shadow-2xs">
+                  <Tag className="w-3.5 h-3.5" />
+                </span>
+                <label
+                  htmlFor={`${baseId}-adv-category`}
+                  className="text-xs font-bold text-slate-800"
+                >
+                  By Category
+                </label>
+              </div>
+              <div className="relative">
+                <select
+                  id={`${baseId}-adv-category`}
+                  value={draftCategory}
+                  onChange={(e) => setDraftCategory(e.target.value)}
+                  className="w-full h-10 appearance-none rounded-xl border border-slate-200 bg-white pl-3.5 pr-9 text-xs font-semibold text-slate-800 shadow-2xs hover:border-slate-300 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 cursor-pointer transition-all"
+                >
+                  <option value="">All Categories</option>
+                  {draftCategory &&
+                    !categoryOptions.some(
+                      (c) => c.value.toLowerCase() === draftCategory.toLowerCase()
+                    ) && (
+                      <option value={draftCategory}>{draftCategory}</option>
+                    )}
+                  {categoryOptions.map((cat) => (
+                    <option key={cat.value} value={cat.value}>
+                      {cat.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Popup Footer */}
+        <div className="px-6 py-4 bg-slate-50/90 border-t border-slate-100 flex items-center justify-between gap-3 rounded-b-2xl">
+          <button
+            type="button"
+            onClick={resetDraftAdvancedFilters}
+            disabled={draftHasWebsite === 'all' && draftHasPhone === 'all' && !draftCategory}
+            className="h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-40 disabled:hover:bg-transparent transition-colors flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset</span>
+          </button>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={closeAdvancedDialog}
+              className="h-9 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={applyAdvancedFilters}
+              className="h-9 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+            >
+              Apply Filters
+            </button>
+          </div>
+        </div>
+      </dialog>
     </search>
   );
 }

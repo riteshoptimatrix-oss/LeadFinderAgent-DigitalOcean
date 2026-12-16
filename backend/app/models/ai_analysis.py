@@ -92,7 +92,6 @@ class AIAnalysisJobResponse(AIAnalysisJobInDB):
     model_config = ConfigDict(populate_by_name=True)
 
 class AIAnalysisQueueBase(BaseModel):
-    user_id: Optional[str] = None
     name: str = Field(default="AI Website Analysis Queue")
     user_id: Optional[str] = Field(default="system")
     total_jobs: int

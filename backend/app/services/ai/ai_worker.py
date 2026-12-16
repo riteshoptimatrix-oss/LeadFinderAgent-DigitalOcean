@@ -33,7 +33,7 @@ class AIQueueWorker:
         while self.is_running:
             try:
                 # Find queued items
-                items = await self.db["ai_jobs"].find(
+                items = await self.db["ai_queue"].find(
                     {"status": "QUEUED"}
                 ).limit(self.batch_size).to_list(length=None)
 
@@ -43,7 +43,7 @@ class AIQueueWorker:
                     
                 # Mark as processing
                 item_ids = [item["_id"] for item in items]
-                await self.db["ai_jobs"].update_many(
+                await self.db["ai_queue"].update_many(
                     {"_id": {"$in": item_ids}},
                     {"$set": {"status": "PROCESSING", "updated_at": datetime.utcnow()}}
                 )
@@ -54,13 +54,13 @@ class AIQueueWorker:
                     async with semaphore:
                         try:
                             await ai_service.analyze_lead(item["lead_id"], item["user_id"])
-                            await self.db["ai_jobs"].update_one(
+                            await self.db["ai_queue"].update_one(
                                 {"_id": item["_id"]},
                                 {"$set": {"status": "SUCCESS", "updated_at": datetime.utcnow()}}
                             )
                         except Exception as e:
                             logger.error(f"[AIQueueWorker] Failed item {item['_id']}: {str(e)}")
-                            await self.db["ai_jobs"].update_one(
+                            await self.db["ai_queue"].update_one(
                                 {"_id": item["_id"]},
                                 {"$set": {"status": "FAILED", "error": str(e), "updated_at": datetime.utcnow()}}
                             )

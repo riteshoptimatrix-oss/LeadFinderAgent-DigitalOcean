@@ -13,6 +13,8 @@ class Settings(BaseSettings):
 
     # Security
     SECRET_KEY: str = "super_secret_key_change_in_production"
+    ENCRYPTION_KEY: Optional[str] = None
+    EMAIL_TESTING_ALLOWED_EMAILS: str = "khushi.optimatrix@gmail.com"
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15  # 15 minutes
     REFRESH_TOKEN_EXPIRE_MINUTES: int = 10080  # 7 days

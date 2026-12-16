@@ -1,8 +1,9 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from app.api.dependencies import require_workspace_admin
 from .supervisor import supervisor
 from .models import SupervisorReport
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_workspace_admin)])
 
 
 @router.get("/supervisor", response_model=SupervisorReport)

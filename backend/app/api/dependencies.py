@@ -282,15 +282,17 @@ async def require_email_automation_access(
     return current_user
 
 
-EMAIL_TESTING_ALLOWED_EMAIL = "khushi.optimatrix@gmail.com"
-
-
 async def require_email_testing_access(
     current_user: UserInDB = Depends(require_email_automation_access),
 ) -> UserInDB:
-    """Exclusive access guard for Email Testing (restricted to khushi.optimatrix@gmail.com)."""
+    """Exclusive access guard for Email Testing (configured via EMAIL_TESTING_ALLOWED_EMAILS)."""
+    allowed = {
+        e.strip().lower()
+        for e in (settings.EMAIL_TESTING_ALLOWED_EMAILS or "").split(",")
+        if e.strip()
+    }
     user_email = str(getattr(current_user, "email", "") or "").strip().lower()
-    if user_email != EMAIL_TESTING_ALLOWED_EMAIL:
+    if user_email not in allowed:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied: Email Testing is exclusively enabled for authorized user.",

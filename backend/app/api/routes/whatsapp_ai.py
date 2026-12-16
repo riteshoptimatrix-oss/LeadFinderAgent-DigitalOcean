@@ -323,12 +323,19 @@ async def sync_meta_templates(current_user=Depends(require_whatsapp_automation_a
 
 
 @router.get("/templates", response_model=List[Dict[Any, Any]])
-async def get_templates(db=Depends(get_db)):
+async def get_templates(
+    current_user=Depends(require_whatsapp_automation_access),
+    db=Depends(get_db),
+):
     templates = await db["wa_ai_templates"].find({"is_active": {"$ne": False}}).to_list(100)
     return [serialize_doc(t) for t in templates]
 
 @router.post("/templates", response_model=Dict[Any, Any])
-async def create_template(template: WAAITemplateCreate, db=Depends(get_db)):
+async def create_template(
+    template: WAAITemplateCreate,
+    current_user=Depends(require_whatsapp_automation_access),
+    db=Depends(get_db),
+):
     new_template = template.model_dump()
     new_template["created_at"] = datetime.now(timezone.utc)
     new_template["updated_at"] = datetime.now(timezone.utc)
@@ -338,7 +345,12 @@ async def create_template(template: WAAITemplateCreate, db=Depends(get_db)):
     return serialize_doc(created)
 
 @router.put("/templates/{template_id}", response_model=Dict[Any, Any])
-async def update_template(template_id: str, template: WAAITemplateUpdate, db=Depends(get_db)):
+async def update_template(
+    template_id: str,
+    template: WAAITemplateUpdate,
+    current_user=Depends(require_whatsapp_automation_access),
+    db=Depends(get_db),
+):
     update_data = {k: v for k, v in template.model_dump(exclude_unset=True).items() if v is not None}
     if not update_data:
         raise HTTPException(status_code=400, detail="No fields to update")
@@ -357,7 +369,11 @@ async def update_template(template_id: str, template: WAAITemplateUpdate, db=Dep
     return serialize_doc(updated)
 
 @router.delete("/templates/{template_id}")
-async def delete_template(template_id: str, db=Depends(get_db)):
+async def delete_template(
+    template_id: str,
+    current_user=Depends(require_whatsapp_automation_access),
+    db=Depends(get_db),
+):
     result = await db["wa_ai_templates"].update_one(
         {"_id": ObjectId(template_id)},
         {"$set": {"is_active": False, "updated_at": datetime.now(timezone.utc)}}
@@ -411,7 +427,8 @@ async def create_campaign(
 async def get_campaigns(
     status: Optional[str] = None,
     search: Optional[str] = None,
-    db=Depends(get_db)
+    current_user=Depends(require_whatsapp_automation_access),
+    db=Depends(get_db),
 ):
     query = {}
     if status:
@@ -423,7 +440,11 @@ async def get_campaigns(
     return [serialize_doc(c) for c in campaigns]
 
 @router.get("/campaigns/{campaign_id}/live-status")
-async def get_campaign_live_status(campaign_id: str, db=Depends(get_db)):
+async def get_campaign_live_status(
+    campaign_id: str,
+    current_user=Depends(require_whatsapp_automation_access),
+    db=Depends(get_db),
+):
     campaign = await db["wa_ai_campaigns"].find_one({"_id": ObjectId(campaign_id)})
     if not campaign:
         raise HTTPException(status_code=404, detail="Campaign not found")
@@ -499,7 +520,12 @@ async def websocket_endpoint(websocket: WebSocket, campaign_id: str):
         await manager.disconnect(websocket, campaign_id)
 
 @router.post("/campaigns/{campaign_id}/{action}")
-async def control_campaign(campaign_id: str, action: str, db=Depends(get_db)):
+async def control_campaign(
+    campaign_id: str,
+    action: str,
+    current_user=Depends(require_whatsapp_automation_access),
+    db=Depends(get_db),
+):
     if action not in ["pause", "resume", "cancel"]:
         raise HTTPException(status_code=400, detail="Invalid action")
         
@@ -526,7 +552,8 @@ async def get_campaign_recipients(
     search: Optional[str] = None,
     page: int = Query(1, ge=1),
     limit: int = Query(50, ge=1, le=100),
-    db=Depends(get_db)
+    current_user=Depends(require_whatsapp_automation_access),
+    db=Depends(get_db),
 ):
     query: Dict[str, Any] = {"campaign_id": campaign_id}
     if status and status.lower() != "all":
@@ -549,7 +576,11 @@ async def get_campaign_recipients(
     }
 
 @router.post("/campaigns/{campaign_id}/retry-failed")
-async def retry_failed_recipients(campaign_id: str, db=Depends(get_db)):
+async def retry_failed_recipients(
+    campaign_id: str,
+    current_user=Depends(require_whatsapp_automation_access),
+    db=Depends(get_db),
+):
     campaign = await db["wa_ai_campaigns"].find_one({"_id": ObjectId(campaign_id)})
     if not campaign:
         raise HTTPException(status_code=404, detail="Campaign not found")
@@ -689,7 +720,12 @@ async def get_analytics(
     }
 
 @router.get("/campaigns/{campaign_id}/export")
-async def export_campaign(campaign_id: str, format: str = Query("csv"), db=Depends(get_db)):
+async def export_campaign(
+    campaign_id: str,
+    format: str = Query("csv"),
+    current_user=Depends(require_whatsapp_automation_access),
+    db=Depends(get_db),
+):
     campaign = await db["wa_ai_campaigns"].find_one({"_id": ObjectId(campaign_id)})
     if not campaign:
         raise HTTPException(status_code=404, detail="Campaign not found")

@@ -217,6 +217,11 @@ async def lifespan(app: FastAPI):
 
     # Validate SECRET_KEY
     if app_settings.SECRET_KEY == "super_secret_key_change_in_production":
+        if app_settings.ENVIRONMENT.lower() == "production":
+            raise RuntimeError(
+                "Refusing to start in production with the default SECRET_KEY. "
+                "Set a strong SECRET_KEY in your environment."
+            )
         logger.critical(
             "SECRET_KEY is using the default value! This is a critical security risk. "
             "Set a strong SECRET_KEY in your .env file for production."

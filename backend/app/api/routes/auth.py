@@ -384,18 +384,6 @@ async def logout(
         {"user_id": current_user.id, "is_active": True},
         {"$set": {"is_active": False}},
     )
-    await record_credit_transaction(
-        db,
-        user_id=str(result.inserted_id),
-        user_email=user_in.email,
-        feature_name=FEATURE_TRIAL_ALLOCATION,
-        transaction_type=TX_TYPE_ADDED,
-        credits_used=DEFAULT_INITIAL_CREDITS,
-        previous_balance=0,
-        new_balance=DEFAULT_INITIAL_CREDITS,
-        metadata={"reason": "7-day free trial initial credit allocation"},
-        timestamp=now_utc,
-    )
 
     await log_audit_action(
         action="USER_LOGOUT",
@@ -525,19 +513,6 @@ async def forgot_password(
     import asyncio
     asyncio.create_task(send_password_reset_email(user_dict["email"], user_dict.get("full_name", "User"), raw_token))
 
-    await record_credit_transaction(
-        db,
-        user_id=str(result.inserted_id),
-        user_email=user_in.email,
-        feature_name=FEATURE_TRIAL_ALLOCATION,
-        transaction_type=TX_TYPE_ADDED,
-        credits_used=DEFAULT_INITIAL_CREDITS,
-        previous_balance=0,
-        new_balance=DEFAULT_INITIAL_CREDITS,
-        metadata={"reason": "7-day free trial initial credit allocation"},
-        timestamp=now_utc,
-    )
-
     await log_audit_action(
         action="PASSWORD_RESET_REQUESTED",
         user_id=user_id,
@@ -620,19 +595,6 @@ async def reset_password(
     await db["sessions"].update_many(
         {"user_id": {"$in": [user_id, str(user_dict.get("id", user_dict["_id"]))]}, "is_active": True},
         {"$set": {"is_active": False}}
-    )
-    
-    await record_credit_transaction(
-        db,
-        user_id=str(result.inserted_id),
-        user_email=user_in.email,
-        feature_name=FEATURE_TRIAL_ALLOCATION,
-        transaction_type=TX_TYPE_ADDED,
-        credits_used=DEFAULT_INITIAL_CREDITS,
-        previous_balance=0,
-        new_balance=DEFAULT_INITIAL_CREDITS,
-        metadata={"reason": "7-day free trial initial credit allocation"},
-        timestamp=now_utc,
     )
 
     await log_audit_action(

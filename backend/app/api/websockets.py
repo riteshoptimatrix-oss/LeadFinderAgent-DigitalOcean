@@ -13,22 +13,32 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+async def _verify_ws_token(websocket: WebSocket, token: Optional[str]) -> bool:
+    """Require and validate a Bearer JWT passed via ?token= on WebSocket handshake."""
+    if not token:
+        await websocket.accept()
+        await websocket.close(code=4003)
+        return False
+    try:
+        jwt.decode(
+            token,
+            app_settings.SECRET_KEY,
+            algorithms=[app_settings.ALGORITHM],
+            audience=app_settings.JWT_AUDIENCE,
+            issuer=app_settings.JWT_ISSUER,
+        )
+        return True
+    except JWTError:
+        await websocket.accept()
+        await websocket.close(code=4003)
+        return False
+
+
 @router.websocket("/ws/events")
 async def system_events_websocket_endpoint(websocket: WebSocket, token: Optional[str] = None):
     """Global system-wide events WebSocket for Phase 5 real-time synchronization."""
-    if token:
-        try:
-            jwt.decode(
-                token, 
-                app_settings.SECRET_KEY, 
-                algorithms=[app_settings.ALGORITHM],
-                audience=app_settings.JWT_AUDIENCE,
-                issuer=app_settings.JWT_ISSUER
-            )
-        except JWTError:
-            await websocket.accept()
-            await websocket.close(code=4003)
-            return
+    if not await _verify_ws_token(websocket, token):
+        return
 
     await manager.connect(websocket)
     client = f"{websocket.client.host}:{websocket.client.port}" if websocket.client else "unknown"
@@ -81,19 +91,8 @@ async def system_events_websocket_endpoint(websocket: WebSocket, token: Optional
 
 @router.websocket("/ws/analysis-updates")
 async def websocket_endpoint(websocket: WebSocket, token: Optional[str] = None):
-    if token:
-        try:
-            jwt.decode(
-                token, 
-                app_settings.SECRET_KEY, 
-                algorithms=[app_settings.ALGORITHM],
-                audience=app_settings.JWT_AUDIENCE,
-                issuer=app_settings.JWT_ISSUER
-            )
-        except JWTError:
-            await websocket.accept()
-            await websocket.close(code=4003)
-            return
+    if not await _verify_ws_token(websocket, token):
+        return
 
     await manager.connect(websocket)
     client = f"{websocket.client.host}:{websocket.client.port}" if websocket.client else "unknown"
@@ -149,8 +148,10 @@ async def websocket_endpoint(websocket: WebSocket, token: Optional[str] = None):
 
 
 @router.websocket("/ws/intelligence-updates")
-async def intelligence_ws_endpoint(websocket: WebSocket):
+async def intelligence_ws_endpoint(websocket: WebSocket, token: Optional[str] = None):
     """Real-time dashboard updates endpoint. Broadcasts INTELLIGENCE_KPI_UPDATE events."""
+    if not await _verify_ws_token(websocket, token):
+        return
     await intelligence_manager.connect(websocket)
     client = f"{websocket.client.host}:{websocket.client.port}" if websocket.client else "unknown"
     logger.info(f"Intelligence WS client connected: {client}")
@@ -210,19 +211,8 @@ async def campaign_websocket_endpoint(websocket: WebSocket, campaign_id: str, to
     WebSocket endpoint for real-time WhatsApp campaign updates.
     Frontend connects here to receive live message status updates.
     """
-    if token:
-        try:
-            jwt.decode(
-                token,
-                app_settings.SECRET_KEY,
-                algorithms=[app_settings.ALGORITHM],
-                audience=app_settings.JWT_AUDIENCE,
-                issuer=app_settings.JWT_ISSUER
-            )
-        except JWTError:
-            await websocket.accept()
-            await websocket.close(code=4003)
-            return
+    if not await _verify_ws_token(websocket, token):
+        return
 
     await ws_manager.connect(websocket, campaign_id)
     client = f"{websocket.client.host}:{websocket.client.port}" if websocket.client else "unknown"
@@ -265,19 +255,8 @@ async def search_websocket_endpoint(websocket: WebSocket, job_id: str, token: Op
     WebSocket endpoint for real-time Search Engine updates.
     Broadcasts LEAD_SAVED, SEARCH_PROGRESS, etc.
     """
-    if token:
-        try:
-            jwt.decode(
-                token,
-                app_settings.SECRET_KEY,
-                algorithms=[app_settings.ALGORITHM],
-                audience=app_settings.JWT_AUDIENCE,
-                issuer=app_settings.JWT_ISSUER
-            )
-        except JWTError:
-            await websocket.accept()
-            await websocket.close(code=4003)
-            return
+    if not await _verify_ws_token(websocket, token):
+        return
 
     await search_ws_manager.connect(websocket, job_id)
     client = f"{websocket.client.host}:{websocket.client.port}" if websocket.client else "unknown"

@@ -14,35 +14,47 @@ if backend_root not in sys.path:
     sys.path.insert(0, backend_root)
 
 from app.main import app
+from app.api.dependencies import get_current_user
+from app.models.user import UserInDB, UserRole
 
 
 def test_ai_content_routes_exist():
-    client = TestClient(app)
-    
-    # 1. Test Session Status
-    res_status = client.get("/api/ai-content/session/status")
-    print(f"GET /api/ai-content/session/status: {res_status.status_code}")
-    print(res_status.json())
-    assert res_status.status_code == 200
-    assert res_status.json()["success"] is True
+    app.dependency_overrides[get_current_user] = lambda: UserInDB(
+        _id="000000000000000000000001",
+        email="test@example.com",
+        full_name="Test User",
+        role=UserRole.USER,
+        hashed_password="x",
+    )
+    try:
+        client = TestClient(app)
 
-    # Also test /api/v1/ai-content/session/status
-    res_status_v1 = client.get("/api/v1/ai-content/session/status")
-    assert res_status_v1.status_code == 200
-    assert res_status_v1.json()["success"] is True
-    print("Session status endpoint verified successfully!")
+        # 1. Test Session Status
+        res_status = client.get("/api/ai-content/session/status")
+        print(f"GET /api/ai-content/session/status: {res_status.status_code}")
+        print(res_status.json())
+        assert res_status.status_code == 200
+        assert res_status.json()["success"] is True
 
-    # 2. Test Empty Query Validation on Generate
-    res_empty = client.post("/api/ai-content/generate", json={"user_query": ""})
-    print(f"POST /api/ai-content/generate (empty): {res_empty.status_code}")
-    assert res_empty.status_code in [400, 422]
-    print("Empty validation verified!")
+        # Also test /api/v1/ai-content/session/status
+        res_status_v1 = client.get("/api/v1/ai-content/session/status")
+        assert res_status_v1.status_code == 200
+        assert res_status_v1.json()["success"] is True
+        print("Session status endpoint verified successfully!")
 
-    # 3. Test Empty Query Validation on Modify
-    res_empty_mod = client.post("/api/ai-content/modify", json={"response": "", "user_query": ""})
-    print(f"POST /api/ai-content/modify (empty): {res_empty_mod.status_code}")
-    assert res_empty_mod.status_code in [400, 422]
-    print("Empty modify validation verified!")
+        # 2. Test Empty Query Validation on Generate
+        res_empty = client.post("/api/ai-content/generate", json={"user_query": ""})
+        print(f"POST /api/ai-content/generate (empty): {res_empty.status_code}")
+        assert res_empty.status_code in [400, 422]
+        print("Empty validation verified!")
+
+        # 3. Test Empty Query Validation on Modify
+        res_empty_mod = client.post("/api/ai-content/modify", json={"response": "", "user_query": ""})
+        print(f"POST /api/ai-content/modify (empty): {res_empty_mod.status_code}")
+        assert res_empty_mod.status_code in [400, 422]
+        print("Empty modify validation verified!")
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_ai_content_async_jobs_flow(monkeypatch):

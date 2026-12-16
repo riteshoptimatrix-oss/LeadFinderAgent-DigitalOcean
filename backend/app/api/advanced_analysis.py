@@ -3,9 +3,10 @@ from typing import Dict, Any
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from bson import ObjectId
 from app.db.database import get_db
+from app.api.dependencies import get_current_user
 from app.models.advanced_analysis import AdvancedAnalysisStartRequest
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(get_current_user)])
 
 @router.post("/bulk-start")
 async def start_advanced_analysis(

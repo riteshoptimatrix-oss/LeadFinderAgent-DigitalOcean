@@ -397,7 +397,10 @@ async def get_content_job_status(
 
 
 @router.post("/session/start", response_model=SessionStatusResponse)
-async def start_browser_session(payload: Optional[SessionStartRequest] = None):
+async def start_browser_session(
+    payload: Optional[SessionStartRequest] = None,
+    current_user: UserInDB = Depends(get_current_user),
+):
     """
     Initialize or restart the persistent browser session.
     Allows passing headless=False to open visible Chromium for Google authentication.
@@ -418,7 +421,9 @@ async def start_browser_session(payload: Optional[SessionStartRequest] = None):
 
 
 @router.get("/session/status", response_model=SessionStatusResponse)
-async def get_browser_session_status():
+async def get_browser_session_status(
+    current_user: UserInDB = Depends(get_current_user),
+):
     """
     Check the current status of the Playwright Chromium browser session and OptiAI authentication.
     """
@@ -437,7 +442,9 @@ async def get_browser_session_status():
 
 
 @router.post("/session/close", response_model=SessionStatusResponse)
-async def close_browser_session():
+async def close_browser_session(
+    current_user: UserInDB = Depends(get_current_user),
+):
     """
     Gracefully close the browser session.
     """

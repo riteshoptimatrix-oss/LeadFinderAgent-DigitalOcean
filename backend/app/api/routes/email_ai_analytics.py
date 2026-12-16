@@ -4,7 +4,11 @@ from datetime import datetime, timezone, timedelta
 from bson import ObjectId
 
 from app.db.database import get_db
-from app.api.dependencies import get_current_user
+from app.api.dependencies import (
+    get_current_user,
+    require_email_automation_access,
+    require_workspace_admin,
+)
 from app.models.user import UserInDB
 
 router = APIRouter()
@@ -164,7 +168,10 @@ async def get_detailed_smtp_analytics(
     return result
 
 @router.get("/health")
-async def get_system_health(db=Depends(get_db)):
+async def get_system_health(
+    current_user: UserInDB = Depends(require_email_automation_access),
+    db=Depends(get_db),
+):
     """System health checks."""
     try:
         await db.command("ping")
@@ -185,14 +192,21 @@ async def get_system_health(db=Depends(get_db)):
     }
 
 @router.get("/audit")
-async def get_audit_logs(db=Depends(get_db), limit: int = 50):
+async def get_audit_logs(
+    limit: int = 50,
+    current_user: UserInDB = Depends(require_email_automation_access),
+    db=Depends(get_db),
+):
     logs = await db["email_ai_audit_logs"].find().sort("created_at", -1).limit(limit).to_list(limit)
     for log in logs:
         log["_id"] = str(log["_id"])
     return logs
 
 @router.post("/cleanup")
-async def trigger_cleanup(db=Depends(get_db)):
+async def trigger_cleanup(
+    current_user: UserInDB = Depends(require_workspace_admin),
+    db=Depends(get_db),
+):
     """Manually trigger retention cleanup for old logs."""
     ninety_days_ago = datetime.now(timezone.utc) - timedelta(days=90)
     

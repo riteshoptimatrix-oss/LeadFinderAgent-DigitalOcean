@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
 
 from app.db.database import get_db
+from app.api.dependencies import get_current_user
 from app.models.intelligence import (
     AIInsightsResponse,
     DistributionCharts,
@@ -40,7 +41,7 @@ from app.services.intelligence_service import (
 )
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(get_current_user)])
 
 
 # ─────────────────────────────────────────────────────────────────────────────

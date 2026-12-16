@@ -10,9 +10,9 @@ const nextConfig: NextConfig = {
     unoptimized: true,
   },
 
-  // Skip TypeScript errors during build
+  // Enforce TypeScript checks during build
   typescript: {
-    ignoreBuildErrors: true,
+    ignoreBuildErrors: false,
   },
 
   // Trailing slash configuration

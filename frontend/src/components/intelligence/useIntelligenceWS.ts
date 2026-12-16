@@ -1,12 +1,9 @@
 'use client';
 import { useEffect, useRef, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { getWebSocketUrl } from '@/src/lib/wsUrl';
 
-const getWsUrl = () => {
-  if (process.env.NEXT_PUBLIC_WS_URL) return (process.env.NEXT_PUBLIC_WS_URL + '/api/v1/ws/intelligence-updates').replace('localhost', '127.0.0.1');
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api/v1';
-  return (baseUrl.replace(/^http/, 'ws').replace(/\/api\/v1$/, '') + '/api/v1/ws/intelligence-updates').replace('localhost', '127.0.0.1');
-};
+const getWsUrl = () => getWebSocketUrl('/api/v1/ws/intelligence-updates', true);
 const MAX_RECONNECT_DELAY = 16000;
 
 export type IntelligenceWSEvent = {

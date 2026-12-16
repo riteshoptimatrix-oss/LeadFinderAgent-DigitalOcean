@@ -658,7 +658,6 @@ class TikTokPresence(BaseModel):
 
 
 class LeadBase(BaseModel):
-    user_id: Optional[str] = None
     model_config = ConfigDict(extra="ignore")
     job_id: Optional[str] = None
     user_id: Optional[str] = None

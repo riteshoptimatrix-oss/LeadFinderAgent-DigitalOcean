@@ -14,7 +14,6 @@ playwright
 python-jose[cryptography]
 slowapi
 bcrypt
-passlib
 psutil
 httpx
 dnspython
@@ -22,14 +21,12 @@ beautifulsoup4
 jinja2
 pytest
 sentence_transformers
-uvicorn
 
 # Report Generation Dependencies
 reportlab
 weasyprint
 Pillow
 matplotlib
-Jinja2
 aiofiles
 python-docx
 xlsxwriter

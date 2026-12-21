@@ -236,6 +236,80 @@ async def _create_index_safe(collection, key, **kwargs):
     except Exception as e:
         logger.warning(f"Index creation skipped/ignored for {collection.name} on keys {key}: {e}")
 
+
+async def ensure_ai_x_api_indexes(db) -> None:
+    """Create collections (if needed) and indexes for the AI_x API Lead Export system."""
+    # ai_x_api_keys indexes
+    await _create_index_safe(
+        db["ai_x_api_keys"],
+        "api_key_hash",
+        unique=True,
+        name="idx_aix_api_key_hash_unique",
+    )
+    await _create_index_safe(
+        db["ai_x_api_keys"],
+        [("user_id", pymongo.ASCENDING), ("status", pymongo.ASCENDING)],
+        name="idx_aix_keys_user_status",
+    )
+    await _create_index_safe(
+        db["ai_x_api_keys"],
+        [("user_id", pymongo.ASCENDING), ("created_at", pymongo.DESCENDING)],
+        name="idx_aix_keys_user_created",
+    )
+    await _create_index_safe(
+        db["ai_x_api_keys"],
+        "key_prefix",
+        name="idx_aix_keys_prefix",
+    )
+
+    # ai_x_api_usage_logs indexes
+    await _create_index_safe(
+        db["ai_x_api_usage_logs"],
+        [("user_id", pymongo.ASCENDING), ("created_at", pymongo.DESCENDING)],
+        name="idx_aix_logs_user_created",
+    )
+    await _create_index_safe(
+        db["ai_x_api_usage_logs"],
+        [("api_key_id", pymongo.ASCENDING), ("created_at", pymongo.DESCENDING)],
+        name="idx_aix_logs_key_created",
+    )
+    await _create_index_safe(
+        db["ai_x_api_usage_logs"],
+        [("request_status", pymongo.ASCENDING), ("created_at", pymongo.DESCENDING)],
+        name="idx_aix_logs_status_created",
+    )
+    await _create_index_safe(
+        db["ai_x_api_usage_logs"],
+        [("created_at", pymongo.DESCENDING)],
+        name="idx_aix_logs_created_desc",
+    )
+
+    # Supportive lead query indexes for AI_x filtering/sorting
+    await _create_index_safe(
+        db["leads"],
+        [("assigned_to", pymongo.ASCENDING), ("created_at", pymongo.DESCENDING)],
+        sparse=True,
+        name="idx_leads_assigned_created",
+    )
+    await _create_index_safe(
+        db["leads"],
+        [("user_id", pymongo.ASCENDING), ("updated_at", pymongo.DESCENDING)],
+        sparse=True,
+        name="idx_leads_user_updated",
+    )
+    await _create_index_safe(
+        db["leads"],
+        [("state", pymongo.ASCENDING)],
+        sparse=True,
+        name="idx_leads_state",
+    )
+    await _create_index_safe(
+        db["leads"],
+        [("country", pymongo.ASCENDING)],
+        sparse=True,
+        name="idx_leads_country",
+    )
+
 async def init_indexes():
     """Initialize database indexes for performance optimization."""
     try:
@@ -424,6 +498,9 @@ async def init_indexes():
         await _create_index_safe(db["credit_pricing_rules"], "feature_key", unique=True)
         await _create_index_safe(db["credit_pricing_audit_logs"], [("timestamp", pymongo.DESCENDING)])
         await _create_index_safe(db["credit_pricing_audit_logs"], [("feature_key", pymongo.ASCENDING), ("timestamp", pymongo.DESCENDING)])
+
+        # AI_x API Keys, Usage Logs & Lead Export indexes
+        await ensure_ai_x_api_indexes(db)
 
         logger.info("Queue, Worker & TTL indexes created")
         # ─────────────────────────────────────────────────────────────────────

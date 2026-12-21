@@ -339,6 +339,13 @@ async def list_users(
     total = len(serialized_users)
     paginated_users = serialized_users[skip : skip + limit]
 
+    from app.services.ai_x_api_service import get_batch_user_ai_x_api_summaries
+    paginated_ids = [str(u.get("_id") or u.get("id") or "") for u in paginated_users if (u.get("_id") or u.get("id"))]
+    ai_x_summaries = await get_batch_user_ai_x_api_summaries(raw_db, paginated_ids)
+    for u_item in paginated_users:
+        uid_val = str(u_item.get("_id") or u_item.get("id") or "")
+        u_item["ai_x_api"] = ai_x_summaries.get(uid_val, {"has_key": False, "status": "not_configured", "total_leads_exported": 0, "total_requests": 0})
+
     scope_tid = tenant_id.strip() if (is_plat and tenant_id and tenant_id.strip()) else (None if is_plat else caller_tid)
     workspace_timezone = await get_workspace_timezone_for_tenant(raw_db, scope_tid, current_admin)
 
@@ -451,6 +458,10 @@ async def get_user_details(
 
     target_tid = get_explicit_tenant_id(serialized_user)
     workspace_timezone = await get_workspace_timezone_for_tenant(raw_db, target_tid, current_admin)
+
+    from app.services.ai_x_api_service import get_batch_user_ai_x_api_summaries
+    ai_x_map = await get_batch_user_ai_x_api_summaries(raw_db, [uid_str])
+    serialized_user["ai_x_api"] = ai_x_map.get(uid_str, {"has_key": False, "status": "not_configured", "total_leads_exported": 0, "total_requests": 0})
 
     return sanitize_mongo_doc({
         "user": serialized_user,
@@ -1128,6 +1139,8 @@ async def delete_user(
     await raw_db["ai_analysis_jobs"].delete_many(user_filter)
     await raw_db["email_ai_campaigns"].delete_many(user_filter)
     await raw_db["wa_ai_campaigns"].delete_many(user_filter)
+    await raw_db["ai_x_api_keys"].delete_many({"user_id": uid_str})
+    await raw_db["ai_x_api_usage_logs"].delete_many({"user_id": uid_str})
     await raw_db["users"].delete_one({"_id": existing_user["_id"]})
 
     await log_audit_action(
@@ -1662,4 +1675,186 @@ async def set_user_access_mode_admin(
         "success": True,
         "message": f"Switched {user.get('email')} to {label}.",
         "user": serialize_admin_user_record(updated),
+    })
+
+
+# ── Admin AI_x API Key Management Endpoints ─────────────────────────────────
+
+
+@router.get("/{user_id}/ai-x-api")
+async def get_user_ai_x_api_admin(
+    user_id: str,
+    logs_limit: int = Query(25, ge=1, le=100),
+    current_admin: UserInDB = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> Any:
+    """Inspect a user's AI_x API key status (masked), stats, and recent usage logs."""
+    from app.services.ai_x_api_service import get_user_ai_x_api_details
+
+    raw_db = _resolve_raw_db(db)
+    user = await raw_db["users"].find_one(build_user_id_query(user_id))
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    await assert_can_manage_target_user(current_admin, user)
+
+    details = await get_user_ai_x_api_details(raw_db, user, logs_limit=logs_limit)
+    serialized_user = serialize_admin_user_record(user)
+    target_tid = get_explicit_tenant_id(serialized_user)
+    workspace_timezone = await get_workspace_timezone_for_tenant(raw_db, target_tid, current_admin)
+
+    return sanitize_mongo_doc({
+        "success": True,
+        "user": serialized_user,
+        "workspace_timezone": workspace_timezone,
+        **details,
+    })
+
+
+@router.post("/{user_id}/ai-x-api/generate")
+async def generate_user_ai_x_api_key_admin(
+    user_id: str,
+    request: Request,
+    current_admin: UserInDB = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> Any:
+    """Generate a new AI_x API key for a user. Returns the full plaintext key ONCE."""
+    from app.services.ai_x_api_service import generate_user_api_key, get_user_ai_x_api_details
+
+    raw_db = _resolve_raw_db(db)
+    user = await raw_db["users"].find_one(build_user_id_query(user_id))
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    await assert_can_manage_target_user(current_admin, user)
+
+    raw_key, key_record = await generate_user_api_key(
+        raw_db,
+        user,
+        admin_id=str(current_admin.id),
+        admin_email=current_admin.email,
+    )
+    uid_str = str(user["_id"])
+    await log_audit_action(
+        action="AI_X_API_KEY_GENERATED",
+        user_id=uid_str,
+        user_email=user.get("email"),
+        tenant_id=resolve_user_tenant_id(user),
+        actor_id=str(current_admin.id),
+        actor_email=current_admin.email,
+        target_user_id=uid_str,
+        target_email=user.get("email"),
+        resource="ai_x_api_keys",
+        resource_id=key_record.get("id"),
+        ip_address=request.client.host if request.client else "Unknown",
+        details={"key_prefix": key_record.get("key_prefix"), "status": "active"},
+        db=raw_db,
+    )
+
+    details = await get_user_ai_x_api_details(raw_db, user)
+    return sanitize_mongo_doc({
+        "success": True,
+        "message": "AI_x API key generated successfully. Copy it now — it will only be shown once.",
+        "api_key": raw_key,
+        "user": serialize_admin_user_record(user),
+        **details,
+    })
+
+
+@router.post("/{user_id}/ai-x-api/regenerate")
+async def regenerate_user_ai_x_api_key_admin(
+    user_id: str,
+    request: Request,
+    current_admin: UserInDB = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> Any:
+    """Revoke previous active AI_x API key(s) and issue a new one. Returns the new key ONCE."""
+    from app.services.ai_x_api_service import get_user_ai_x_api_details, regenerate_user_api_key
+
+    raw_db = _resolve_raw_db(db)
+    user = await raw_db["users"].find_one(build_user_id_query(user_id))
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    await assert_can_manage_target_user(current_admin, user)
+
+    raw_key, key_record, revoked_count = await regenerate_user_api_key(
+        raw_db,
+        user,
+        admin_id=str(current_admin.id),
+        admin_email=current_admin.email,
+    )
+    uid_str = str(user["_id"])
+    await log_audit_action(
+        action="AI_X_API_KEY_REGENERATED",
+        user_id=uid_str,
+        user_email=user.get("email"),
+        tenant_id=resolve_user_tenant_id(user),
+        actor_id=str(current_admin.id),
+        actor_email=current_admin.email,
+        target_user_id=uid_str,
+        target_email=user.get("email"),
+        resource="ai_x_api_keys",
+        resource_id=key_record.get("id"),
+        ip_address=request.client.host if request.client else "Unknown",
+        details={
+            "key_prefix": key_record.get("key_prefix"),
+            "previous_keys_revoked": revoked_count,
+            "status": "active",
+        },
+        db=raw_db,
+    )
+
+    details = await get_user_ai_x_api_details(raw_db, user)
+    return sanitize_mongo_doc({
+        "success": True,
+        "message": "AI_x API key regenerated successfully. Previous active key has been revoked.",
+        "api_key": raw_key,
+        "user": serialize_admin_user_record(user),
+        **details,
+    })
+
+
+@router.post("/{user_id}/ai-x-api/revoke")
+async def revoke_user_ai_x_api_key_admin(
+    user_id: str,
+    request: Request,
+    current_admin: UserInDB = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_db),
+) -> Any:
+    """Immediately revoke/disable the user's active AI_x API key."""
+    from app.services.ai_x_api_service import get_user_ai_x_api_details, revoke_user_api_key
+
+    raw_db = _resolve_raw_db(db)
+    user = await raw_db["users"].find_one(build_user_id_query(user_id))
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    await assert_can_manage_target_user(current_admin, user)
+
+    key_record, revoked_count = await revoke_user_api_key(
+        raw_db,
+        user,
+        admin_id=str(current_admin.id),
+        admin_email=current_admin.email,
+    )
+    uid_str = str(user["_id"])
+    await log_audit_action(
+        action="AI_X_API_KEY_REVOKED",
+        user_id=uid_str,
+        user_email=user.get("email"),
+        tenant_id=resolve_user_tenant_id(user),
+        actor_id=str(current_admin.id),
+        actor_email=current_admin.email,
+        target_user_id=uid_str,
+        target_email=user.get("email"),
+        resource="ai_x_api_keys",
+        resource_id=key_record.get("id"),
+        ip_address=request.client.host if request.client else "Unknown",
+        details={"key_prefix": key_record.get("key_prefix"), "revoked_count": revoked_count},
+        db=raw_db,
+    )
+
+    details = await get_user_ai_x_api_details(raw_db, user)
+    return sanitize_mongo_doc({
+        "success": True,
+        "message": "AI_x API key revoked immediately.",
+        "user": serialize_admin_user_record(user),
+        **details,
     })

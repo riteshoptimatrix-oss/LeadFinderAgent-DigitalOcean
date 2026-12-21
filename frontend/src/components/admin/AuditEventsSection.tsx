@@ -54,16 +54,16 @@ function getEventBadgeClass(action: string, category?: string): string {
   if (cat === 'role_management' || upper.includes('ROLE')) {
     return 'bg-indigo-50 text-indigo-700 border-indigo-200';
   }
-  if (upper.includes('SUSPEND') || upper.includes('DELETE')) {
+  if (upper.includes('SUSPEND') || upper.includes('DELETE') || upper.includes('REVOKED')) {
     return 'bg-rose-50 text-rose-700 border-rose-200';
   }
-  if (upper.includes('IMPERSONATE')) {
+  if (upper.includes('IMPERSONATE') || upper.includes('REGENERATED')) {
     return 'bg-amber-50 text-amber-800 border-amber-200';
   }
   if (cat === 'export' || upper.includes('EXPORT')) {
     return 'bg-purple-50 text-purple-700 border-purple-200';
   }
-  if (upper.includes('LOGIN') || upper.includes('ENABLED') || upper.includes('CREATE')) {
+  if (upper.includes('LOGIN') || upper.includes('ENABLED') || upper.includes('CREATE') || upper.includes('GENERATED')) {
     return 'bg-emerald-50 text-emerald-700 border-emerald-200';
   }
   return 'bg-slate-100 text-slate-700 border-slate-200';
@@ -82,6 +82,9 @@ function formatAuditDetails(details?: Record<string, unknown>): string {
   }
   if (Array.isArray(details.updated_fields) && details.updated_fields.length > 0) {
     return `Updated: ${details.updated_fields.slice(0, 4).join(', ')}`;
+  }
+  if (details.key_prefix) {
+    return `Key Prefix: ${String(details.key_prefix)}`;
   }
   if (details.target_user_email) {
     return `Target: ${String(details.target_user_email)}`;

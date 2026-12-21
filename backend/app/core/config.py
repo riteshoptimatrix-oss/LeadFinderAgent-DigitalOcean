@@ -39,6 +39,8 @@ class Settings(BaseSettings):
 
     # Request Limits
     MAX_REQUEST_SIZE_MB: int = 10
+    AI_X_API_RATE_LIMIT_PER_MINUTE: int = 60
+    AI_X_API_MAX_PAGE_LIMIT: int = 500
 
     # Browser & Worker Resource Controls
     BROWSER_MAX_CONCURRENCY: int = 3

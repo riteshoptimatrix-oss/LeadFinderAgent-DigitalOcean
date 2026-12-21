@@ -615,7 +615,8 @@ app.include_router(admin_users.router, prefix="/api/admin/users", tags=["admin-u
 app.include_router(admin_activity.router, prefix=f"{app_settings.API_V1_STR}/admin", tags=["admin"])
 app.include_router(admin_credit_control.router, prefix=f"{app_settings.API_V1_STR}/admin/credit-control", tags=["admin-credit-control"])
 app.include_router(admin_credit_control.router, prefix="/api/admin/credit-control", tags=["admin-credit-control"])
-from app.api.routes import crm, whatsapp_ai, email_ai, email_ai_analytics, ai_content, easyadserver, cron_leadfinder, media as media_routes
+from app.api.routes import crm, whatsapp_ai, email_ai, email_ai_analytics, ai_content, easyadserver, cron_leadfinder, ai_x, media as media_routes
+app.include_router(ai_x.router, prefix=f"{app_settings.API_V1_STR}/ai-x", tags=["ai-x-api"])
 app.include_router(crm.router, prefix=f"{app_settings.API_V1_STR}/crm", tags=["crm"])
 app.include_router(whatsapp_ai.router, prefix=f"{app_settings.API_V1_STR}/whatsapp-ai", tags=["whatsapp-ai"])
 app.include_router(email_ai.router, prefix=f"{app_settings.API_V1_STR}/email-ai", tags=["email-ai"])

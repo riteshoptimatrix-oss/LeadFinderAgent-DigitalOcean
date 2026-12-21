@@ -23,6 +23,7 @@ import EasyAdServerConfigModal from '@/src/components/admin/EasyAdServerConfigMo
 import TrialActionModal from '@/src/components/admin/TrialActionModal';
 import TrialSettingsModal from '@/src/components/admin/TrialSettingsModal';
 import CreditManagementModal from '@/src/components/admin/CreditManagementModal';
+import AiXApiManagementModal from '@/src/components/admin/AiXApiManagementModal';
 import UsersFilterBar from '@/src/components/admin/UsersFilterBar';
 import {
   AVATAR_PALETTES,
@@ -74,6 +75,7 @@ import {
   Infinity as InfinityIcon,
   Sliders,
   CalendarClock,
+  KeyRound,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -139,6 +141,7 @@ export default function AdminUsersPage() {
   const [isSubmittingTrialAction, setIsSubmittingTrialAction] = useState(false);
   const [isTrialSettingsOpen, setIsTrialSettingsOpen] = useState(false);
   const [creditTargetUser, setCreditTargetUser] = useState<AdminUserRecord | null>(null);
+  const [aiXApiUser, setAiXApiUser] = useState<AdminUserRecord | null>(null);
   const [selectedUserIdForView, setSelectedUserIdForView] = useState<string | null>(null);
   const [selectedUserForDelete, setSelectedUserForDelete] = useState<AdminUserRecord | null>(null);
   const [easyAdServerUser, setEasyAdServerUser] = useState<AdminUserRecord | null>(null);
@@ -593,6 +596,19 @@ export default function AdminUsersPage() {
               <span>EasyAdServer Token</span>
             </button>
 
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpenRowMenuId(null);
+                setAiXApiUser(u);
+              }}
+              className="w-full text-left px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-lg flex items-center gap-2 cursor-pointer"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+              <span>AI_x API Key</span>
+            </button>
+
             {!isProtected && (
               <button
                 type="button"
@@ -906,8 +922,8 @@ export default function AdminUsersPage() {
         viewMode === 'list' ? (
           <div className="bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-hidden">
             <div className="hidden md:block">
-              <div className="bg-slate-50/95 border-b border-slate-200 px-4 py-3 grid grid-cols-7 gap-4">
-                {Array.from({ length: 7 }).map((_, i) => (
+              <div className="bg-slate-50/95 border-b border-slate-200 px-4 py-3 grid grid-cols-9 gap-4">
+                {Array.from({ length: 9 }).map((_, i) => (
                   <div key={i} className="h-3 bg-slate-200/80 rounded animate-pulse" />
                 ))}
               </div>
@@ -915,7 +931,7 @@ export default function AdminUsersPage() {
                 {Array.from({ length: 6 }).map((_, idx) => (
                   <div
                     key={idx}
-                    className="px-4 py-4 grid grid-cols-7 gap-4 items-center animate-pulse"
+                    className="px-4 py-4 grid grid-cols-9 gap-4 items-center animate-pulse"
                   >
                     <div className="col-span-2 flex items-center gap-3">
                       <div className="w-9 h-9 rounded-lg bg-slate-200/80 shrink-0" />
@@ -930,6 +946,8 @@ export default function AdminUsersPage() {
                       <div className="h-3 bg-slate-200/70 rounded w-24" />
                       <div className="h-2.5 bg-slate-100 rounded w-20" />
                     </div>
+                    <div className="h-5 bg-slate-200/70 rounded w-20" />
+                    <div className="h-6 bg-slate-200/70 rounded-lg w-20" />
                     <div className="h-5 bg-slate-200/70 rounded w-24" />
                     <div className="h-7 bg-slate-200/70 rounded-lg w-20 ml-auto" />
                   </div>
@@ -1010,9 +1028,9 @@ export default function AdminUsersPage() {
                 aria-label="User management table"
                 className="w-full overflow-x-auto rounded-2xl focus:outline-none"
               >
-                <table className="w-full min-w-[1060px] text-left border-separate border-spacing-0">
+                <table className="w-full min-w-[1180px] text-left border-separate border-spacing-0">
                   <caption className="sr-only">
-                    Registered platform users, roles, status, credits, module permissions, and actions
+                    Registered platform users, roles, status, credits, AI_x API, module permissions, and actions
                   </caption>
                   <thead className="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                     <tr>
@@ -1033,6 +1051,9 @@ export default function AdminUsersPage() {
                       </th>
                       <th scope="col" className="px-3 py-3 border-b border-slate-200">
                         Module Access
+                      </th>
+                      <th scope="col" className="px-3 py-3 border-b border-slate-200">
+                        AI_x API
                       </th>
                       <th scope="col" className="px-3 py-3 border-b border-slate-200">
                         Activity
@@ -1287,7 +1308,51 @@ export default function AdminUsersPage() {
                             </div>
                           </td>
 
-                          {/* 7. Activity (Last Login & Joined) */}
+                          {/* 7. AI_x API */}
+                          <td
+                            className="px-3 py-3 align-middle whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {(() => {
+                              const aix = u.ai_x_api;
+                              const aixStatus = String(aix?.status || 'not_configured').toLowerCase();
+                              const isAixActive = aixStatus === 'active';
+                              const isAixRevoked = aixStatus === 'revoked';
+                              const exported = Number(aix?.total_leads_exported || 0);
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => setAiXApiUser(u)}
+                                  title="Manage AI_x API key, status, and export telemetry"
+                                  className={`inline-flex flex-col items-start gap-0.5 px-2.5 py-1.5 rounded-xl border text-left transition-all cursor-pointer ${
+                                    isAixActive
+                                      ? 'bg-emerald-50/80 border-emerald-200 hover:bg-emerald-100/70 text-emerald-800'
+                                      : isAixRevoked
+                                        ? 'bg-rose-50/80 border-rose-200 hover:bg-rose-100/70 text-rose-800'
+                                        : 'bg-slate-50 border-slate-200 hover:bg-blue-50 hover:border-blue-200 text-slate-700'
+                                  }`}
+                                >
+                                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold">
+                                    <KeyRound className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                    <span>
+                                      {isAixActive
+                                        ? 'Active'
+                                        : isAixRevoked
+                                          ? 'Revoked'
+                                          : 'Generate Key'}
+                                    </span>
+                                  </span>
+                                  {aix?.has_key && (
+                                    <span className="text-[10px] opacity-80 tabular-nums">
+                                      {exported.toLocaleString()} exported
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })()}
+                          </td>
+
+                          {/* 8. Activity (Last Login & Joined) */}
                           <td className="px-3 py-3 align-middle text-xs whitespace-nowrap">
                             <div
                               className="font-medium text-slate-800"
@@ -1533,6 +1598,14 @@ export default function AdminUsersPage() {
                         )}
                         <button
                           type="button"
+                          onClick={() => setAiXApiUser(u)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-xs font-semibold text-blue-700 cursor-pointer"
+                        >
+                          <KeyRound className="w-3 h-3" />
+                          AI_x API
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setSelectedUserForEdit(u)}
                           className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
                         >
@@ -1661,6 +1734,27 @@ export default function AdminUsersPage() {
                     >
                       <Send className="w-3 h-3" aria-hidden="true" />
                       <span>EAS: {u.easyadserver_access ? 'On' : 'Off'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAiXApiUser(u)}
+                      className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                        u.ai_x_api?.status === 'active'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : u.ai_x_api?.status === 'revoked'
+                            ? 'bg-rose-50 border-rose-200 text-rose-800'
+                            : 'bg-blue-50 border-blue-200 text-blue-700'
+                      }`}
+                    >
+                      <KeyRound className="w-3 h-3" aria-hidden="true" />
+                      <span>
+                        AI_x:{' '}
+                        {u.ai_x_api?.status === 'active'
+                          ? 'Active'
+                          : u.ai_x_api?.status === 'revoked'
+                            ? 'Revoked'
+                            : 'Setup'}
+                      </span>
                     </button>
                   </div>
 
@@ -1877,6 +1971,7 @@ export default function AdminUsersPage() {
         onImpersonate={(u) => handleImpersonate(u)}
         onEdit={(u) => setSelectedUserForEdit(u)}
         onConfigureEasyAdServer={(u) => handleOpenEasyAdServerConfig(u)}
+        onConfigureAiXApi={(u) => setAiXApiUser(u)}
       />
 
       <DeleteUserDialog
@@ -1898,6 +1993,18 @@ export default function AdminUsersPage() {
           refetchUsers();
           refetchStats();
           rqClient.invalidateQueries({ queryKey: ['admin-user-details'] });
+        }}
+      />
+
+      <AiXApiManagementModal
+        user={aiXApiUser}
+        isOpen={!!aiXApiUser}
+        workspaceTimezone={workspaceTimezone}
+        onClose={() => setAiXApiUser(null)}
+        onUpdated={() => {
+          refetchUsers();
+          rqClient.invalidateQueries({ queryKey: ['admin-user-details'] });
+          rqClient.invalidateQueries({ queryKey: ['admin-audit-logs'] });
         }}
       />
     </div>

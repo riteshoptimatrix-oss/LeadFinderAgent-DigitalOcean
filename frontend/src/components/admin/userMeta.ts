@@ -55,6 +55,18 @@ export interface AdminUserRecord {
   total_credits_consumed?: number;
   access_mode?: 'credits' | 'full_access' | string;
   is_unlimited_credits?: boolean;
+  ai_x_api?: {
+    has_key: boolean;
+    status: 'active' | 'revoked' | 'not_configured' | string;
+    key_prefix?: string | null;
+    key_last4?: string | null;
+    masked_key?: string | null;
+    created_at?: string | null;
+    last_used_at?: string | null;
+    revoked_at?: string | null;
+    total_leads_exported?: number;
+    total_requests?: number;
+  };
 }
 
 export const AVATAR_PALETTES = [

@@ -1,6 +1,7 @@
 from fastapi import FastAPI, Request, HTTPException, status
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from pydantic import ValidationError as PydanticValidationError
 from datetime import datetime, timezone
 from app.core.logger import logger
@@ -63,7 +64,9 @@ def create_error_response(
 ):
     """Create standardized error response"""
     return {
+        "success": False,
         "status": "error",
+        "message": message,
         "error": {
             "code": error_code,
             "message": message,
@@ -95,8 +98,9 @@ def add_exception_handlers(app: FastAPI):
             )
         )
     
+    @app.exception_handler(StarletteHTTPException)
     @app.exception_handler(HTTPException)
-    async def http_exception_handler(request: Request, exc: HTTPException):
+    async def http_exception_handler(request: Request, exc: StarletteHTTPException):
         """Handle FastAPI HTTP exceptions"""
         request_id = str(uuid.uuid4())
         

@@ -193,43 +193,22 @@ async def discover_and_store_user_areas(
     city: str,
 ) -> Dict[str, Any]:
     """
-    Discover city localities via the official Gemini API fast-path when configured,
-    falling back to headless Playwright Chromium on gemini.google.com, and store
-    the resulting areas per user in MongoDB.
+    Launch Playwright Chromium silently in background, open gemini.google.com,
+    execute the area discovery prompt, and store the resulting areas per user in MongoDB.
     """
     prompt = build_area_discovery_prompt(country=country, state=state, city=city)
-    parsed: Optional[Dict[str, Any]] = None
 
-    # Fast-path: use official API if GEMINI_API_KEY / GOOGLE_API_KEY is configured
-    api_output = await gemini_service._generate_via_api(
-        prompt,
-        timeout_sec=60.0,
-        max_output_tokens=16384,
-    )
-    if api_output:
-        try:
-            parsed = parse_areas_from_gemini_output(api_output, fallback_city=city)
-            logger.info(
-                f"Area discovery via API fast-path succeeded for city={city} ({len(parsed['areas'])} areas)."
-            )
-        except Exception as api_parse_exc:
-            logger.warning(
-                f"API fast-path area output could not be parsed for city={city} ({api_parse_exc}); falling back to Playwright."
-            )
-
-    if parsed is None:
-        # Fallback: Launch Playwright Chromium in background (headless) & navigate to gemini.google.com
-        try:
-            await gemini_service.ensure_browser_preference(open_visible=False)
-            raw_output = await gemini_service._send_prompt_and_extract_response(
-                prompt,
-                timeout_sec=180,
-                max_attempts=2,
-            )
-            parsed = parse_areas_from_gemini_output(raw_output, fallback_city=city)
-        finally:
-            # Release idle Chromium process after area discovery (persistent profile stays saved on disk)
-            await gemini_service.close()
+    try:
+        await gemini_service.ensure_browser_preference(open_visible=False)
+        raw_output = await gemini_service._send_prompt_and_extract_response(
+            prompt,
+            timeout_sec=150,
+            max_attempts=2,
+        )
+        parsed = parse_areas_from_gemini_output(raw_output, fallback_city=city)
+    finally:
+        # Release idle Chromium process after area discovery (persistent profile stays saved on disk)
+        await gemini_service.close()
 
     now_utc = datetime.now(timezone.utc)
 

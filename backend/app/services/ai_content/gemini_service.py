@@ -1310,13 +1310,15 @@ class GeminiBrowserService:
         Fails fast if no response activity starts within 25 seconds.
         """
         start_time = asyncio.get_event_loop().time()
+        last_change_time = start_time
         last_text = ""
         stable_iterations = 0
         min_stable_required = 2  # 2 * 0.25s = 0.5s stability after stop button disappears
         saw_activity = False
 
         while (asyncio.get_event_loop().time() - start_time) < timeout_sec:
-            elapsed = asyncio.get_event_loop().time() - start_time
+            now = asyncio.get_event_loop().time()
+            elapsed = now - start_time
             stop_visible = await self._is_stop_button_visible(page)
             if stop_visible:
                 saw_activity = True
@@ -1335,25 +1337,33 @@ class GeminiBrowserService:
                     saw_activity = True
                     if cleaned_text == last_text:
                         stable_iterations += 1
+                        stable_for = now - last_change_time
                         if stable_iterations >= min_stable_required and not stop_visible:
                             logger.info(f"Response finalized in {elapsed:.2f}s")
+                            return cleaned_text
+                        # Safety escape: if output stopped changing for >= 10s, return even if a Stop selector lingers
+                        if stable_for >= 10.0 and len(cleaned_text) >= 40:
+                            logger.warning(
+                                f"Response text unchanged for {stable_for:.1f}s (stop_visible={stop_visible}); finalizing at {elapsed:.2f}s."
+                            )
                             return cleaned_text
                     else:
                         stable_iterations = 0
                         last_text = cleaned_text
+                        last_change_time = now
 
-            if not saw_activity and elapsed >= 5.0 and int(elapsed * 5) % 20 == 0:
+            if not saw_activity and elapsed >= 8.0 and int(elapsed * 5) % 20 == 0:
                 gate_error = await self._check_for_gate(page)
                 if gate_error:
                     raise RuntimeError(gate_error)
 
-            if not saw_activity and elapsed >= 18.0:
+            if not saw_activity and elapsed >= 35.0:
                 gate_error = await self._check_for_gate(page)
                 if gate_error:
                     raise RuntimeError(gate_error)
-                raise TimeoutError("OptiAI did not start generating a response within 18s. Please ensure the session is signed in and try again.")
+                raise TimeoutError("OptiAI did not start generating a response within 35s. Please ensure the session is signed in and try again.")
 
-            await asyncio.sleep(0.15)
+            await asyncio.sleep(0.25)
 
         if last_text:
             logger.warning("Reached maximum wait time, returning last captured response.")
@@ -1379,14 +1389,17 @@ class GeminiBrowserService:
         return cleaned
 
     async def _close_locked(self):
-        """Closes browser context and playwright instance safely."""
+        """Closes browser context and playwright instance safely with short timeouts."""
         try:
             if self._context:
-                await self._context.close()
-            if self._playwright:
-                await self._playwright.stop()
+                await asyncio.wait_for(self._context.close(), timeout=5.0)
         except Exception as e:
-            logger.warning(f"Error during browser teardown: {e}")
+            logger.warning(f"Error closing browser context: {e}")
+        try:
+            if self._playwright:
+                await asyncio.wait_for(self._playwright.stop(), timeout=5.0)
+        except Exception as e:
+            logger.warning(f"Error stopping playwright: {e}")
         finally:
             self._page = None
             self._context = None

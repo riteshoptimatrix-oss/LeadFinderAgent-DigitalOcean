@@ -552,7 +552,12 @@ class GeminiBrowserService:
             logger.warning(f"Error checking login status: {e}")
             return False
 
-    async def _generate_via_api(self, prompt: str, timeout_sec: float = 14.0) -> Optional[str]:
+    async def _generate_via_api(
+        self,
+        prompt: str,
+        timeout_sec: float = 14.0,
+        max_output_tokens: int = 1200,
+    ) -> Optional[str]:
         """Fast-path generation via official API if GEMINI_API_KEY/GOOGLE_API_KEY is configured."""
         api_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
         if not api_key:
@@ -566,7 +571,7 @@ class GeminiBrowserService:
                     url,
                     json={
                         "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {"temperature": 0.7, "maxOutputTokens": 1200},
+                        "generationConfig": {"temperature": 0.7, "maxOutputTokens": max_output_tokens},
                     },
                 )
                 if resp.status_code != 200:

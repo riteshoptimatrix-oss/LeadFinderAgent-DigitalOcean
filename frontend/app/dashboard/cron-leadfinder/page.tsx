@@ -398,16 +398,25 @@ export default function CronLeadFinderPage() {
   const handleRetryDiscovery = useCallback(() => {
     const countryObj = Country.getCountryByCode(config.countryCode);
     const stateObj = State.getStateByCodeAndCountry(config.stateCode, config.countryCode);
-    const city = areasData?.city || config.city;
-    if (!city) return;
+    const targetCity = (config.city || discoveringCity || areasData?.city || '').trim();
+    if (!targetCity) return;
+    const isSameAsStored =
+      Boolean(areasData?.city) &&
+      areasData!.city.trim().toLowerCase() === targetCity.toLowerCase();
     triggerAreaDiscovery({
-      country: areasData?.country || countryObj?.name || config.countryCode,
-      country_code: areasData?.country_code || config.countryCode,
-      state: areasData?.state || stateObj?.name || config.stateCode,
-      state_code: areasData?.state_code || config.stateCode,
-      city,
+      country:
+        countryObj?.name ||
+        (isSameAsStored ? areasData?.country : '') ||
+        config.countryCode,
+      country_code: config.countryCode || (isSameAsStored ? areasData?.country_code || '' : ''),
+      state:
+        stateObj?.name ||
+        (isSameAsStored ? areasData?.state : '') ||
+        config.stateCode,
+      state_code: config.stateCode || (isSameAsStored ? areasData?.state_code || '' : ''),
+      city: targetCity,
     });
-  }, [areasData, config.countryCode, config.stateCode, config.city, triggerAreaDiscovery]);
+  }, [areasData, config.countryCode, config.stateCode, config.city, discoveringCity, triggerAreaDiscovery]);
 
   // Poll active area discovery job until completion
   useEffect(() => {

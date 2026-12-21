@@ -70,7 +70,7 @@ async def _run_area_discovery_job(
                 state_code=payload.state_code,
                 city=payload.city,
             ),
-            timeout=150.0,
+            timeout=240.0,
         )
         _area_jobs[job_id].update(
             {

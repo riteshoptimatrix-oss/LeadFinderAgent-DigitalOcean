@@ -135,6 +135,21 @@ def parse_areas_from_gemini_output(raw_text: str, fallback_city: str) -> Dict[st
             break
 
     if data is None:
+        # Salvage complete quoted string items from a truncated JSON array if generation hit a timeout/limit
+        array_start = stripped.find("[")
+        if array_start != -1:
+            salvaged = re.findall(r'"((?:[^"\\]|\\.)+)"', stripped[array_start:])
+            cleaned_salvaged = [
+                s.encode("utf-8").decode("unicode_escape") if "\\" in s else s
+                for s in salvaged
+            ]
+            if len(cleaned_salvaged) >= 5:
+                logger.warning(
+                    f"Recovered {len(cleaned_salvaged)} areas from truncated JSON response for city={fallback_city}"
+                )
+                data = cleaned_salvaged
+
+    if data is None:
         raise ValueError("Could not find a valid JSON array or object in Opti Scrapper response.")
 
     if isinstance(data, list):
@@ -178,20 +193,40 @@ async def discover_and_store_user_areas(
     city: str,
 ) -> Dict[str, Any]:
     """
-    Launch Playwright Chromium silently in background, open gemini.google.com,
-    execute the area discovery prompt, and store the resulting areas per user in MongoDB.
+    Discover city localities via the official Gemini API fast-path when configured,
+    falling back to headless Playwright Chromium on gemini.google.com, and store
+    the resulting areas per user in MongoDB.
     """
     prompt = build_area_discovery_prompt(country=country, state=state, city=city)
+    parsed: Optional[Dict[str, Any]] = None
 
-    # Launch Playwright Chromium in background (headless) & navigate to gemini.google.com
-    await gemini_service.ensure_browser_preference(open_visible=False)
-    raw_output = await gemini_service._send_prompt_and_extract_response(
+    # Fast-path: use official API if GEMINI_API_KEY / GOOGLE_API_KEY is configured
+    api_output = await gemini_service._generate_via_api(
         prompt,
-        timeout_sec=120,
-        max_attempts=1,
+        timeout_sec=60.0,
+        max_output_tokens=16384,
     )
+    if api_output:
+        try:
+            parsed = parse_areas_from_gemini_output(api_output, fallback_city=city)
+            logger.info(
+                f"Area discovery via API fast-path succeeded for city={city} ({len(parsed['areas'])} areas)."
+            )
+        except Exception as api_parse_exc:
+            logger.warning(
+                f"API fast-path area output could not be parsed for city={city} ({api_parse_exc}); falling back to Playwright."
+            )
 
-    parsed = parse_areas_from_gemini_output(raw_output, fallback_city=city)
+    if parsed is None:
+        # Fallback: Launch Playwright Chromium in background (headless) & navigate to gemini.google.com
+        await gemini_service.ensure_browser_preference(open_visible=False)
+        raw_output = await gemini_service._send_prompt_and_extract_response(
+            prompt,
+            timeout_sec=180,
+            max_attempts=2,
+        )
+        parsed = parse_areas_from_gemini_output(raw_output, fallback_city=city)
+
     now_utc = datetime.now(timezone.utc)
 
     doc: Dict[str, Any] = {

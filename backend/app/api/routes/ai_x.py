@@ -65,6 +65,7 @@ async def export_user_leads_ai_x(
         le=settings.AI_X_API_MAX_PAGE_LIMIT,
         description="Number of records per page (1-500)",
     ),
+    all: bool = Query(False, description="Set true to return all matching user leads in a single response"),
     search: Optional[str] = Query(None, max_length=200, description="Search by business or contact name"),
     category: Optional[str] = Query(None, max_length=200, description="Filter by business category"),
     city: Optional[str] = Query(None, max_length=150, description="Filter by city"),
@@ -132,6 +133,7 @@ async def export_user_leads_ai_x(
         for k, v in {
             "page": page,
             "limit": limit,
+            "all": True if all else None,
             "search": search,
             "category": category,
             "city": city,
@@ -173,6 +175,7 @@ async def export_user_leads_ai_x(
             user_doc,
             page=page,
             limit=limit,
+            fetch_all=all,
             search=search,
             category=category,
             city=city,

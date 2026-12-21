@@ -1113,6 +1113,7 @@ async def fetch_user_leads_for_ai_x(
     *,
     page: int = 1,
     limit: int = 100,
+    fetch_all: bool = False,
     search: Optional[str] = None,
     category: Optional[str] = None,
     city: Optional[str] = None,
@@ -1220,19 +1221,47 @@ async def fetch_user_leads_for_ai_x(
 
     final_query: Dict[str, Any] = {"$and": clauses}
     total_records = int(await raw_db["leads"].count_documents(final_query))
-    total_pages = max(1, math.ceil(total_records / limit)) if total_records > 0 else 0
-    skip = (page - 1) * limit
+
+    # Exclude large unrelated audit/crawl blobs so single-call full exports stay fast
+    heavy_blob_exclusion = {
+        "historical_analyses": 0,
+        "website_structure": 0,
+        "performanceAudit": 0,
+        "securityAudit": 0,
+        "seoAudit": 0,
+        "uiuxAudit": 0,
+        "seo": 0,
+        "performance": 0,
+        "design": 0,
+        "content": 0,
+        "mobile": 0,
+        "social_media_analysis": 0,
+        "images": 0,
+        "opening_hours": 0,
+    }
 
     raw_leads: List[Dict[str, Any]] = []
-    if total_records > 0 and skip < total_records:
-        cursor = (
-            raw_db["leads"]
-            .find(final_query)
-            .sort("created_at", -1)
-            .skip(skip)
-            .limit(limit)
-        )
-        raw_leads = await cursor.to_list(length=limit)
+    if fetch_all:
+        effective_page = 1
+        effective_per_page = total_records
+        total_pages = 1 if total_records > 0 else 0
+        if total_records > 0:
+            cursor = raw_db["leads"].find(final_query, heavy_blob_exclusion).sort("created_at", -1)
+            raw_leads = await cursor.to_list(length=None)
+    else:
+        effective_page = page
+        effective_per_page = limit
+        total_pages = max(1, math.ceil(total_records / limit)) if total_records > 0 else 0
+        skip = (page - 1) * limit
+        if total_records > 0 and skip < total_records:
+            cursor = (
+                raw_db["leads"]
+                .find(final_query, heavy_blob_exclusion)
+                .sort("created_at", -1)
+                .skip(skip)
+                .limit(limit)
+            )
+            raw_leads = await cursor.to_list(length=limit)
 
     # Batch-lookup search_jobs keywords for any leads missing category/search_keyword
     job_keywords: Dict[str, str] = {}
@@ -1277,8 +1306,8 @@ async def fetch_user_leads_for_ai_x(
         message="Leads fetched successfully",
         data=mapped_items,
         pagination=AIXPaginationMeta(
-            current_page=page,
-            per_page=limit,
+            current_page=effective_page,
+            per_page=effective_per_page,
             total_records=total_records,
             total_pages=total_pages,
         ),

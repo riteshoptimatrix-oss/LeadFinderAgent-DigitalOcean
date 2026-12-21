@@ -603,6 +603,12 @@ def test_ai_x_pagination_filters_validation_and_rate_limit(monkeypatch):
     assert r404.status_code == 404
     assert r404.json()["success"] is False
 
+    # Fetch all leads in one request via ?all=true
+    r_all = client.get("/api/v1/ai-x/leads?all=true", headers=hdr)
+    assert r_all.status_code == 200
+    assert r_all.json()["pagination"] == {"current_page": 1, "per_page": 2, "total_records": 2, "total_pages": 1}
+    assert len(r_all.json()["data"]) == 2
+
     # Rate limit -> 429 after exceeding AI_X_API_RATE_LIMIT_PER_MINUTE
     reset_ai_x_rate_limiter()
     monkeypatch.setattr(settings, "AI_X_API_RATE_LIMIT_PER_MINUTE", 2)

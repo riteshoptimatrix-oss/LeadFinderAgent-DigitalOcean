@@ -69,6 +69,7 @@ https://YOUR-DOMAIN.com/api/v1/ai-x/leads
 | :--- | :--- | :--- | :--- | :--- |
 | `page` | integer | `1` | `>= 1` | 1-based page index |
 | `limit` | integer | `100` | `1` to `500` | Records returned per page |
+| `all` | boolean | `false` | `true` / `false` | When `true`, returns **all** matching leads for that user in a single response (ignores `page`/`limit`) |
 | `search` | string | `null` | max 200 chars | Case-insensitive match on business name or contact person name |
 | `category` | string | `null` | max 200 chars | Case-insensitive filter by business category / industry |
 | `city` | string | `null` | max 150 chars | Case-insensitive filter by city / district |
@@ -198,6 +199,13 @@ When throttled (`429`), the server also includes `Retry-After: <seconds>`.
 ---
 
 ## 8. cURL Examples
+
+### Fetch ALL Leads for User in One Request
+```bash
+curl -X GET "https://leadfinder.easymsgsender.com/api/v1/ai-x/leads?all=true" \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Accept: application/json"
+```
 
 ### Fetch First Page (100 leads)
 ```bash

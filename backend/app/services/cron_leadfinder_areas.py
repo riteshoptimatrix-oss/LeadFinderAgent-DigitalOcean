@@ -47,11 +47,11 @@ Scan the metropolitan area zone by zone, using {clean_city}'s administrative zon
 8. South-West Zone
 9. Outskirts, Suburbs & Industrial Estates (Ring Roads, Highways, Industrial Estates, Logistics & Tech Parks)
 
-# MULTI-PASS PROCESS (INTERNAL, DO NOT PRINT)
-- Pass 1: List candidate areas per zone.
-- Pass 2: Cross-check candidates against municipal wards and postal pincodes to confirm they are real localities.
-- Pass 3: Add missing micro-localities, absorbed villages, and new township pockets.
-- Pass 4: Apply the Filter Rules below, deduplicate, normalize spelling, and remove anything outside the coverage boundary.
+# EXECUTION INSTRUCTIONS
+List localities directly zone by zone in a single JSON array (do NOT spend time printing reasoning, drafts, or summaries — start outputting `[` immediately):
+- Cross-check mentally that entries are real localities inside the {clean_city} metropolitan region.
+- Include both macro-areas, micro-localities, absorbed villages, and new township pockets.
+- Apply all Filter Rules and deduplicate as you write.
 
 # FILTER RULES (CRITICAL)
 A name is a LOCALITY only if it is a residential colony, neighborhood, pol/society-level cluster, village, market or business-area name, industrial estate, or township. Before including any item, check it against the rules below.

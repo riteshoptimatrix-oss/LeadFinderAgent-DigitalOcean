@@ -1277,7 +1277,10 @@ class GeminiBrowserService:
         """Returns model response elements without double-counting nested markdown containers."""
         for sel in (
             'model-response message-content',
+            'model-response .response-container-content',
+            'model-response',
             'message-content',
+            'structured-content-container',
             'model-response .model-response-text',
             '[data-message-author-role="model"]',
             '.model-response-text, div.markdown',
@@ -1286,6 +1289,19 @@ class GeminiBrowserService:
             if elements:
                 return elements
         return []
+
+    async def _log_diagnostic_snapshot(self, page: Page, label: str, stop_visible: bool, response_count: int, last_text_len: int) -> None:
+        """Log compact page state on timeout to make Gemini UI/login issues immediately visible."""
+        try:
+            url = page.url or ""
+            title = (await page.title() or "")[:80]
+            body_preview = (await page.evaluate("() => (document.body?.innerText || '').slice(0, 260).replace(/\\s+/g, ' ')") or "")
+            logger.warning(
+                f"[GeminiDiag:{label}] url={url} title={title!r} stop_visible={stop_visible} "
+                f"responses={response_count} last_text_len={last_text_len} body_preview={body_preview!r}"
+            )
+        except Exception as exc:
+            logger.warning(f"[GeminiDiag:{label}] failed to capture snapshot: {exc}")
 
     async def _is_stop_button_visible(self, page: Page) -> bool:
         """Checks whether a visible Stop-generating button is currently active."""
@@ -1329,6 +1345,8 @@ class GeminiBrowserService:
                 latest = responses[-1]
                 try:
                     raw_text = (await latest.inner_text()).strip()
+                    if not raw_text:
+                        raw_text = (await latest.text_content() or "").strip()
                 except Exception:
                     raw_text = ""
                 cleaned_text = self._clean_gemini_output(raw_text)
@@ -1361,6 +1379,7 @@ class GeminiBrowserService:
                 gate_error = await self._check_for_gate(page)
                 if gate_error:
                     raise RuntimeError(gate_error)
+                await self._log_diagnostic_snapshot(page, "no_activity_35s", stop_visible, len(responses), len(last_text))
                 raise TimeoutError("OptiAI did not start generating a response within 35s. Please ensure the session is signed in and try again.")
 
             await asyncio.sleep(0.25)
@@ -1369,6 +1388,12 @@ class GeminiBrowserService:
             logger.warning("Reached maximum wait time, returning last captured response.")
             return last_text
 
+        try:
+            final_stop = await self._is_stop_button_visible(page)
+            final_resps = await self._get_response_elements(page)
+            await self._log_diagnostic_snapshot(page, "empty_timeout", final_stop, len(final_resps), len(last_text))
+        except Exception:
+            pass
         raise TimeoutError("Timed out waiting for OptiAI response generation to complete.")
 
     def _clean_gemini_output(self, text: str) -> str:

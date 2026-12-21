@@ -1295,10 +1295,16 @@ class GeminiBrowserService:
         DOM-agnostic fallback when Gemini Web changes custom element tags or wraps
         responses inside open Shadow DOM. Walks open shadow roots and, as a last
         resort, extracts the JSON array / response text from document.body.innerText.
+        Always skips user-prompt echo blocks (e.g. ["Area Name 1", "Area Name 2", ...]).
         """
         try:
             text = await page.evaluate(
-                """(promptText) => {
+                """(promptTail) => {
+                    const isPlaceholderEcho = (txt) => {
+                        if (!txt) return true;
+                        const low = txt.toLowerCase();
+                        return low.includes('"area name 1"') || low.includes('"area name 2"');
+                    };
                     const selectors = [
                         'model-response message-content',
                         'model-response .response-container-content',
@@ -1308,8 +1314,6 @@ class GeminiBrowserService:
                         '[data-message-author-role="model"]',
                         'div.markdown',
                         '.response-content',
-                        'pre code',
-                        'code',
                     ];
                     const walkRoots = (root) => {
                         const roots = [root];
@@ -1327,7 +1331,7 @@ class GeminiBrowserService:
                         return roots;
                     };
 
-                    // 1. Search main document + any open shadow roots
+                    // 1. Search main document + any open shadow roots (model response containers only)
                     const roots = walkRoots(document);
                     for (const sel of selectors) {
                         const hits = [];
@@ -1338,41 +1342,43 @@ class GeminiBrowserService:
                                 }
                             } catch {}
                         }
-                        if (hits.length > 0) {
-                            const last = hits[hits.length - 1];
-                            const txt = (last.innerText || last.textContent || '').trim();
-                            if (txt) return txt;
+                        for (let i = hits.length - 1; i >= 0; i--) {
+                            const txt = (hits[i].innerText || hits[i].textContent || '').trim();
+                            if (txt && !isPlaceholderEcho(txt)) return txt;
                         }
                     }
 
-                    // 2. Last-resort body innerText extraction (ignore sidebar / prompt echo)
+                    // 2. Last-resort body innerText extraction (strictly AFTER the prompt tail)
                     const bodyText = (document.body?.innerText || '').trim();
                     if (!bodyText) return '';
 
-                    // Try to slice after the last occurrence of a known header or the prompt tail
-                    let after = bodyText;
-                    const promptTrim = (promptText || '').trim();
-                    if (promptTrim.length >= 30) {
-                        const tail = promptTrim.slice(-40);
-                        const pIdx = bodyText.lastIndexOf(tail);
+                    let after = '';
+                    const cleanTail = (promptTail || '').trim();
+                    if (cleanTail.length >= 20) {
+                        const anchor = cleanTail.slice(-40);
+                        const pIdx = bodyText.lastIndexOf(anchor);
                         if (pIdx !== -1) {
-                            after = bodyText.slice(pIdx + tail.length).trim();
+                            after = bodyText.slice(pIdx + anchor.length).trim();
                         }
                     }
-                    if (after === bodyText) {
-                        const marker = 'Conversation with Gemini';
-                        const mIdx = bodyText.lastIndexOf(marker);
-                        if (mIdx !== -1) {
-                            after = bodyText.slice(mIdx + marker.length).trim();
+                    if (!after) {
+                        // Look for the literal "Area Name 3" + closing bracket inside the echoed prompt
+                        const exIdx = bodyText.lastIndexOf('"Area Name 3"');
+                        if (exIdx !== -1) {
+                            const closeIdx = bodyText.indexOf(']', exIdx);
+                            if (closeIdx !== -1) {
+                                after = bodyText.slice(closeIdx + 1).trim();
+                            }
                         }
                     }
+                    if (!after) return '';
 
-                    // Look for a JSON array block with at least 5 quoted items (ignore 3-item prompt examples)
                     const arrStart = after.indexOf('[');
                     if (arrStart !== -1) {
                         const candidate = after.slice(arrStart);
+                        if (isPlaceholderEcho(candidate)) return '';
                         const quotedMatches = candidate.match(/"[^"\\n]{2,}"/g);
-                        if (quotedMatches && quotedMatches.length >= 5) {
+                        if (quotedMatches && quotedMatches.length >= 10) {
                             return candidate;
                         }
                     }

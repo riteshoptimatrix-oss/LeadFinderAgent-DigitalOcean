@@ -171,6 +171,9 @@ def parse_areas_from_gemini_output(raw_text: str, fallback_city: str) -> Dict[st
         name = re.sub(r"\s+", " ", item).strip()
         if not name:
             continue
+        # Reject placeholder example values echoed from the prompt template
+        if re.fullmatch(r"area\s*name\s*\d+", name, flags=re.IGNORECASE):
+            continue
         key = name.casefold()
         if key not in seen:
             seen.add(key)

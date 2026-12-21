@@ -1088,7 +1088,7 @@ class GeminiBrowserService:
 
                     stage = "await_response"
                     extracted_text = await self._await_and_extract_response(
-                        page, initial_count, previous_last_text, timeout_sec=timeout_sec
+                        page, initial_count, previous_last_text, timeout_sec=timeout_sec, prompt=prompt
                     )
                     if not extracted_text:
                         raise RuntimeError("OptiAI generated an empty response.")
@@ -1290,15 +1290,116 @@ class GeminiBrowserService:
                 return elements
         return []
 
+    async def _extract_response_fallback(self, page: Page, prompt: str = "") -> str:
+        """
+        DOM-agnostic fallback when Gemini Web changes custom element tags or wraps
+        responses inside open Shadow DOM. Walks open shadow roots and, as a last
+        resort, extracts the JSON array / response text from document.body.innerText.
+        """
+        try:
+            text = await page.evaluate(
+                """(promptText) => {
+                    const selectors = [
+                        'model-response message-content',
+                        'model-response .response-container-content',
+                        'model-response',
+                        'message-content',
+                        'structured-content-container',
+                        '[data-message-author-role="model"]',
+                        'div.markdown',
+                        '.response-content',
+                        'pre code',
+                        'code',
+                    ];
+                    const walkRoots = (root) => {
+                        const roots = [root];
+                        const stack = [root];
+                        while (stack.length > 0) {
+                            const cur = stack.pop();
+                            if (!cur || !cur.querySelectorAll) continue;
+                            for (const el of cur.querySelectorAll('*')) {
+                                if (el.shadowRoot) {
+                                    roots.push(el.shadowRoot);
+                                    stack.push(el.shadowRoot);
+                                }
+                            }
+                        }
+                        return roots;
+                    };
+
+                    // 1. Search main document + any open shadow roots
+                    const roots = walkRoots(document);
+                    for (const sel of selectors) {
+                        const hits = [];
+                        for (const r of roots) {
+                            try {
+                                for (const el of r.querySelectorAll(sel)) {
+                                    hits.push(el);
+                                }
+                            } catch {}
+                        }
+                        if (hits.length > 0) {
+                            const last = hits[hits.length - 1];
+                            const txt = (last.innerText || last.textContent || '').trim();
+                            if (txt) return txt;
+                        }
+                    }
+
+                    // 2. Last-resort body innerText extraction (ignore sidebar / prompt echo)
+                    const bodyText = (document.body?.innerText || '').trim();
+                    if (!bodyText) return '';
+
+                    // Try to slice after the last occurrence of a known header or the prompt tail
+                    let after = bodyText;
+                    const promptTrim = (promptText || '').trim();
+                    if (promptTrim.length >= 30) {
+                        const tail = promptTrim.slice(-40);
+                        const pIdx = bodyText.lastIndexOf(tail);
+                        if (pIdx !== -1) {
+                            after = bodyText.slice(pIdx + tail.length).trim();
+                        }
+                    }
+                    if (after === bodyText) {
+                        const marker = 'Conversation with Gemini';
+                        const mIdx = bodyText.lastIndexOf(marker);
+                        if (mIdx !== -1) {
+                            after = bodyText.slice(mIdx + marker.length).trim();
+                        }
+                    }
+
+                    // Look for a JSON array block with at least 5 quoted items (ignore 3-item prompt examples)
+                    const arrStart = after.indexOf('[');
+                    if (arrStart !== -1) {
+                        const candidate = after.slice(arrStart);
+                        const quotedMatches = candidate.match(/"[^"\\n]{2,}"/g);
+                        if (quotedMatches && quotedMatches.length >= 5) {
+                            return candidate;
+                        }
+                    }
+                    return '';
+                }""",
+                prompt[-200:] if prompt else "",
+            )
+            return self._clean_gemini_output((text or "").strip())
+        except Exception as exc:
+            logger.debug(f"Fallback response extraction failed: {exc}")
+            return ""
+
     async def _log_diagnostic_snapshot(self, page: Page, label: str, stop_visible: bool, response_count: int, last_text_len: int) -> None:
         """Log compact page state on timeout to make Gemini UI/login issues immediately visible."""
         try:
             url = page.url or ""
             title = (await page.title() or "")[:80]
-            body_preview = (await page.evaluate("() => (document.body?.innerText || '').slice(0, 260).replace(/\\s+/g, ' ')") or "")
+            body_info = await page.evaluate(
+                """() => {
+                    const txt = (document.body?.innerText || '').replace(/\\s+/g, ' ').trim();
+                    return { len: txt.length, head: txt.slice(0, 180), tail: txt.slice(-260) };
+                }"""
+            )
             logger.warning(
                 f"[GeminiDiag:{label}] url={url} title={title!r} stop_visible={stop_visible} "
-                f"responses={response_count} last_text_len={last_text_len} body_preview={body_preview!r}"
+                f"responses={response_count} last_text_len={last_text_len} "
+                f"body_len={body_info.get('len')} head={body_info.get('head')!r} tail={body_info.get('tail')!r}"
             )
         except Exception as exc:
             logger.warning(f"[GeminiDiag:{label}] failed to capture snapshot: {exc}")
@@ -1320,6 +1421,7 @@ class GeminiBrowserService:
         initial_count: int,
         previous_last_text: str = "",
         timeout_sec: int = 75,
+        prompt: str = "",
     ) -> str:
         """
         Polls rapidly (250ms) for response generation until streaming stops and text stabilizes.
@@ -1341,6 +1443,7 @@ class GeminiBrowserService:
 
             responses = await self._get_response_elements(page)
 
+            cleaned_text = ""
             if responses and (len(responses) > initial_count or initial_count == 0):
                 latest = responses[-1]
                 try:
@@ -1351,24 +1454,28 @@ class GeminiBrowserService:
                     raw_text = ""
                 cleaned_text = self._clean_gemini_output(raw_text)
 
-                if cleaned_text and (len(responses) > initial_count or cleaned_text != previous_last_text):
-                    saw_activity = True
-                    if cleaned_text == last_text:
-                        stable_iterations += 1
-                        stable_for = now - last_change_time
-                        if stable_iterations >= min_stable_required and not stop_visible:
-                            logger.info(f"Response finalized in {elapsed:.2f}s")
-                            return cleaned_text
-                        # Safety escape: if output stopped changing for >= 10s, return even if a Stop selector lingers
-                        if stable_for >= 10.0 and len(cleaned_text) >= 40:
-                            logger.warning(
-                                f"Response text unchanged for {stable_for:.1f}s (stop_visible={stop_visible}); finalizing at {elapsed:.2f}s."
-                            )
-                            return cleaned_text
-                    else:
-                        stable_iterations = 0
-                        last_text = cleaned_text
-                        last_change_time = now
+            # Fallback when selectors miss (e.g., signed-out UI / Shadow DOM changes)
+            if not cleaned_text and elapsed >= 3.0:
+                cleaned_text = await self._extract_response_fallback(page, prompt=prompt)
+
+            if cleaned_text and (len(responses) > initial_count or cleaned_text != previous_last_text):
+                saw_activity = True
+                if cleaned_text == last_text:
+                    stable_iterations += 1
+                    stable_for = now - last_change_time
+                    if stable_iterations >= min_stable_required and not stop_visible:
+                        logger.info(f"Response finalized in {elapsed:.2f}s")
+                        return cleaned_text
+                    # Safety escape: if output stopped changing for >= 10s, return even if a Stop selector lingers
+                    if stable_for >= 10.0 and len(cleaned_text) >= 40:
+                        logger.warning(
+                            f"Response text unchanged for {stable_for:.1f}s (stop_visible={stop_visible}); finalizing at {elapsed:.2f}s."
+                        )
+                        return cleaned_text
+                else:
+                    stable_iterations = 0
+                    last_text = cleaned_text
+                    last_change_time = now
 
             if not saw_activity and elapsed >= 8.0 and int(elapsed * 5) % 20 == 0:
                 gate_error = await self._check_for_gate(page)

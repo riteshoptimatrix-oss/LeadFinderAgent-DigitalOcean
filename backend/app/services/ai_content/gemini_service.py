@@ -449,10 +449,18 @@ class GeminiBrowserService:
             launch_args = [
                 '--disable-blink-features=AutomationControlled',
                 '--no-sandbox',
+                '--disable-setuid-sandbox',
                 '--disable-dev-shm-usage',
                 '--disable-gpu',
+                '--disable-background-networking',
+                '--disable-default-apps',
+                '--disable-extensions',
+                '--disable-sync',
+                '--mute-audio',
+                '--no-first-run',
                 '--disable-infobars',
                 '--window-size=1280,900',
+                '--js-flags=--max-old-space-size=512',
             ]
 
             # Clean stale Chromium profile locks on Linux/after unexpected restarts

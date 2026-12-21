@@ -219,13 +219,17 @@ async def discover_and_store_user_areas(
 
     if parsed is None:
         # Fallback: Launch Playwright Chromium in background (headless) & navigate to gemini.google.com
-        await gemini_service.ensure_browser_preference(open_visible=False)
-        raw_output = await gemini_service._send_prompt_and_extract_response(
-            prompt,
-            timeout_sec=180,
-            max_attempts=2,
-        )
-        parsed = parse_areas_from_gemini_output(raw_output, fallback_city=city)
+        try:
+            await gemini_service.ensure_browser_preference(open_visible=False)
+            raw_output = await gemini_service._send_prompt_and_extract_response(
+                prompt,
+                timeout_sec=180,
+                max_attempts=2,
+            )
+            parsed = parse_areas_from_gemini_output(raw_output, fallback_city=city)
+        finally:
+            # Release idle Chromium process after area discovery (persistent profile stays saved on disk)
+            await gemini_service.close()
 
     now_utc = datetime.now(timezone.utc)
 
